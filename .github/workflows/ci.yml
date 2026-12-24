@@ -28,14 +28,11 @@ jobs:
     name: Build signed ${{ matrix.abi }} Release
     runs-on: ubuntu-22.04
     strategy:
-      # 四个 ABI 必须同时成功才发布；任何一路失败都取消其余构建并跳过 Release。
+      # 仅构建自用的 arm64-v8a Release，节省 CI 时间与配额。
       fail-fast: true
       matrix:
         abi:
           - arm64-v8a
-          - armeabi-v7a
-          - x86
-          - x86_64
     env:
       BUILD_ABI: ${{ matrix.abi }}
       SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
@@ -180,7 +177,7 @@ jobs:
           python3 tools/foxy-perf/prepare-release-assets.py \
             --artifacts release-artifacts \
             --output final-release \
-            --expected-abis arm64-v8a,armeabi-v7a,x86,x86_64 \
+            --expected-abis arm64-v8a \
             --expected-commit "$GITHUB_SHA"
           version="$(cat final-release/version.txt)"
           test -n "$version"
