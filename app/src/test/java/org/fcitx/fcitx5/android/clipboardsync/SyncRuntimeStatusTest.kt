@@ -177,8 +177,50 @@ class SyncRuntimeStatusTest {
         assertTrue(SyncRuntimeStatusStore.status.value.serviceActive)
         assertEquals(3, SyncRuntimeStatusStore.status.value.pendingUploadCount)
 
+        SyncRuntimeStatusStore.recordHeartbeat(9_999L)
+        assertEquals(9_999L, SyncRuntimeStatusStore.lastHeartbeatAtEpochMs)
+
         SyncRuntimeStatusStore.reset()
         assertEquals(SyncConnectionState.DISABLED, SyncRuntimeStatusStore.status.value.state)
         assertEquals(0, SyncRuntimeStatusStore.status.value.pendingUploadCount)
+        assertEquals(0L, SyncRuntimeStatusStore.lastHeartbeatAtEpochMs)
+    }
+
+    @Test
+    fun contentKindClassifiesRemoteTypesAndLocalUris() {
+        assertEquals(SyncContentKind.TEXT, SyncContentKind.fromRemoteType("Text"))
+        assertEquals(SyncContentKind.IMAGE, SyncContentKind.fromRemoteType("image"))
+        assertEquals(SyncContentKind.FILE, SyncContentKind.fromRemoteType("File"))
+        assertEquals(SyncContentKind.NONE, SyncContentKind.fromRemoteType(""))
+
+        assertEquals(SyncContentKind.IMAGE, SyncContentKind.fromLocalUri("content://media/1", "image/png"))
+        assertEquals(SyncContentKind.IMAGE, SyncContentKind.fromLocalUri("file:///tmp/photo.WEBP?v=1", null))
+        assertEquals(SyncContentKind.FILE, SyncContentKind.fromLocalUri("content://docs/report.pdf", "application/pdf"))
+    }
+
+    @Test
+    fun resolveForDisplayClearsUptimeWhenInactiveButPreservesRecentError() {
+        val live = SyncRuntimeStatus(
+            state = SyncConnectionState.CONNECTED,
+            transport = SyncTransportMode.SIGNALR,
+            backend = SyncBackendKind.SYNCCLIPBOARD,
+            endpointAddress = "https://sync.example.com",
+            serviceActive = false,
+            connectedSinceEpochMs = 50_000L,
+            recentErrorSummary = "连接中断，正在等待重试",
+            recentErrorAtEpochMs = 40_000L,
+            runtimeMode = SyncRuntimeModeKind.IME_IDLE,
+        )
+        val idle = SyncRuntimeStatusStore.resolveForDisplay(
+            live = live,
+            quickSyncEnabled = true,
+            quickSyncUnreachable = false,
+            configuredBackend = SyncBackendKind.SYNCCLIPBOARD,
+            configuredAddress = "https://sync.example.com",
+        )
+        assertEquals(SyncConnectionState.IDLE_PAUSED, idle.state)
+        assertEquals(0L, idle.connectedSinceEpochMs)
+        assertEquals("连接中断，正在等待重试", idle.recentErrorSummary)
+        assertEquals(SyncRuntimeModeKind.IME_IDLE, idle.runtimeMode)
     }
 }

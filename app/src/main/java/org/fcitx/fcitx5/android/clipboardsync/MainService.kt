@@ -182,7 +182,11 @@ class MainService : Service() {
 
         internal fun requestReconnect(context: Context) {
             if (!isCredentialStorageUnlocked(context) || !shouldAutoStart(context)) return
-            context.startService(Intent(context, MainService::class.java).setAction(ACTION_RECONNECT_SYNC))
+            runCatching {
+                context.startService(Intent(context, MainService::class.java).setAction(ACTION_RECONNECT_SYNC))
+            }.onFailure {
+                Log.w(TAG, "Failed to request manual reconnect", it)
+            }
         }
 
         internal fun wakeJsSync(context: Context): Boolean {
@@ -387,7 +391,7 @@ class MainService : Service() {
     private var syncClipboardEventQueue: RemoteClipboardQueue<SyncClipboardPushEvent>? = null
     private val signalRUnsupportedEndpoints = ConcurrentHashMap.newKeySet<String>()
     private var lastForegroundNotificationText: String? = null
-    private var lastNetworkAvailableAt = 0L
+    private val networkReconnectTracker = NetworkReconnectTracker(NETWORK_RECONNECT_DEBOUNCE_MS)
     private var connectionSessionId = 0
     private var activeEndpointIdentity: String? = null
 
@@ -440,16 +444,50 @@ class MainService : Service() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val now = SystemClock.elapsedRealtime()
-            lastNetworkAvailableAt = now
-            scheduleReconnect("network-available")
+            if (networkReconnectTracker.onAvailable(
+                    networkId = network.networkHandle,
+                    nowMs = now,
+                    syncHealthyOrConnecting = isSyncStreamHealthyOrConnecting(),
+                )
+            ) {
+                scheduleReconnect("network-available")
+            }
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastNetworkAvailableAt >= NETWORK_RECONNECT_DEBOUNCE_MS) {
-                    lastNetworkAvailableAt = now
-                    scheduleReconnect("network-capabilities")
+            val now = SystemClock.elapsedRealtime()
+            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (networkReconnectTracker.onCapabilitiesChanged(
+                    networkId = network.networkHandle,
+                    hasInternet = hasInternet,
+                    validated = validated,
+                    nowMs = now,
+                    syncHealthyOrConnecting = isSyncStreamHealthyOrConnecting(),
+                )
+            ) {
+                scheduleReconnect("network-capabilities")
+            }
+        }
+
+        override fun onLost(network: Network) {
+            networkReconnectTracker.onLost(network.networkHandle)
+        }
+    }
+
+    private fun isSyncStreamHealthyOrConnecting(): Boolean {
+        if (syncJob?.isActive != true) return false
+        val state = SyncRuntimeStatusStore.status.value.state
+        if (state == SyncConnectionState.CONNECTING) return true
+        val endpoint = currentEndpoint()
+        return when (endpoint.backend) {
+            ServerBackend.CLIPCASCADE -> clipCascadeClient?.isConnected() == true
+            ServerBackend.ONECLIP -> oneClipClient?.isConnected() == true
+            ServerBackend.SYNCCLIPBOARD -> {
+                if (endpoint.identity in signalRUnsupportedEndpoints) {
+                    state == SyncConnectionState.CONNECTED
+                } else {
+                    syncClipboardClient?.isConnected() == true
                 }
             }
         }
@@ -495,11 +533,17 @@ class MainService : Service() {
                     updateForegroundState()
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    scheduleReconnect("user-present")
+                    if (!isSyncStreamHealthyOrConnecting()) {
+                        scheduleReconnect("user-present")
+                    }
                     updateForegroundState()
                 }
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
-                    scheduleReconnect("power-save-mode")
+                    if (isSyncStreamHealthyOrConnecting()) {
+                        publishRuntimeStatus()
+                    } else {
+                        scheduleReconnect("power-save-mode")
+                    }
                     // Power save only changes the cadence, not the foreground state, but it does
                     // change active <-> idle in the notification text.
                     refreshForegroundNotification()
@@ -612,6 +656,8 @@ class MainService : Service() {
             val runtimeAlive = syncJob?.isActive == true || healthMonitorJob?.isActive == true
             if (fingerprint != activeRuntimeFingerprint || !runtimeAlive) {
                 refreshSyncRuntime()
+            } else {
+                publishRuntimeStatus()
             }
             ensureRemoteBinding()
             if (shouldRunJsSync()) startJsSyncTick()
@@ -705,6 +751,7 @@ class MainService : Service() {
             transport = SyncTransportMode.NONE,
             serviceActive = false,
             clearError = true,
+            resetSessionStats = true,
         )
         super.onDestroy()
     }
@@ -717,6 +764,7 @@ class MainService : Service() {
             publishRuntimeStatus(
                 state = if (cloudSyncEnabled()) SyncConnectionState.CONNECTING else SyncConnectionState.DISABLED,
                 clearError = true,
+                resetSessionStats = true,
             )
             refreshSyncRuntime()
         } else if (
@@ -877,6 +925,7 @@ class MainService : Service() {
                 }
                 if (!connected || syncJob?.isActive != true) {
                     Log.w(TAG, "[Health] Event stream is disconnected, restarting $backend")
+                    noteReconnect(SyncReconnectReason.STREAM_DISCONNECTED)
                     startPeriodicSync()
                     continue
                 }
@@ -884,6 +933,7 @@ class MainService : Service() {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastBackendActivityAt >= currentStaleReconnectDelayMs()) {
                     Log.w(TAG, "[Health] Backend stream appears stale, forcing reconnect for $backend")
+                    noteReconnect(SyncReconnectReason.STALE_HEARTBEAT)
                     startPeriodicSync()
                 }
             }
@@ -943,10 +993,12 @@ class MainService : Service() {
                         prefs.getString(PREF_SYNC_INTERVAL, "3")?.toLongOrNull() ?: 3L
                     }.coerceIn(1, 60)
 
+                    val effectiveIntervalSec = currentPollingIntervalSeconds(safeInterval)
                     if (SyncRuntimeStatusStore.status.value.state != SyncConnectionState.CONNECTED) {
                         publishRuntimeStatus(
                             state = SyncConnectionState.CONNECTING,
                             transport = SyncTransportMode.HTTP_POLLING,
+                            effectivePollIntervalSec = effectiveIntervalSec.toInt(),
                         )
                     }
                     checkRemoteClipboard()
@@ -954,11 +1006,12 @@ class MainService : Service() {
                     publishRuntimeStatus(
                         state = SyncConnectionState.CONNECTED,
                         transport = SyncTransportMode.HTTP_POLLING,
+                        effectivePollIntervalSec = effectiveIntervalSec.toInt(),
                         clearError = true,
                     )
                     flushPendingUploads("poll-loop")
 
-                    delay(currentPollingIntervalSeconds(safeInterval) * 1000L)
+                    delay(effectiveIntervalSec * 1000L)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1610,7 +1663,7 @@ class MainService : Service() {
         val remoteService = connection?.remoteService ?: return false
         val remoteText = filteredText.takeIf { it.isNotBlank() } ?: return false
         grantRemoteClipboardPermissions(remoteText, downloadUri)
-        return runCatching {
+        val imported = runCatching {
             remoteService.importRemoteClipboardEntry(
                 remoteText,
                 when {
@@ -1626,6 +1679,10 @@ class MainService : Service() {
         }.onFailure { error ->
             Log.w(TAG, "[Pull] Failed to import remote clipboard entry into Fcitx history", error)
         }.isSuccess
+        if (imported) {
+            noteContentSync(SyncDirection.RECEIVED, SyncContentKind.fromRemoteType(data.type))
+        }
+        return imported
     }
 
     private fun grantRemoteClipboardPermissions(remoteText: String, rootUri: Uri?) {
@@ -1746,7 +1803,7 @@ class MainService : Service() {
                     )) return
                 acknowledgePendingUploads(normalized)
                 withContext(Dispatchers.Main) {
-                    rememberAcceptedRemotePayload(normalized)
+                    rememberAcceptedRemotePayload(normalized, SyncContentKind.TEXT)
                     updateSystemClipboard(normalized)
                 }
             }
@@ -1761,7 +1818,7 @@ class MainService : Service() {
                     return
                 }
                 withContext(Dispatchers.Main) {
-                    rememberAcceptedRemotePayload(payloadFingerprint)
+                    rememberAcceptedRemotePayload(payloadFingerprint, SyncContentKind.FILE)
                     updateSystemClipboard(buildClipCascadeFileStubSummary(data))
                 }
             }
@@ -1802,7 +1859,7 @@ class MainService : Service() {
         )
         if (savedUri != null) {
             withContext(Dispatchers.Main) {
-                rememberAcceptedRemotePayload(payloadFingerprint)
+                rememberAcceptedRemotePayload(payloadFingerprint, SyncContentKind.IMAGE)
                 updateSystemClipboardWithUri(savedUri, downloadUri)
             }
         }
@@ -1838,7 +1895,7 @@ class MainService : Service() {
         )
         if (savedUri != null) {
             withContext(Dispatchers.Main) {
-                rememberAcceptedRemotePayload(payloadFingerprint)
+                rememberAcceptedRemotePayload(payloadFingerprint, SyncContentKind.FILE)
                 updateSystemClipboardWithUri(savedUri, downloadUri)
             }
         }
@@ -2033,6 +2090,12 @@ class MainService : Service() {
     private fun registerNetworkCallbackIfNeeded() {
         if (networkCallbackRegistered) return
         runCatching {
+            val activeNetwork = connectivityManager.activeNetwork
+            val activeCaps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+            networkReconnectTracker.seed(
+                networkId = activeNetwork?.networkHandle,
+                validated = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 connectivityManager.registerDefaultNetworkCallback(networkCallback)
             } else {
@@ -2043,6 +2106,7 @@ class MainService : Service() {
             }
             networkCallbackRegistered = true
         }.onFailure {
+            networkReconnectTracker.reset()
             Log.w(TAG, "Failed to register network callback", it)
         }
     }
@@ -2054,6 +2118,7 @@ class MainService : Service() {
         }.onFailure {
             Log.w(TAG, "Failed to unregister network callback", it)
         }
+        networkReconnectTracker.reset()
         networkCallbackRegistered = false
     }
 
@@ -2106,8 +2171,16 @@ class MainService : Service() {
                 delay(NETWORK_RECONNECT_DEBOUNCE_MS)
             }
             Log.d(TAG, "[Reconnect] Restarting sync runtime: $reason")
+            mapReconnectReason(reason)?.let(::noteReconnect)
             refreshSyncRuntime()
         }
+    }
+
+    private fun mapReconnectReason(reason: String): SyncReconnectReason? = when (reason) {
+        "notification-reconnect" -> SyncReconnectReason.MANUAL
+        "network-available", "network-capabilities" -> SyncReconnectReason.NETWORK_CHANGE
+        "screen-on", "user-present", "power-save-mode" -> null
+        else -> SyncReconnectReason.STREAM_DISCONNECTED
     }
 
     private fun updateForegroundState() {
@@ -2343,6 +2416,13 @@ class MainService : Service() {
         ServerBackend.ONECLIP -> SyncTransportMode.SSE
     }
 
+    private fun RuntimeMode.toModeKind(): SyncRuntimeModeKind = when (this) {
+        RuntimeMode.NORMAL, RuntimeMode.AGGRESSIVE -> SyncRuntimeModeKind.NORMAL
+        RuntimeMode.IME_IDLE -> SyncRuntimeModeKind.IME_IDLE
+        RuntimeMode.POWER_SAVE -> SyncRuntimeModeKind.POWER_SAVE
+        RuntimeMode.SCREEN_OFF -> SyncRuntimeModeKind.SCREEN_OFF
+    }
+
     private fun publishRuntimeStatus(
         state: SyncConnectionState? = null,
         transport: SyncTransportMode? = null,
@@ -2350,28 +2430,124 @@ class MainService : Service() {
         markSyncedNow: Boolean = false,
         clearError: Boolean = false,
         errorCause: Throwable? = null,
+        effectivePollIntervalSec: Int? = null,
+        reconnectReason: SyncReconnectReason? = null,
+        resetSessionStats: Boolean = false,
     ) {
         val endpoint = currentEndpoint()
         val resolvedAddress = SyncRuntimeStatusStore.redactEndpointForDisplay(endpoint.address)
         val resolvedBackend = endpoint.backend.toBackendKind()
         val resolvedTransport = transport ?: currentTransportMode(endpoint)
+        val resolvedMode = currentRuntimeMode().toModeKind()
         val errorSummary = errorCause?.let(SyncRuntimeStatusStore::summarizeSyncError)
         val pendingCount = pendingUploadCountSnapshot
-        val nowMs = if (markSyncedNow) System.currentTimeMillis() else 0L
+        val nowMs = System.currentTimeMillis()
+        if (resetSessionStats) {
+            SyncRuntimeStatusStore.recordHeartbeat(0L)
+        }
         SyncRuntimeStatusStore.update { prev ->
+            val nextState = state ?: prev.state
+            val nextConnectedSince = when {
+                resetSessionStats -> 0L
+                nextState == SyncConnectionState.CONNECTED ->
+                    if (prev.state == SyncConnectionState.CONNECTED && prev.connectedSinceEpochMs > 0L) {
+                        prev.connectedSinceEpochMs
+                    } else {
+                        nowMs
+                    }
+                else -> 0L
+            }
+            val nextPollInterval = when {
+                effectivePollIntervalSec != null -> effectivePollIntervalSec
+                resolvedTransport == SyncTransportMode.HTTP_POLLING -> prev.effectivePollIntervalSec
+                else -> 0
+            }
+            val enteringReconnecting = nextState == SyncConnectionState.RECONNECTING &&
+                prev.state != SyncConnectionState.RECONNECTING
+            val nextReconnectCount = when {
+                resetSessionStats -> 0
+                enteringReconnecting -> prev.reconnectCount + 1
+                else -> prev.reconnectCount
+            }
+            val nextReconnectReason = when {
+                resetSessionStats -> SyncReconnectReason.NONE
+                reconnectReason != null -> reconnectReason
+                enteringReconnecting -> SyncReconnectReason.STREAM_DISCONNECTED
+                else -> prev.lastReconnectReason
+            }
             prev.copy(
-                state = state ?: prev.state,
+                state = nextState,
                 transport = resolvedTransport,
                 backend = resolvedBackend,
                 endpointAddress = resolvedAddress,
                 serviceActive = serviceActive,
-                lastSyncAtEpochMs = if (markSyncedNow) nowMs else prev.lastSyncAtEpochMs,
+                lastSyncAtEpochMs = when {
+                    resetSessionStats -> 0L
+                    markSyncedNow -> nowMs
+                    else -> prev.lastSyncAtEpochMs
+                },
                 pendingUploadCount = pendingCount,
                 lastErrorSummary = when {
                     clearError -> null
                     errorSummary != null -> errorSummary
                     else -> prev.lastErrorSummary
                 },
+                connectedSinceEpochMs = nextConnectedSince,
+                reconnectCount = nextReconnectCount,
+                lastReconnectReason = nextReconnectReason,
+                uploadedCount = if (resetSessionStats) 0 else prev.uploadedCount,
+                receivedCount = if (resetSessionStats) 0 else prev.receivedCount,
+                lastSyncDirection = if (resetSessionStats) SyncDirection.NONE else prev.lastSyncDirection,
+                lastSyncContentKind = if (resetSessionStats) SyncContentKind.NONE else prev.lastSyncContentKind,
+                lastContentSyncAtEpochMs = if (resetSessionStats) 0L else prev.lastContentSyncAtEpochMs,
+                runtimeMode = resolvedMode,
+                effectivePollIntervalSec = nextPollInterval,
+                recentErrorSummary = when {
+                    resetSessionStats -> null
+                    errorSummary != null -> errorSummary
+                    else -> prev.recentErrorSummary
+                },
+                recentErrorAtEpochMs = when {
+                    resetSessionStats -> 0L
+                    errorSummary != null -> nowMs
+                    else -> prev.recentErrorAtEpochMs
+                },
+            )
+        }
+    }
+
+    private fun noteReconnect(reason: SyncReconnectReason) {
+        val resolvedMode = currentRuntimeMode().toModeKind()
+        SyncRuntimeStatusStore.update { prev ->
+            val alreadyRecovering = prev.state == SyncConnectionState.RECONNECTING ||
+                prev.state == SyncConnectionState.CONNECTING
+            val nextCount = if (alreadyRecovering && reason != SyncReconnectReason.MANUAL) {
+                prev.reconnectCount
+            } else {
+                prev.reconnectCount + 1
+            }
+            prev.copy(
+                reconnectCount = nextCount,
+                lastReconnectReason = reason,
+                runtimeMode = resolvedMode,
+            )
+        }
+    }
+
+    private fun noteContentSync(direction: SyncDirection, kind: SyncContentKind) {
+        val nowMs = System.currentTimeMillis()
+        val resolvedMode = currentRuntimeMode().toModeKind()
+        SyncRuntimeStatusStore.recordHeartbeat(nowMs)
+        SyncRuntimeStatusStore.update { prev ->
+            prev.copy(
+                lastSyncAtEpochMs = nowMs,
+                uploadedCount = if (direction == SyncDirection.UPLOADED) prev.uploadedCount + 1 else prev.uploadedCount,
+                receivedCount = if (direction == SyncDirection.RECEIVED) prev.receivedCount + 1 else prev.receivedCount,
+                lastSyncDirection = direction,
+                lastSyncContentKind = kind,
+                lastContentSyncAtEpochMs = nowMs,
+                runtimeMode = resolvedMode,
+                lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
             )
         }
     }
@@ -2380,9 +2556,11 @@ class MainService : Service() {
         lastSuccessfulRemoteSyncAt = SystemClock.elapsedRealtime()
         markBackendActivity()
         val nowMs = System.currentTimeMillis()
+        val resolvedMode = currentRuntimeMode().toModeKind()
         SyncRuntimeStatusStore.update { prev ->
             prev.copy(
                 lastSyncAtEpochMs = nowMs,
+                runtimeMode = resolvedMode,
                 lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
             )
         }
@@ -2390,15 +2568,20 @@ class MainService : Service() {
 
     private fun markBackendActivity() {
         lastBackendActivityAt = SystemClock.elapsedRealtime()
+        SyncRuntimeStatusStore.recordHeartbeat()
     }
 
-    private fun rememberAcceptedRemotePayload(payloadFingerprint: String) {
+    private fun rememberAcceptedRemotePayload(
+        payloadFingerprint: String,
+        contentKind: SyncContentKind = SyncContentKind.TEXT,
+    ) {
         lastRemoteContent = payloadFingerprint
         lastLocalContent = payloadFingerprint
         lastUploadedContent = payloadFingerprint
         persistLastSyncedContent(payloadFingerprint)
         rememberIgnoredRemoteClipboardContent(payloadFingerprint)
         noteRemoteSyncSuccess()
+        noteContentSync(SyncDirection.RECEIVED, contentKind)
     }
 
     private fun rememberIgnoredRemoteClipboardContent(content: String) {
@@ -3293,13 +3476,13 @@ class MainService : Service() {
             }
             persistLastSyncedContent(text)
             markBackendActivity()
-            val nowMs = System.currentTimeMillis()
-            SyncRuntimeStatusStore.update { prev ->
-                prev.copy(
-                    lastSyncAtEpochMs = nowMs,
-                    lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
-                )
+            val uploadedKind = if (isUriPayload) {
+                val mimeType = runCatching { contentResolver.getType(Uri.parse(text)) }.getOrNull()
+                SyncContentKind.fromLocalUri(text, mimeType)
+            } else {
+                SyncContentKind.TEXT
             }
+            noteContentSync(SyncDirection.UPLOADED, uploadedKind)
         } finally {
             inFlightUploadTextSha256 = null
         }

@@ -41,6 +41,65 @@ enum class SyncBackendKind {
     }
 }
 
+enum class SyncDirection {
+    NONE,
+    UPLOADED,
+    RECEIVED,
+}
+
+enum class SyncContentKind {
+    NONE,
+    TEXT,
+    IMAGE,
+    FILE;
+
+    companion object {
+        fun fromRemoteType(rawType: String?): SyncContentKind = when {
+            rawType.equals("Text", ignoreCase = true) -> TEXT
+            rawType.equals("Image", ignoreCase = true) -> IMAGE
+            !rawType.isNullOrBlank() -> FILE
+            else -> NONE
+        }
+
+        fun fromLocalUri(uri: String, mimeType: String? = null): SyncContentKind {
+            if (mimeType?.startsWith("image/", ignoreCase = true) == true) return IMAGE
+            val lower = uri.substringBefore('?').substringBefore('#').lowercase()
+            return if (
+                lower.endsWith(".png") ||
+                lower.endsWith(".jpg") ||
+                lower.endsWith(".jpeg") ||
+                lower.endsWith(".webp") ||
+                lower.endsWith(".gif") ||
+                lower.endsWith(".bmp") ||
+                lower.endsWith(".heic") ||
+                lower.endsWith(".heif")
+            ) {
+                IMAGE
+            } else {
+                FILE
+            }
+        }
+    }
+}
+
+enum class SyncReconnectReason {
+    NONE,
+    MANUAL,
+    NETWORK_CHANGE,
+    STREAM_DISCONNECTED,
+    STALE_HEARTBEAT,
+    CONFIG_CHANGED,
+    SCREEN_WAKE,
+    POWER_SAVE,
+}
+
+enum class SyncRuntimeModeKind {
+    NORMAL,
+    IME_IDLE,
+    POWER_SAVE,
+    SCREEN_OFF,
+}
+
 data class SyncRuntimeStatus(
     val state: SyncConnectionState = SyncConnectionState.DISABLED,
     val transport: SyncTransportMode = SyncTransportMode.NONE,
@@ -50,6 +109,18 @@ data class SyncRuntimeStatus(
     val lastSyncAtEpochMs: Long = 0L,
     val pendingUploadCount: Int = 0,
     val lastErrorSummary: String? = null,
+    val connectedSinceEpochMs: Long = 0L,
+    val reconnectCount: Int = 0,
+    val lastReconnectReason: SyncReconnectReason = SyncReconnectReason.NONE,
+    val uploadedCount: Int = 0,
+    val receivedCount: Int = 0,
+    val lastSyncDirection: SyncDirection = SyncDirection.NONE,
+    val lastSyncContentKind: SyncContentKind = SyncContentKind.NONE,
+    val lastContentSyncAtEpochMs: Long = 0L,
+    val runtimeMode: SyncRuntimeModeKind = SyncRuntimeModeKind.NORMAL,
+    val effectivePollIntervalSec: Int = 0,
+    val recentErrorSummary: String? = null,
+    val recentErrorAtEpochMs: Long = 0L,
 )
 
 object SyncRuntimeStatusStore {
@@ -59,11 +130,20 @@ object SyncRuntimeStatusStore {
     private val _status = MutableStateFlow(SyncRuntimeStatus())
     val status: StateFlow<SyncRuntimeStatus> = _status.asStateFlow()
 
+    @Volatile
+    var lastHeartbeatAtEpochMs: Long = 0L
+        private set
+
+    fun recordHeartbeat(nowEpochMs: Long = System.currentTimeMillis()) {
+        lastHeartbeatAtEpochMs = nowEpochMs
+    }
+
     fun update(transform: (SyncRuntimeStatus) -> SyncRuntimeStatus) {
         _status.update(transform)
     }
 
     fun reset() {
+        lastHeartbeatAtEpochMs = 0L
         _status.value = SyncRuntimeStatus()
     }
 
@@ -117,6 +197,7 @@ object SyncRuntimeStatusStore {
                 transport = SyncTransportMode.NONE,
                 backend = configuredBackend,
                 endpointAddress = displayAddress,
+                connectedSinceEpochMs = 0L,
                 lastErrorSummary = null,
             )
         }
@@ -126,6 +207,7 @@ object SyncRuntimeStatusStore {
                 transport = SyncTransportMode.NONE,
                 backend = configuredBackend,
                 endpointAddress = "",
+                connectedSinceEpochMs = 0L,
                 lastErrorSummary = null,
             )
         }
@@ -139,6 +221,7 @@ object SyncRuntimeStatusStore {
                 transport = if (live.transport != SyncTransportMode.NONE) live.transport else expectedTransport,
                 backend = configuredBackend,
                 endpointAddress = displayAddress,
+                connectedSinceEpochMs = 0L,
             )
         }
         return live.copy(

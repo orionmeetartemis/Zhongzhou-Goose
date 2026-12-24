@@ -316,7 +316,12 @@ object SettingsActivity {
                         while (isActive) {
                             delay(STATUS_CLOCK_TICK_MS)
                             val live = SyncRuntimeStatusStore.status.value
-                            if (live.lastSyncAtEpochMs > 0L) {
+                            val hasRelativeClock = live.connectedSinceEpochMs > 0L ||
+                                live.lastContentSyncAtEpochMs > 0L ||
+                                live.lastSyncAtEpochMs > 0L ||
+                                live.recentErrorAtEpochMs > 0L ||
+                                SyncRuntimeStatusStore.lastHeartbeatAtEpochMs > 0L
+                            if (hasRelativeClock) {
                                 refreshStatusCard(live)
                             }
                         }

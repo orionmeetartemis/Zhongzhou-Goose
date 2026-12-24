@@ -15,6 +15,10 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.clipboardsync.SyncBackendKind
 import org.fcitx.fcitx5.android.clipboardsync.SyncConnectionState
+import org.fcitx.fcitx5.android.clipboardsync.SyncContentKind
+import org.fcitx.fcitx5.android.clipboardsync.SyncDirection
+import org.fcitx.fcitx5.android.clipboardsync.SyncReconnectReason
+import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeModeKind
 import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatus
 import org.fcitx.fcitx5.android.clipboardsync.SyncTransportMode
 import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
@@ -100,6 +104,7 @@ class SyncStatusCardPreferenceTest {
         assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_transport_badge).visibility)
         assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_error_box).visibility)
         assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_actions).visibility)
+        assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_details_container).visibility)
     }
 
     @Test
@@ -119,6 +124,9 @@ class SyncStatusCardPreferenceTest {
                     endpointAddress = "https://sync.example.com:5033",
                     serviceActive = true,
                     lastSyncAtEpochMs = now - 3_000L,
+                    lastSyncDirection = SyncDirection.RECEIVED,
+                    lastSyncContentKind = SyncContentKind.TEXT,
+                    lastContentSyncAtEpochMs = now - 3_000L,
                     pendingUploadCount = 2,
                 ),
                 profileLabel = "SyncClipboard",
@@ -135,6 +143,7 @@ class SyncStatusCardPreferenceTest {
             )
             val meta = root.findViewById<TextView>(R.id.sync_status_meta).text.toString()
             assertTrue(meta.contains("刚刚"))
+            assertTrue(meta.contains("接收文本"))
             assertTrue(meta.contains("待上传 2 条"))
 
             val button = root.findViewById<MaterialButton>(R.id.sync_status_reconnect_button)
@@ -174,5 +183,76 @@ class SyncStatusCardPreferenceTest {
         )
         root.findViewById<MaterialButton>(R.id.sync_status_reconnect_button).performClick()
         assertTrue(clicked)
+    }
+
+    @Test
+    fun expandableDetailsPanelShowsFullMetricsAndTogglesCleanly() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        val (activity, context) = host(dark = false)
+        val pref = SyncStatusCardPreference(context)
+        val now = 10_000_000L
+        pref.render(
+            SyncRuntimeStatus(
+                state = SyncConnectionState.CONNECTED,
+                transport = SyncTransportMode.SIGNALR,
+                backend = SyncBackendKind.SYNCCLIPBOARD,
+                endpointAddress = "https://sync.example.com",
+                serviceActive = true,
+                connectedSinceEpochMs = now - 12 * 60_000L,
+                reconnectCount = 2,
+                lastReconnectReason = SyncReconnectReason.NETWORK_CHANGE,
+                uploadedCount = 3,
+                receivedCount = 5,
+                lastSyncDirection = SyncDirection.RECEIVED,
+                lastSyncContentKind = SyncContentKind.TEXT,
+                lastContentSyncAtEpochMs = now - 2 * 60_000L,
+                pendingUploadCount = 1,
+                runtimeMode = SyncRuntimeModeKind.IME_IDLE,
+                recentErrorSummary = "连接中断，正在等待重试",
+                recentErrorAtEpochMs = now - 8 * 60_000L,
+            ),
+            profileLabel = "SyncClipboard",
+            nowEpochMs = now,
+            lastHeartbeatAtEpochMs = now - 15_000L,
+        )
+        val root = bindAndMeasure(activity, context, pref, width = 300)
+        val toggleButton = root.findViewById<MaterialButton>(R.id.sync_status_toggle_details_button)
+        val detailsContainer = root.findViewById<View>(R.id.sync_status_details_container)
+
+        assertEquals(View.GONE, detailsContainer.visibility)
+        assertEquals("展开详情", toggleButton.text.toString())
+        assertTrue(toggleButton.height >= 48)
+
+        toggleButton.performClick()
+        assertEquals(View.VISIBLE, detailsContainer.visibility)
+        assertEquals("收起详情", toggleButton.text.toString())
+        assertEquals("12 分钟", root.findViewById<TextView>(R.id.sync_status_detail_uptime).text.toString())
+        assertEquals("15 秒前", root.findViewById<TextView>(R.id.sync_status_detail_heartbeat).text.toString())
+        assertEquals("2 次（网络切换）", root.findViewById<TextView>(R.id.sync_status_detail_reconnects).text.toString())
+        assertEquals("上传 3 次 · 接收 5 次 · 待上传 1 条", root.findViewById<TextView>(R.id.sync_status_detail_counts).text.toString())
+        assertEquals("接收文本 · 2 分钟前", root.findViewById<TextView>(R.id.sync_status_detail_last_data).text.toString())
+        assertEquals("输入法空闲", root.findViewById<TextView>(R.id.sync_status_detail_mode).text.toString())
+        assertEquals("SignalR 长连接", root.findViewById<TextView>(R.id.sync_status_detail_channel).text.toString())
+        assertEquals("连接中断，正在等待重试（8 分钟前）", root.findViewById<TextView>(R.id.sync_status_detail_recent_error).text.toString())
+
+        toggleButton.performClick()
+        assertEquals(View.GONE, detailsContainer.visibility)
+        assertEquals("展开详情", toggleButton.text.toString())
+
+        // Empty poll / catch-up check without real content sync must not claim "刚刚"
+        pref.render(
+            SyncRuntimeStatus(
+                state = SyncConnectionState.CONNECTED,
+                transport = SyncTransportMode.HTTP_POLLING,
+                backend = SyncBackendKind.SYNCCLIPBOARD,
+                endpointAddress = "https://sync.example.com",
+                serviceActive = true,
+                lastSyncAtEpochMs = now - 1_000L,
+                lastContentSyncAtEpochMs = 0L,
+            ),
+            profileLabel = "SyncClipboard",
+            nowEpochMs = now,
+        )
+        assertTrue(root.findViewById<TextView>(R.id.sync_status_meta).text.toString().contains("尚未同步"))
     }
 }
