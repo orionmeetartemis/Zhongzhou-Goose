@@ -356,6 +356,8 @@ class MainService : Service() {
     private var screenOffDisconnectJob: Job? = null
     @Volatile
     private var screenOffAtElapsedMs: Long? = null
+    @Volatile
+    private var screenOffPauseActive: Boolean = false
     private var scope = createScope()
     private val foxyClipboardSyncOwner by lazy {
         JsClipboardSyncOwner(
@@ -507,9 +509,6 @@ class MainService : Service() {
                     // Always stop screenshot watcher and JS sync tick immediately on screen-off.
                     screenshotClipboardWatcher.stop()
                     stopJsSyncTick()
-                    val offAt = SystemClock.elapsedRealtime()
-                    screenOffAtElapsedMs = offAt
-                    cancelScreenOffDisconnectTimer()
                     val delaySec = screenOffDisconnectDelaySeconds()
                     when {
                         delaySec == ScreenOffDisconnectPolicy.DELAY_IMMEDIATE_SEC -> {
@@ -518,28 +517,23 @@ class MainService : Service() {
                         }
 
                         delaySec < 0 -> {
+                            cancelScreenOffDisconnectTimer()
+                            screenOffPauseActive = false
+                            screenOffAtElapsedMs = screenOffAtElapsedMs ?: SystemClock.elapsedRealtime()
                             Log.d(TAG, "[Power] Screen turned off, keeping sync alive (never auto-disconnect)")
                             publishRuntimeStatus()
                             updateForegroundState()
                         }
 
                         else -> {
-                            Log.d(TAG, "[Power] Screen turned off, will pause sync after ${delaySec}s")
+                            ensureScreenOffGraceTimerArmed(delaySec)
                             publishRuntimeStatus()
                             updateForegroundState()
-                            screenOffDisconnectJob = scope.launch {
-                                delay(delaySec * 1_000L)
-                                if (!isScreenInteractive() && screenOffAtElapsedMs == offAt) {
-                                    Log.d(TAG, "[Power] Screen-off grace period (${delaySec}s) expired, pausing sync")
-                                    pauseCloudSyncForScreenOff()
-                                }
-                            }
                         }
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    cancelScreenOffDisconnectTimer()
-                    screenOffAtElapsedMs = null
+                    clearScreenOffState()
                     if (isSyncStreamHealthyOrConnecting()) {
                         publishRuntimeStatus()
                     } else {
@@ -555,8 +549,7 @@ class MainService : Service() {
                     updateForegroundState()
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    cancelScreenOffDisconnectTimer()
-                    screenOffAtElapsedMs = null
+                    clearScreenOffState()
                     if (!isSyncStreamHealthyOrConnecting()) {
                         scheduleReconnect("user-present")
                     }
@@ -663,6 +656,7 @@ class MainService : Service() {
     private fun start(readInitialClip: Boolean) {
         if (stopRequested) return
         ensureScope()
+        reconcileScreenOffState()
         if (serviceRunning) {
             // This is the path an IME focus change takes (startSyncService / stopSyncService both
             // end up here), and focus is what flips active <-> idle in the notification;
@@ -714,8 +708,7 @@ class MainService : Service() {
         screenshotClipboardWatcher.stop()
         stopPeriodicSync()
         stopHealthMonitor()
-        cancelScreenOffDisconnectTimer()
-        screenOffAtElapsedMs = null
+        clearScreenOffState()
         activeRuntimeFingerprint = null
         stopForegroundState()
         publishRuntimeStatus(
@@ -864,6 +857,7 @@ class MainService : Service() {
     }
 
     private fun refreshSyncRuntime() {
+        reconcileScreenOffState()
         if (shouldRunJsSync()) startJsSyncTick() else stopJsSyncTick()
         if (!shouldRunSyncLoops() && !shouldRunJsSync()) {
             stopPeriodicSync()
@@ -2729,14 +2723,74 @@ class MainService : Service() {
             prefs.getString(ScreenOffDisconnectPolicy.PREF_KEY, ScreenOffDisconnectPolicy.DEFAULT_DELAY_VALUE)
         )
 
+    @Synchronized
     private fun cancelScreenOffDisconnectTimer() {
         screenOffDisconnectJob?.cancel()
         screenOffDisconnectJob = null
     }
 
-    private fun pauseCloudSyncForScreenOff() {
+    @Synchronized
+    private fun clearScreenOffState() {
         cancelScreenOffDisconnectTimer()
         screenOffAtElapsedMs = null
+        screenOffPauseActive = false
+    }
+
+    @Synchronized
+    private fun markScreenOffPaused() {
+        screenOffPauseActive = true
+        screenOffAtElapsedMs = null
+        cancelScreenOffDisconnectTimer()
+    }
+
+    private fun reconcileScreenOffState() {
+        if (isScreenInteractive()) {
+            if (screenOffPauseActive || screenOffAtElapsedMs != null) {
+                clearScreenOffState()
+            }
+            return
+        }
+        val delaySec = screenOffDisconnectDelaySeconds()
+        if (delaySec > 0 && !screenOffPauseActive && screenOffAtElapsedMs == null) {
+            ensureScreenOffGraceTimerArmed(delaySec)
+        }
+    }
+
+    @Synchronized
+    private fun ensureScreenOffGraceTimerArmed(delaySec: Int) {
+        if (delaySec <= 0 || screenOffPauseActive) return
+        if (screenOffAtElapsedMs != null && screenOffDisconnectJob?.isActive == true) return
+        val offAt = screenOffAtElapsedMs ?: SystemClock.elapsedRealtime().also {
+            screenOffAtElapsedMs = it
+        }
+        val remainingMs = ScreenOffDisconnectPolicy.remainingDelayMs(
+            delaySeconds = delaySec,
+            screenOffAtElapsedMs = offAt,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+        if (remainingMs <= 0L) {
+            scope.launch(Dispatchers.Main) {
+                if (!isScreenInteractive() && screenOffAtElapsedMs == offAt) {
+                    pauseCloudSyncForScreenOff()
+                }
+            }
+            return
+        }
+        cancelScreenOffDisconnectTimer()
+        Log.d(TAG, "[Power] Screen turned off, will pause sync after ${remainingMs}ms")
+        screenOffDisconnectJob = scope.launch {
+            delay(remainingMs)
+            withContext(Dispatchers.Main) {
+                if (!isScreenInteractive() && screenOffAtElapsedMs == offAt) {
+                    Log.d(TAG, "[Power] Screen-off grace period (${delaySec}s) expired, pausing sync")
+                    pauseCloudSyncForScreenOff()
+                }
+            }
+        }
+    }
+
+    private fun pauseCloudSyncForScreenOff() {
+        markScreenOffPaused()
         stopPeriodicSync()
         stopHealthMonitor()
         if (cloudSyncEnabled()) {
@@ -2751,6 +2805,7 @@ class MainService : Service() {
             delaySeconds = screenOffDisconnectDelaySeconds(),
             screenOffAtElapsedMs = screenOffAtElapsedMs,
             nowElapsedMs = SystemClock.elapsedRealtime(),
+            pauseActive = screenOffPauseActive,
         )
     }
 

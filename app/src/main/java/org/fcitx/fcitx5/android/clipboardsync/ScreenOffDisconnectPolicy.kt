@@ -36,10 +36,13 @@ internal object ScreenOffDisconnectPolicy {
         delaySeconds: Int,
         screenOffAtElapsedMs: Long?,
         nowElapsedMs: Long,
+        pauseActive: Boolean = false,
     ): Boolean {
         if (delaySeconds < 0) return true
-        if (delaySeconds == 0) return false
-        val offAt = screenOffAtElapsedMs ?: return false
+        if (delaySeconds == 0 || pauseActive) return false
+        // When powerManager.isInteractive flips false slightly before ACTION_SCREEN_OFF arrives,
+        // screenOffAtElapsedMs is still null; stay alive until the grace timer expires.
+        val offAt = screenOffAtElapsedMs ?: return true
         val elapsedMs = (nowElapsedMs - offAt).coerceAtLeast(0L)
         return elapsedMs < delaySeconds * 1_000L
     }

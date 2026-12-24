@@ -34,7 +34,10 @@ class ScreenOffDisconnectPolicyTest {
         assertTrue(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(-1, 1_000L, 999_999_999L))
 
         // Timed grace period (5 min = 300_000 ms)
-        assertFalse(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, null, 10_000L))
+        // Before ACTION_SCREEN_OFF arrives (screenOffAtElapsedMs == null, pauseActive == false): keep alive!
+        assertTrue(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, null, 10_000L, pauseActive = false))
+        // After grace timer expires (pauseActive == true): stay paused!
+        assertFalse(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, null, 10_000L, pauseActive = true))
         assertTrue(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, 10_000L, 10_000L))
         assertTrue(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, 10_000L, 309_999L))
         assertFalse(ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(300, 10_000L, 310_000L))
