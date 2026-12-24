@@ -162,6 +162,15 @@ class BoundedWebSocketTransportTest {
         assertTrue(result.failure.toString(), result.failure?.message?.contains("SOCKS") == true)
         assertEquals("", result.request)
     }
+    @Test fun defaultProxySelectorWorksWithNonRootPathAndQueryParameters() {
+        val result = exercise(configure = { builder, _ ->
+            builder.proxy(null).proxySelector(object : ProxySelector() {
+                override fun select(uri: URI) = listOf(Proxy.NO_PROXY)
+                override fun connectFailed(uri: URI, address: SocketAddress, failure: IOException) { }
+            })
+        }) { it.write(wsHeader(1, 2)); it.write("ok".toByteArray()) }
+        assertNull(result.failure); assertEquals("ok", result.message)
+    }
     @Test fun selectedPlainSocksFailsWithoutSilentlyFallingBackToDirect() {
         val result = exercise(configure = { builder, port ->
             builder.proxy(null).proxySelector(object : ProxySelector() {

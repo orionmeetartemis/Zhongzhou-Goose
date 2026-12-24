@@ -60,6 +60,9 @@ import org.fcitx.fcitx5.android.clipboardsync.network.HashUtils
 import org.fcitx.fcitx5.android.clipboardsync.network.OneClipEventClient
 import org.fcitx.fcitx5.android.clipboardsync.network.SyncClient
 import org.fcitx.fcitx5.android.clipboardsync.network.SyncClient.ServerBackend
+import org.fcitx.fcitx5.android.clipboardsync.network.SyncClipboardHistoryRecord
+import org.fcitx.fcitx5.android.clipboardsync.network.SyncClipboardPushEvent
+import org.fcitx.fcitx5.android.clipboardsync.network.SyncClipboardSignalRClient
 import org.fcitx.fcitx5.android.clipboardsync.service.QuickSyncTileService
 import org.fcitx.fcitx5.android.clipboardsync.ui.ClipboardCaptureActivity
 import org.fcitx.fcitx5.android.clipboardsync.ui.StoragePathUtils
@@ -67,6 +70,7 @@ import org.fcitx.fcitx5.android.utils.userManager
 import java.io.IOException
 import android.provider.OpenableColumns
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class MainService : Service() {
 
@@ -232,7 +236,7 @@ class MainService : Service() {
             context: Context,
             reason: String,
             forceEnableSync: Boolean = false,
-            imeSyncActive: Boolean = false
+            imeSyncActive: Boolean? = null
         ) {
             if (!isCredentialStorageUnlocked(context)) {
                 Log.i(TAG, "Skip startSyncService($reason): user storage is still locked")
@@ -255,8 +259,8 @@ class MainService : Service() {
                 }
                 return
             }
-            if (imeSyncActive) {
-                prefs.edit().putBoolean(PREF_IME_SYNC_ACTIVE, true).apply()
+            if (imeSyncActive != null && prefs.getBoolean(PREF_IME_SYNC_ACTIVE, false) != imeSyncActive) {
+                prefs.edit().putBoolean(PREF_IME_SYNC_ACTIVE, imeSyncActive).apply()
             }
             val intent = Intent(context, MainService::class.java).apply {
                 action = ACTION_START_SYNC
@@ -276,10 +280,12 @@ class MainService : Service() {
         fun stopSyncService(context: Context) {
             if (!isCredentialStorageUnlocked(context)) return
             val prefs = defaultSharedPreferencesOrNull(context) ?: return
-            prefs
-                .edit()
-                .putBoolean(PREF_IME_SYNC_ACTIVE, false)
-                .apply()
+            if (prefs.getBoolean(PREF_IME_SYNC_ACTIVE, false)) {
+                prefs
+                    .edit()
+                    .putBoolean(PREF_IME_SYNC_ACTIVE, false)
+                    .apply()
+            }
             if (shouldAutoStart(context)) {
                 startSyncService(context, "ime-stop-refresh")
                 return
@@ -372,6 +378,10 @@ class MainService : Service() {
     private var clipCascadeClient: ClipCascadeClient? = null
     private var remoteClipboardQueue: RemoteClipboardQueue<ClipCascadeClipboardData>? = null
     private var oneClipClient: OneClipEventClient? = null
+    private var syncClipboardClient: SyncClipboardSignalRClient? = null
+    private var syncClipboardEventQueue: RemoteClipboardQueue<SyncClipboardPushEvent>? = null
+    private val signalRUnsupportedEndpoints = ConcurrentHashMap.newKeySet<String>()
+    private var lastForegroundNotificationText: String? = null
     private var lastNetworkAvailableAt = 0L
     private var connectionSessionId = 0
     private var activeEndpointIdentity: String? = null
@@ -391,6 +401,12 @@ class MainService : Service() {
     private var lastRemoteContent: String? = null
     private var lastRemoteRevision: String? = null
     private var lastUploadedContent: String? = null
+    @Volatile
+    private var inFlightUploadTextSha256: String? = null
+    private var lastSyncedSyncClipboardMetadataKey: String? = null
+    private val recentImportedSyncClipboardItems = object : LinkedHashMap<String, ClipboardData>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ClipboardData>?): Boolean = size > 64
+    }
     private var lastSuccessfulRemoteSyncAt = 0L
     private var lastBackendActivityAt = 0L
     private var lastClipboardReadFailureLoggedAt = 0L
@@ -810,7 +826,7 @@ class MainService : Service() {
                 if (!shouldRunSyncLoops()) continue
                 val endpoint = currentEndpoint()
                 val backend = endpoint.backend
-                if (backend == ServerBackend.SYNCCLIPBOARD) {
+                if (backend == ServerBackend.SYNCCLIPBOARD && endpoint.identity in signalRUnsupportedEndpoints) {
                     if (syncJob?.isActive != true) {
                         Log.w(TAG, "[Health] Polling loop is inactive, restarting")
                         startPeriodicSync()
@@ -821,7 +837,7 @@ class MainService : Service() {
                 val connected = when (backend) {
                     ServerBackend.CLIPCASCADE -> clipCascadeClient?.isConnected() == true
                     ServerBackend.ONECLIP -> oneClipClient?.isConnected() == true
-                    ServerBackend.SYNCCLIPBOARD -> true
+                    ServerBackend.SYNCCLIPBOARD -> syncClipboardClient?.isConnected() == true
                 }
                 if (!connected || syncJob?.isActive != true) {
                     Log.w(TAG, "[Health] Event stream is disconnected, restarting $backend")
@@ -830,28 +846,6 @@ class MainService : Service() {
                 }
 
                 val now = SystemClock.elapsedRealtime()
-                // Only SyncClipboard takes the fallback pull. ClipCascade is a pure event-stream
-                // backend: SyncClient.fetchClipboard throws UnsupportedOperationException for it.
-                // This block used to run unconditionally, so a healthy idle websocket still issued
-                // a fetch that was guaranteed to fail — and the failure then entered the full
-                // connectivity path (login, PBKDF2, extra HTTP round trips) and could mark a
-                // healthy connection unreachable. ClipCascade liveness is decided by isConnected()
-                // above and the stale threshold below. OneClip keeps its fallback: polling is a
-                // supported, revision-aware path for it.
-                if (backend == ServerBackend.SYNCCLIPBOARD &&
-                    now - lastSuccessfulRemoteSyncAt >= currentFallbackPullDelayMs()
-                ) {
-                    try {
-                        checkRemoteClipboard()
-                        flushPendingUploads("health-fallback")
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        Log.e(TAG, "[Health] Fallback pull failed for ${endpoint.address}", error)
-                        handleConnectivityFailure(endpoint, error)
-                    }
-                }
-
                 if (now - lastBackendActivityAt >= currentStaleReconnectDelayMs()) {
                     Log.w(TAG, "[Health] Backend stream appears stale, forcing reconnect for $backend")
                     startPeriodicSync()
@@ -889,7 +883,13 @@ class MainService : Service() {
                 return
             }
 
-            ServerBackend.SYNCCLIPBOARD -> Unit
+            ServerBackend.SYNCCLIPBOARD -> {
+                if (currentEndpoint().identity !in signalRUnsupportedEndpoints) {
+                    Log.d(TAG, "[SyncClipboard] Starting persistent SignalR sync")
+                    startSyncClipboardSync()
+                    return
+                }
+            }
         }
 
         Log.d(TAG, "[Pull] Starting periodic sync")
@@ -932,6 +932,7 @@ class MainService : Service() {
         networkReconnectJob = null
         disconnectClipCascadeClient()
         disconnectOneClipClient()
+        disconnectSyncClipboardClient()
     }
 
     private fun startClipCascadeSync() {
@@ -1079,6 +1080,296 @@ class MainService : Service() {
         }
     }
 
+    private fun startSyncClipboardSync() {
+        disconnectSyncClipboardClient()
+        syncJob = scope.launch {
+            while (isActive) {
+                if (!shouldRunSyncLoops()) {
+                    Log.d(TAG, "[SyncClipboard] Sync loops are disabled, stop SignalR loop")
+                    break
+                }
+                val endpoint = currentEndpoint()
+                if (endpoint.address.isBlank()) {
+                    Log.d(TAG, "[SyncClipboard] Server address is blank, skipping SignalR sync")
+                    return@launch
+                }
+                if (endpoint.identity in signalRUnsupportedEndpoints) {
+                    Log.i(TAG, "[SyncClipboard] Endpoint does not expose SignalR hub, falling back to polling")
+                    scope.launch { startPeriodicSync() }
+                    return@launch
+                }
+
+                val username = currentUsernameForProfile(endpoint.profileKey)
+                val password = currentPasswordForProfile(endpoint.profileKey)
+                val client = SyncClipboardSignalRClient(
+                    serverUrl = endpoint.address,
+                    username = username,
+                    password = password,
+                )
+                syncClipboardClient = client
+                val receiveQueue = RemoteClipboardQueue<SyncClipboardPushEvent>(
+                    scope = this,
+                    maxBytes = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(32L * 1024 * 1024),
+                    maxItems = 64,
+                    weight = { event ->
+                        when (event) {
+                            is SyncClipboardPushEvent.ProfileChanged ->
+                                128L + 2L * (event.profile.text.length.toLong() + event.profile.dataName.length + event.profile.hash.length)
+                            is SyncClipboardPushEvent.HistoryChanged ->
+                                128L + 2L * (event.record.text.length.toLong() + event.record.hash.length)
+                        }
+                    },
+                ) { event ->
+                    try {
+                        handleSyncClipboardPushEvent(endpoint, event)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.e(TAG, "[SyncClipboard] Could not apply SignalR event", error)
+                    }
+                }
+                syncClipboardEventQueue = receiveQueue
+
+                try {
+                    client.connect(
+                        onActivity = ::markBackendActivity,
+                        onEvent = { event ->
+                            markBackendActivity()
+                            if (!receiveQueue.offer(event)) {
+                                Log.w(TAG, "[SyncClipboard] Event queue exceeded budget; reconnecting to catch up")
+                                receiveQueue.close()
+                                client.close()
+                            }
+                        },
+                    )
+                    markBackendActivity()
+                    checkRemoteClipboard()
+                    resetFailureState()
+                    flushPendingUploads("syncclipboard-connected")
+
+                    val closeCause = client.awaitClose()
+                    if (!isActive) {
+                        return@launch
+                    }
+
+                    val error = closeCause as? Exception
+                        ?: IOException("SyncClipboard SignalR disconnected")
+                    if (handleConnectivityFailure(endpoint, error)) {
+                        continue
+                    }
+                    delay(5000)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SyncClipboardSignalRClient.SignalRUnsupportedException) {
+                    Log.i(TAG, "[SyncClipboard] SignalR hub unavailable on ${endpoint.address}; switching to HTTP polling")
+                    signalRUnsupportedEndpoints.add(endpoint.identity)
+                    scope.launch { startPeriodicSync() }
+                    return@launch
+                } catch (e: Exception) {
+                    if (handleConnectivityFailure(endpoint, e)) {
+                        continue
+                    }
+                    Log.e(TAG, "[SyncClipboard] SignalR connection loop error", e)
+                    delay(5000)
+                } finally {
+                    receiveQueue.close()
+                    if (syncClipboardEventQueue === receiveQueue) {
+                        syncClipboardEventQueue = null
+                    }
+                    if (syncClipboardClient === client) {
+                        syncClipboardClient = null
+                    }
+                    client.close()
+                }
+            }
+        }
+    }
+
+    private suspend fun handleSyncClipboardPushEvent(
+        endpoint: ServerEndpoint,
+        event: SyncClipboardPushEvent,
+    ) {
+        remoteFetchMutex.withLock {
+            if (currentEndpoint().identity != endpoint.identity) return@withLock
+            ensureEndpointState(endpoint)
+            noteRemoteSyncSuccess()
+            when (event) {
+                is SyncClipboardPushEvent.ProfileChanged ->
+                    applySyncClipboardProfilePush(endpoint, event.profile)
+                is SyncClipboardPushEvent.HistoryChanged ->
+                    applySyncClipboardHistoryPush(endpoint, event.record)
+            }
+        }
+    }
+
+    private suspend fun applySyncClipboardProfilePush(
+        endpoint: ServerEndpoint,
+        profile: ClipboardData,
+    ) {
+        val metadataKey = SyncClient.syncClipboardMetadataKey(profile)
+        if (!profile.hasData && profile.type.equals("Text", ignoreCase = true)) {
+            val previewText = filteredRemoteText(profile)
+            acknowledgePendingUploads(previewText)
+            if (previewText == lastLocalContent || previewText == lastUploadedContent || previewText == lastRemoteContent) {
+                if (metadataKey == lastSyncedSyncClipboardMetadataKey) return
+            }
+        }
+        if (isCurrentSyncClipboardProfileUnchanged(profile)) {
+            return
+        }
+        if (!shouldAcceptIncomingMetadata(profile)) {
+            Log.d(TAG, "[SyncClipboard] Push profile skipped by metadata/echo filter: type=${profile.type} name=${profile.dataName}")
+            lastSyncedSyncClipboardMetadataKey = metadataKey
+            return
+        }
+
+        val downloadUri = resolveDownloadUri()
+        val cached = recentImportedSyncClipboardItems[metadataKey]?.takeIf(::isCachedSyncClipboardItemUsable)
+        val alreadyInHistory = cached != null
+        val materialized = cached ?: SyncClient.materializeSyncClipboardProfile(
+            context = this,
+            serverUrl = endpoint.address,
+            username = currentUsernameForProfile(endpoint.profileKey),
+            pass = currentPasswordForProfile(endpoint.profileKey),
+            profile = profile,
+            downloadDirUri = downloadUri,
+        )
+
+        if (!shouldAcceptIncomingClipboard(materialized) || isSuppressedRemoteClipboard(materialized)) {
+            lastSyncedSyncClipboardMetadataKey = metadataKey
+            return
+        }
+        if (materialized.text.isBlank() && !materialized.type.equals("Text", ignoreCase = true)) {
+            Log.d(TAG, "[SyncClipboard] Skipping pushed binary profile without readable local URI: type=${materialized.type}")
+            return
+        }
+
+        val remoteText = filteredRemoteText(materialized)
+        acknowledgePendingUploads(remoteText)
+        val localEcho = shouldSkipRemoteImportForLocalEcho(materialized, remoteText)
+        val imported = when {
+            alreadyInHistory || localEcho -> true
+            else -> importRemoteClipboardEntry(materialized, downloadUri, remoteText)
+        }
+        if (imported) {
+            lastSyncedSyncClipboardMetadataKey = metadataKey
+            recentImportedSyncClipboardItems[metadataKey] = materialized
+        } else {
+            ensureRemoteBinding()
+        }
+
+        if (
+            remoteText.isNotEmpty() &&
+            remoteText != lastLocalContent &&
+            remoteText != lastRemoteContent &&
+            remoteText != lastUploadedContent
+        ) {
+            Log.d(TAG, "[SyncClipboard] Remote profile changed via SignalR, updating local")
+            lastRemoteContent = remoteText
+            lastLocalContent = remoteText
+            lastUploadedContent = remoteText
+            persistLastSyncedContent(remoteText)
+            rememberIgnoredRemoteClipboardContent(remoteText)
+
+            withContext(Dispatchers.Main) {
+                if (materialized.type.equals("Text", ignoreCase = true)) {
+                    updateSystemClipboard(remoteText)
+                } else {
+                    updateSystemClipboardWithUri(
+                        Uri.parse(remoteText),
+                        downloadUri,
+                        historyEntryAlreadyPresent = imported
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun applySyncClipboardHistoryPush(
+        endpoint: ServerEndpoint,
+        record: SyncClipboardHistoryRecord,
+    ) {
+        val nextRevision = SyncClient.advanceSyncClipboardRevisionWithHistoryRecord(lastRemoteRevision, record)
+        if (record.isDeleted) {
+            nextRevision?.let {
+                lastRemoteRevision = it
+                persistRemoteRevision(endpoint, it)
+            }
+            return
+        }
+
+        val metadata = ClipboardData(
+            id = "${record.type}-${record.hash}",
+            type = record.type,
+            text = record.text,
+            hash = record.hash,
+            hasData = record.hasData,
+            size = record.size,
+        )
+        val metadataKey = SyncClient.syncClipboardMetadataKey(metadata)
+        if (metadataKey in recentImportedSyncClipboardItems || !shouldAcceptIncomingMetadata(metadata)) {
+            nextRevision?.let {
+                lastRemoteRevision = it
+                persistRemoteRevision(endpoint, it)
+            }
+            return
+        }
+
+        val downloadUri = resolveDownloadUri()
+        val materialized = SyncClient.materializeSyncClipboardHistoryRecord(
+            context = this,
+            serverUrl = endpoint.address,
+            username = currentUsernameForProfile(endpoint.profileKey),
+            pass = currentPasswordForProfile(endpoint.profileKey),
+            record = record,
+            downloadDirUri = downloadUri,
+            preDownloadFilter = ::shouldAcceptIncomingMetadata,
+        )
+        if (materialized == null || !shouldAcceptIncomingClipboard(materialized) || isSuppressedRemoteClipboard(materialized)) {
+            nextRevision?.let {
+                lastRemoteRevision = it
+                persistRemoteRevision(endpoint, it)
+            }
+            return
+        }
+        if (materialized.text.isBlank() && !materialized.type.equals("Text", ignoreCase = true)) {
+            return
+        }
+
+        val remoteText = filteredRemoteText(materialized)
+        acknowledgePendingUploads(remoteText)
+        val imported = if (shouldSkipRemoteImportForLocalEcho(materialized, remoteText)) {
+            true
+        } else {
+            importRemoteClipboardEntry(materialized, downloadUri, remoteText)
+        }
+        if (!imported) {
+            ensureRemoteBinding()
+            return
+        }
+        recentImportedSyncClipboardItems[metadataKey] = materialized
+        nextRevision?.let {
+            lastRemoteRevision = it
+            persistRemoteRevision(endpoint, it)
+        }
+    }
+
+    private fun isCurrentSyncClipboardProfileUnchanged(data: ClipboardData): Boolean {
+        val lastKey = lastSyncedSyncClipboardMetadataKey ?: return false
+        if (SyncClient.syncClipboardMetadataKey(data) != lastKey) return false
+        val remote = lastRemoteContent ?: return false
+        return lastLocalContent == remote
+    }
+
+    private fun isCachedSyncClipboardItemUsable(data: ClipboardData): Boolean {
+        if (data.text.isBlank()) return false
+        if (data.type.equals("Text", ignoreCase = true)) return true
+        val uri = runCatching { Uri.parse(data.text) }.getOrNull() ?: return false
+        return runCatching {
+            contentResolver.openInputStream(uri)?.use { true } == true
+        }.getOrDefault(false)
+    }
+
     private suspend fun checkRemoteClipboard(forceRefresh: Boolean = false) {
         remoteFetchMutex.withLock {
             importedProfileIdsInCurrentSync.clear()
@@ -1105,7 +1396,12 @@ class MainService : Service() {
                 backend = backend,
                 lastRevision = if (forceRefresh && backend == ServerBackend.ONECLIP) null else lastRemoteRevision,
                 downloadDirUri = downloadUri,
-                preDownloadFilter = ::shouldAcceptIncomingMetadata
+                preDownloadFilter = ::shouldAcceptIncomingMetadata,
+                skipCurrentIfUnchanged = if (backend == ServerBackend.SYNCCLIPBOARD && !forceRefresh) {
+                    ::isCurrentSyncClipboardProfileUnchanged
+                } else {
+                    null
+                }
             )
             noteRemoteSyncSuccess()
 
@@ -1169,6 +1465,9 @@ class MainService : Service() {
                     return@forEachIndexed
                 }
                 val imported = importRemoteClipboardEntry(data, downloadUri, remoteText)
+                if (imported && endpoint.backend == ServerBackend.SYNCCLIPBOARD) {
+                    recentImportedSyncClipboardItems[SyncClient.syncClipboardMetadataKey(data)] = data
+                }
                 if (index == itemsToImport.lastIndex) latestItemAlreadyInHistory = imported
                 importedAll = imported && importedAll
             }
@@ -1180,6 +1479,11 @@ class MainService : Service() {
             }
 
             val latestItem = itemsToImport.last()
+            if (endpoint.backend == ServerBackend.SYNCCLIPBOARD) {
+                val latestKey = SyncClient.syncClipboardMetadataKey(latestItem)
+                lastSyncedSyncClipboardMetadataKey = latestKey
+                recentImportedSyncClipboardItems[latestKey] = latestItem
+            }
             val remoteText = filteredRemoteText(latestItem)
             if (
                 remoteText.isNotEmpty() &&
@@ -1771,7 +2075,8 @@ class MainService : Service() {
     }
 
     private fun startForegroundCompat() {
-        val notification = buildForegroundNotification()
+        val text = buildForegroundNotificationText()
+        val notification = buildForegroundNotification(text)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 // Must match the manifest declaration, which is remoteMessaging (see C21).
@@ -1787,6 +2092,7 @@ class MainService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             foregroundActive = true
+            lastForegroundNotificationText = text
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 e is android.app.ForegroundServiceStartNotAllowedException
@@ -1801,6 +2107,7 @@ class MainService : Service() {
                 throw e
             }
             foregroundActive = false
+            lastForegroundNotificationText = null
         }
     }
 
@@ -1829,9 +2136,12 @@ class MainService : Service() {
      */
     private fun refreshForegroundNotification() {
         if (!foregroundActive) return
+        val text = buildForegroundNotificationText()
+        if (text == lastForegroundNotificationText) return
         runCatching {
             (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-                ?.notify(NOTIFICATION_ID, buildForegroundNotification())
+                ?.notify(NOTIFICATION_ID, buildForegroundNotification(text))
+            lastForegroundNotificationText = text
         }.onFailure { Log.w(TAG, "[Service] Failed to refresh foreground notification", it) }
     }
 
@@ -1844,12 +2154,13 @@ class MainService : Service() {
             stopForeground(true)
         }
         foregroundActive = false
+        lastForegroundNotificationText = null
     }
 
-    private fun buildForegroundNotification() = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+    private fun buildForegroundNotification(text: String = buildForegroundNotificationText()) = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
         .setSmallIcon(android.R.drawable.stat_notify_sync)
         .setContentTitle(getString(R.string.keep_alive_notification_title))
-        .setContentText(buildForegroundNotificationText())
+        .setContentText(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -2011,6 +2322,13 @@ class MainService : Service() {
         oneClipClient = null
     }
 
+    private fun disconnectSyncClipboardClient() {
+        syncClipboardEventQueue?.close()
+        syncClipboardEventQueue = null
+        syncClipboardClient?.close()
+        syncClipboardClient = null
+    }
+
     private fun ensureSelfStarted() {
         if (selfStarted) return
         runCatching {
@@ -2026,6 +2344,10 @@ class MainService : Service() {
         activeEndpointIdentity = null
         lastRemoteRevision = null
         lastRemoteContent = null
+        lastSyncedSyncClipboardMetadataKey = null
+        recentImportedSyncClipboardItems.clear()
+        signalRUnsupportedEndpoints.clear()
+        SyncClient.clearEndpointCache()
     }
 
     private fun resetFailureState() {
@@ -2193,6 +2515,13 @@ class MainService : Service() {
             Log.d(TAG, "[Pull] Skipping echoed uploaded file metadata: name=${data.dataName}")
             return false
         }
+        val inFlightSha = inFlightUploadTextSha256
+        if (inFlightSha != null && data.type.equals("Text", ignoreCase = true) &&
+            data.hash.isNotBlank() && data.hash.equals(inFlightSha, ignoreCase = true)
+        ) {
+            Log.d(TAG, "[Pull] Skipping in-flight uploaded text echo: hash=${data.hash}")
+            return false
+        }
         return if (isBinaryClipboardData(data)) {
             shouldAcceptIncomingBinary(
                 fileName = inferIncomingFileName(data),
@@ -2205,13 +2534,22 @@ class MainService : Service() {
 
     private fun isRecentUploadedFileEcho(data: ClipboardData): Boolean {
         if (!isBinaryClipboardData(data)) return false
-        val fileName = inferIncomingFileName(data)?.takeIf { it.isNotBlank() } ?: return false
+        val remoteHash = data.hash.trim()
+        val fileName = inferIncomingFileName(data)?.takeIf { it.isNotBlank() }
+        if (remoteHash.isEmpty() && fileName == null) return false
         val size = data.size.takeIf { it > 0 }
         pruneRecentUploadedFiles()
         return synchronized(recentUploadedFiles) {
             recentUploadedFiles.any { uploaded ->
-                uploaded.fileName == fileName &&
+                val hashMatches = remoteHash.isNotEmpty() && (
+                    uploaded.hash.equals(remoteHash, ignoreCase = true) ||
+                        HashUtils.calculateFileHashFromContentSha256(uploaded.fileName, uploaded.hash)
+                            .equals(remoteHash, ignoreCase = true)
+                    )
+                val nameAndSizeMatches = fileName != null &&
+                    uploaded.fileName == fileName &&
                     (size == null || uploaded.size == size)
+                hashMatches || nameAndSizeMatches
             }
         }
     }
@@ -2628,9 +2966,14 @@ class MainService : Service() {
     ): Boolean {
         if (remoteText.isBlank()) return false
         if (!data.type.equals("Text", ignoreCase = true)) {
-            return isRecentUploadedFileEcho(data)
+            return remoteText == lastRemoteContent ||
+                remoteText == lastLocalContent ||
+                remoteText == lastUploadedContent ||
+                isRecentUploadedFileEcho(data)
         }
-        return remoteText == lastLocalContent || remoteText == lastUploadedContent
+        return remoteText == lastRemoteContent ||
+            remoteText == lastLocalContent ||
+            remoteText == lastUploadedContent
     }
 
     private fun rememberUploadedFile(content: String) {
@@ -2703,11 +3046,17 @@ class MainService : Service() {
             storedRemoteRevisions[endpoint.identity]
         }
         lastRemoteContent = null
+        lastSyncedSyncClipboardMetadataKey = null
+        recentImportedSyncClipboardItems.clear()
     }
 
     private fun persistRemoteRevision(endpoint: ServerEndpoint, revision: String) {
-        synchronized(storedRemoteRevisions) { storedRemoteRevisions[endpoint.identity] = revision }
-        persistRemoteRevisions()
+        val changed = synchronized(storedRemoteRevisions) {
+            storedRemoteRevisions.put(endpoint.identity, revision) != revision
+        }
+        if (changed) {
+            persistRemoteRevisions()
+        }
     }
 
     private suspend fun flushPendingUploads(reason: String, force: Boolean = false) {
@@ -2760,25 +3109,41 @@ class MainService : Service() {
             throw IOException("Server address is blank")
         }
 
-        if (backend == ServerBackend.CLIPCASCADE) {
-            val activeClient = clipCascadeClient
-            if (activeClient?.isConnected() == true) {
-                val outgoing = SyncClient.buildClipCascadeClipboardData(this@MainService, text)
-                activeClient.sendClipboard(
-                    payload = outgoing.payload,
-                    type = outgoing.type,
-                    filename = outgoing.filename
-                )
+        val isUriPayload = text.startsWith("content://") || text.startsWith("file://")
+        if (isUriPayload) {
+            // Record the file fingerprint before the HTTP upload so an immediate SignalR
+            // broadcast arriving before the HTTP response returns is still recognized as our echo.
+            rememberUploadedFile(text)
+        } else {
+            inFlightUploadTextSha256 = HashUtils.sha256(text)
+        }
+        try {
+            if (backend == ServerBackend.CLIPCASCADE) {
+                val activeClient = clipCascadeClient
+                if (activeClient?.isConnected() == true) {
+                    val outgoing = SyncClient.buildClipCascadeClipboardData(this@MainService, text)
+                    activeClient.sendClipboard(
+                        payload = outgoing.payload,
+                        type = outgoing.type,
+                        filename = outgoing.filename
+                    )
+                } else {
+                    SyncClient.putClipboard(this@MainService, url, user, pass, backend, text)
+                }
             } else {
                 SyncClient.putClipboard(this@MainService, url, user, pass, backend, text)
             }
-        } else {
-            SyncClient.putClipboard(this@MainService, url, user, pass, backend, text)
+            lastUploadedContent = text
+            if (!isUriPayload && backend == ServerBackend.SYNCCLIPBOARD) {
+                val textHash = inFlightUploadTextSha256 ?: HashUtils.sha256(text)
+                lastRemoteContent = text
+                lastSyncedSyncClipboardMetadataKey = "text|${textHash.lowercase(Locale.ROOT)}"
+            }
+            persistLastSyncedContent(text)
+            markBackendActivity()
+        } finally {
+            inFlightUploadTextSha256 = null
         }
-        lastUploadedContent = text
-        rememberUploadedFile(text)
-        persistLastSyncedContent(text)
-        markBackendActivity()
     }
 
     private fun forceUploadClipboard(content: String, origin: String) {

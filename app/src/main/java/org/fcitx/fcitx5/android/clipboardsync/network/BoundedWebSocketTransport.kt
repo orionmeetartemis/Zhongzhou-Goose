@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.clipboardsync.network
 
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.io.IOException
@@ -13,6 +14,9 @@ import javax.net.ssl.*
 
 /** Uses public socket APIs; no dependency on OkHttp's private reader or Android TLS internals. */
 internal object BoundedWebSocketTransport {
+    private fun originUri(url: HttpUrl): URI =
+        HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).build().toUri()
+
     fun client(base: OkHttpClient, secure: Boolean, maxMessage: Long): OkHttpClient {
         val checkedRoutes = ConcurrentHashMap<URI, List<Proxy>>()
         val builder = base.newBuilder()
@@ -25,7 +29,9 @@ internal object BoundedWebSocketTransport {
             // OkHttp deliberately skips network interceptors for WebSocket upgrades.
             .addInterceptor { chain ->
                 if (!secure) {
-                    val uri = chain.request().url.toUri()
+                    // OkHttp's RouteSelector queries ProxySelector with Address.url.toUri(),
+                    // whose path and query are stripped to the origin ("scheme://host:port/").
+                    val uri = originUri(chain.request().url)
                     val routes = base.proxy?.let(::listOf) ?: base.proxySelector.select(uri).toList()
                     // Reject outside RetryAndFollowUpInterceptor: throwing from select() inside
                     // RouteSelector construction can make OkHttp retry before advancing a route.

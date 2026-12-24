@@ -81,7 +81,12 @@ class HashUtilsStreamingTest {
     fun calculateFileHashStillUsesTheSameSha256() {
         // 文件哈希由 sha256(ByteArray) 派生，共用同一条编码路径，这里锁住它的输入关系。
         val bytes = "hello".toByteArray()
-        val expected = HashUtils.sha256("hello|${HashUtils.sha256(bytes).uppercase()}").lowercase()
+        val contentSha = HashUtils.sha256(bytes)
+        val expected = HashUtils.sha256("hello|${contentSha.uppercase()}").lowercase()
         Assert.assertEquals(expected, HashUtils.calculateFileHash("hello", bytes).lowercase())
+        Assert.assertEquals(
+            HashUtils.calculateFileHash("dir/sub/hello.png", bytes),
+            HashUtils.calculateFileHashFromContentSha256("dir\\sub\\hello.png", contentSha)
+        )
     }
 }

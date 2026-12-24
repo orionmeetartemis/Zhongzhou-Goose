@@ -28,6 +28,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object SyncClient {
@@ -69,7 +70,31 @@ object SyncClient {
     private const val SAVED_URI_READY_RETRY_DELAY_MS = 150L
     private const val CLIPBOARD_CACHE_DIR = "clipboard_shared"
     private const val FILE_PROVIDER_SUFFIX = ".fileprovider"
+    private const val MAX_ENDPOINT_CACHE_ENTRIES = 32
     private val ONECLIP_UNSUPPORTED_FILE_TYPES = setOf("code", "file")
+    private val currentJsonEtags = ConcurrentHashMap<String, String>()
+    private val historyApiUnsupportedBaseUrls = ConcurrentHashMap.newKeySet<String>()
+
+    fun clearEndpointCache(serverUrl: String? = null) {
+        if (serverUrl.isNullOrBlank()) {
+            currentJsonEtags.clear()
+            historyApiUnsupportedBaseUrls.clear()
+            return
+        }
+        runCatching { getBaseAndJsonUrl(serverUrl) }.getOrNull()?.let { (baseUrl, jsonUrl) ->
+            currentJsonEtags.remove(jsonUrl)
+            historyApiUnsupportedBaseUrls.remove(baseUrl)
+        }
+    }
+
+    fun syncClipboardMetadataKey(data: ClipboardData): String {
+        val type = data.type.trim().lowercase(Locale.ROOT)
+        val hash = data.hash.trim().lowercase(Locale.ROOT)
+        if (hash.isNotEmpty()) {
+            return "$type|$hash"
+        }
+        return "$type|${data.hasData}|${data.dataName}|${data.size}|${data.text}"
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -103,7 +128,8 @@ object SyncClient {
         backend: ServerBackend,
         lastRevision: String? = null,
         downloadDirUri: Uri? = null,
-        preDownloadFilter: ((ClipboardData) -> Boolean)? = null
+        preDownloadFilter: ((ClipboardData) -> Boolean)? = null,
+        skipCurrentIfUnchanged: ((ClipboardData) -> Boolean)? = null
     ): FetchResult {
         return when (backend) {
             ServerBackend.SYNCCLIPBOARD -> fetchSyncClipboard(
@@ -113,7 +139,8 @@ object SyncClient {
                 pass = pass,
                 lastRevision = lastRevision,
                 downloadDirUri = downloadDirUri,
-                preDownloadFilter = preDownloadFilter
+                preDownloadFilter = preDownloadFilter,
+                skipCurrentIfUnchanged = skipCurrentIfUnchanged
             )
 
             ServerBackend.ONECLIP -> fetchOneClipClipboard(
@@ -244,7 +271,8 @@ object SyncClient {
         pass: String,
         lastRevision: String?,
         downloadDirUri: Uri?,
-        preDownloadFilter: ((ClipboardData) -> Boolean)?
+        preDownloadFilter: ((ClipboardData) -> Boolean)?,
+        skipCurrentIfUnchanged: ((ClipboardData) -> Boolean)?
     ): FetchResult {
         fetchSyncClipboardHistory(
             context = context,
@@ -253,7 +281,8 @@ object SyncClient {
             pass = pass,
             lastRevision = lastRevision,
             downloadDirUri = downloadDirUri,
-            preDownloadFilter = preDownloadFilter
+            preDownloadFilter = preDownloadFilter,
+            skipCurrentIfUnchanged = skipCurrentIfUnchanged
         )?.let { return it }
 
         return fetchSyncClipboardCurrent(
@@ -263,8 +292,14 @@ object SyncClient {
             pass = pass,
             lastRevision = lastRevision,
             downloadDirUri = downloadDirUri,
-            preDownloadFilter = preDownloadFilter
+            preDownloadFilter = preDownloadFilter,
+            skipCurrentIfUnchanged = skipCurrentIfUnchanged
         )
+    }
+
+    private fun ClipboardData.withSyncClipboardProfileId(): ClipboardData {
+        if (id.isNotBlank() || hash.isBlank()) return this
+        return copy(id = "$type-$hash")
     }
 
     private suspend fun fetchSyncClipboardCurrent(
@@ -274,15 +309,32 @@ object SyncClient {
         pass: String,
         lastRevision: String?,
         downloadDirUri: Uri?,
-        preDownloadFilter: ((ClipboardData) -> Boolean)?
+        preDownloadFilter: ((ClipboardData) -> Boolean)?,
+        skipCurrentIfUnchanged: ((ClipboardData) -> Boolean)? = null
     ): FetchResult {
-        val previousEtag = lastRevision
+        val (_, jsonUrl) = getBaseAndJsonUrl(serverUrl)
+        val explicitEtag = lastRevision
             ?.takeIf { it.startsWith(REVISION_ETAG_PREFIX) }
             ?.removePrefix(REVISION_ETAG_PREFIX)
+        val previousEtag = explicitEtag ?: currentJsonEtags[jsonUrl]
 
-        val (partialData, newEtag) = fetchClipboardJson(serverUrl, username, pass, previousEtag)
-        if (partialData == null) {
+        val (rawPartialData, newEtag) = fetchClipboardJson(serverUrl, username, pass, previousEtag)
+        if (!newEtag.isNullOrEmpty()) {
+            if (currentJsonEtags.size >= MAX_ENDPOINT_CACHE_ENTRIES && !currentJsonEtags.containsKey(jsonUrl)) {
+                currentJsonEtags.clear()
+            }
+            currentJsonEtags[jsonUrl] = newEtag
+        } else if (rawPartialData != null) {
+            currentJsonEtags.remove(jsonUrl)
+        }
+
+        if (rawPartialData == null) {
             val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: lastRevision
+            return fetchResult(null, revision)
+        }
+        val partialData = rawPartialData.withSyncClipboardProfileId()
+        if (skipCurrentIfUnchanged?.invoke(partialData) == true) {
+            val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: buildRevisionToken(partialData)
             return fetchResult(null, revision)
         }
         if (preDownloadFilter?.invoke(partialData) == false) {
@@ -302,7 +354,8 @@ object SyncClient {
         pass: String,
         lastRevision: String?,
         downloadDirUri: Uri?,
-        preDownloadFilter: ((ClipboardData) -> Boolean)?
+        preDownloadFilter: ((ClipboardData) -> Boolean)?,
+        skipCurrentIfUnchanged: ((ClipboardData) -> Boolean)?
     ): FetchResult? {
         val cursor = decodeSyncClipboardHistoryCursor(lastRevision)
         if (cursor == null) {
@@ -324,7 +377,8 @@ object SyncClient {
                 pass = pass,
                 lastRevision = null,
                 downloadDirUri = downloadDirUri,
-                preDownloadFilter = preDownloadFilter
+                preDownloadFilter = preDownloadFilter,
+                skipCurrentIfUnchanged = skipCurrentIfUnchanged
             )
 
             return if (bootstrapRevision != null) {
@@ -369,7 +423,8 @@ object SyncClient {
                 pass = pass,
                 lastRevision = null,
                 downloadDirUri = downloadDirUri,
-                preDownloadFilter = preDownloadFilter
+                preDownloadFilter = preDownloadFilter,
+                skipCurrentIfUnchanged = skipCurrentIfUnchanged
             )
             return if (currentResult.items.isEmpty()) {
                 FetchResult(emptyList(), historyRevision)
@@ -862,6 +917,104 @@ object SyncClient {
         )
     }
 
+    suspend fun materializeSyncClipboardProfile(
+        context: Context,
+        serverUrl: String,
+        username: String,
+        pass: String,
+        profile: ClipboardData,
+        downloadDirUri: Uri? = null
+    ): ClipboardData {
+        val normalized = profile.withSyncClipboardProfileId()
+        if (!normalized.hasData) {
+            return normalized
+        }
+        if (normalized.dataName.isNotBlank()) {
+            return downloadDetails(
+                context = context,
+                serverUrl = serverUrl,
+                username = username,
+                pass = pass,
+                data = normalized,
+                downloadDirUri = downloadDirUri
+            )
+        }
+        if (normalized.hash.isNotBlank()) {
+            val syntheticRecord = SyncClipboardHistoryRecord(
+                hash = normalized.hash,
+                text = normalized.text,
+                type = normalized.type,
+                size = normalized.size,
+                hasData = true
+            )
+            return downloadSyncClipboardHistoryData(
+                context = context,
+                serverUrl = serverUrl,
+                username = username,
+                pass = pass,
+                record = syntheticRecord,
+                metadata = normalized,
+                downloadDirUri = downloadDirUri
+            )
+        }
+        return normalized
+    }
+
+    suspend fun materializeSyncClipboardHistoryRecord(
+        context: Context,
+        serverUrl: String,
+        username: String,
+        pass: String,
+        record: SyncClipboardHistoryRecord,
+        downloadDirUri: Uri? = null,
+        preDownloadFilter: ((ClipboardData) -> Boolean)? = null
+    ): ClipboardData? {
+        if (record.isDeleted) return null
+        val metadata = historyRecordToClipboardData(record)
+        if (preDownloadFilter?.invoke(metadata) == false) return null
+        return if (record.hasData) {
+            downloadSyncClipboardHistoryData(
+                context = context,
+                serverUrl = serverUrl,
+                username = username,
+                pass = pass,
+                record = record,
+                metadata = metadata,
+                downloadDirUri = downloadDirUri
+            )
+        } else {
+            metadata
+        }
+    }
+
+    fun advanceSyncClipboardRevisionWithHistoryRecord(
+        lastRevision: String?,
+        record: SyncClipboardHistoryRecord
+    ): String? {
+        val cursor = decodeSyncClipboardHistoryCursor(lastRevision)
+        if (cursor != null) {
+            return encodeSyncClipboardHistoryCursor(
+                advanceSyncClipboardHistoryCursor(cursor, listOf(record))
+            )
+        }
+        if (historyRecordModifiedAtMillis(record) <= 0L) {
+            return lastRevision
+        }
+        return buildBootstrapHistoryCursor(listOf(record))
+            ?.let(::encodeSyncClipboardHistoryCursor)
+            ?: lastRevision
+    }
+
+    private data class ResolvedSafTarget(
+        val file: DocumentFile,
+        val alreadyMatches: Boolean
+    )
+
+    private data class ResolvedCacheTarget(
+        val file: File,
+        val alreadyMatches: Boolean
+    )
+
     private suspend fun saveFile(
         context: Context,
         dirUri: Uri,
@@ -872,16 +1025,20 @@ object SyncClient {
         return try {
             val dir = DocumentFile.fromTreeUri(context, dirUri)
             if (dir != null && dir.isDirectory) {
-                val targetFile = resolveWritableTargetFile(
+                val resolved = resolveWritableTargetFile(
                     context = context,
                     dir = dir,
                     fileName = fileName,
                     bytes = bytes,
                     mimeType = mimeType
                 )
-                if (targetFile != null) {
-                    writeBytes(context, targetFile.uri, bytes)
-                    waitUntilReadable(context, targetFile.uri, bytes.size)
+                if (resolved != null) {
+                    if (resolved.alreadyMatches) {
+                        resolved.file.uri
+                    } else {
+                        writeBytes(context, resolved.file.uri, bytes)
+                        waitUntilReadable(context, resolved.file.uri, bytes.size)
+                    }
                 } else {
                     null
                 }
@@ -907,17 +1064,19 @@ object SyncClient {
         return try {
             val cacheRoot = File(context.cacheDir, CLIPBOARD_CACHE_DIR).apply { mkdirs() }
             val normalizedName = sanitizeFileName(fileName)
-            val targetFile = resolveWritableCacheTargetFile(cacheRoot, normalizedName, bytes)
-            targetFile.outputStream().use {
-                it.write(bytes)
-                it.flush()
+            val resolved = resolveWritableCacheTargetFile(cacheRoot, normalizedName, bytes)
+            if (!resolved.alreadyMatches) {
+                resolved.file.outputStream().use {
+                    it.write(bytes)
+                    it.flush()
+                }
             }
             val uri = FileProvider.getUriForFile(
                 context,
                 context.packageName + FILE_PROVIDER_SUFFIX,
-                targetFile
+                resolved.file
             )
-            waitUntilReadable(context, uri, bytes.size)
+            if (resolved.alreadyMatches) uri else waitUntilReadable(context, uri, bytes.size)
         } catch (e: CancellationException) {
             // See saveFile: cancellation is not a save failure.
             throw e
@@ -927,22 +1086,26 @@ object SyncClient {
         }
     }
 
-    private fun resolveWritableCacheTargetFile(cacheRoot: File, fileName: String, bytes: ByteArray): File {
+    private fun resolveWritableCacheTargetFile(
+        cacheRoot: File,
+        fileName: String,
+        bytes: ByteArray
+    ): ResolvedCacheTarget {
         val existing = File(cacheRoot, fileName)
         if (!existing.exists()) {
-            return existing
+            return ResolvedCacheTarget(existing, alreadyMatches = false)
         }
         if (fileContentEquals(existing, bytes)) {
-            return existing
+            return ResolvedCacheTarget(existing, alreadyMatches = true)
         }
         val contentHash = HashUtils.sha256(bytes).take(8)
         for (attempt in 0..99) {
             val candidate = File(cacheRoot, buildCollisionSafeFileName(fileName, contentHash, attempt))
             if (!candidate.exists()) {
-                return candidate
+                return ResolvedCacheTarget(candidate, alreadyMatches = false)
             }
             if (fileContentEquals(candidate, bytes)) {
-                return candidate
+                return ResolvedCacheTarget(candidate, alreadyMatches = true)
             }
         }
         throw IOException("Unable to allocate cache file for $fileName")
@@ -992,13 +1155,13 @@ object SyncClient {
         fileName: String,
         bytes: ByteArray,
         mimeType: String
-    ): DocumentFile? {
+    ): ResolvedSafTarget? {
         val existingFile = dir.findFile(fileName)?.takeIf { it.isFile }
         if (existingFile == null) {
-            return dir.createFile(mimeType, fileName)
+            return dir.createFile(mimeType, fileName)?.let { ResolvedSafTarget(it, alreadyMatches = false) }
         }
         if (contentMatchesExisting(context, existingFile.uri, bytes)) {
-            return existingFile
+            return ResolvedSafTarget(existingFile, alreadyMatches = true)
         }
 
         val contentHash = HashUtils.sha256(bytes).take(8)
@@ -1007,10 +1170,10 @@ object SyncClient {
             val candidateFile = dir.findFile(candidateName)?.takeIf { it.isFile }
             if (candidateFile == null) {
                 Log.i(TAG, "[Pull] Avoiding in-place overwrite for $fileName, creating $candidateName instead")
-                return dir.createFile(mimeType, candidateName)
+                return dir.createFile(mimeType, candidateName)?.let { ResolvedSafTarget(it, alreadyMatches = false) }
             }
             if (contentMatchesExisting(context, candidateFile.uri, bytes)) {
-                return candidateFile
+                return ResolvedSafTarget(candidateFile, alreadyMatches = true)
             }
         }
 
@@ -1132,6 +1295,9 @@ object SyncClient {
         modifiedAfter: String?
     ): List<SyncClipboardHistoryRecord>? {
         val (baseUrl, _) = getBaseAndJsonUrl(serverUrl)
+        if (baseUrl in historyApiUnsupportedBaseUrls) {
+            return null
+        }
         val credential = Credentials.basic(username, pass)
         val formBody = FormBody.Builder()
             .add("page", page.toString())
@@ -1150,6 +1316,10 @@ object SyncClient {
 
         client.newCall(request).execute().use { response ->
             if (response.code == 404 || response.code == 405) {
+                if (historyApiUnsupportedBaseUrls.size >= MAX_ENDPOINT_CACHE_ENTRIES) {
+                    historyApiUnsupportedBaseUrls.clear()
+                }
+                historyApiUnsupportedBaseUrls.add(baseUrl)
                 Log.d(TAG, "[Pull] SyncClipboard history API is unavailable on this server")
                 return null
             }

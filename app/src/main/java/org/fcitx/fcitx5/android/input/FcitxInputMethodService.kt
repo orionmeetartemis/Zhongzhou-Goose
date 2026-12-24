@@ -2412,14 +2412,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         onBackspaceGuardSessionChanged()
         try {
             val inputSessionGeneration = ++this.inputSessionGeneration
-            MainService.startSyncService(this, "ime-start-input", imeSyncActive = true)
+            val isNullType = attribute.isTypeNull()
+            MainService.startSyncService(this, "ime-start-input", imeSyncActive = !isNullType)
             selection.resetTo(attribute.initialSelStart, attribute.initialSelEnd)
             resetComposingState()
             val flags = CapabilityFlags.fromEditorInfo(attribute)
             capabilityFlags = flags
             inputDeviceManager.notifyOnStartInput(attribute)
             Timber.d("onStartInput: initialSel=${selection.current}, restarting=$restarting")
-            val isNullType = attribute.isTypeNull()
             FcitxDaemon.prepareInputSession(engineGeneration, attribute.packageName.orEmpty(), flags, !isNullType)
             Logx.i(LogTag.RimeLifecycle, "input_binding generation=$engineGeneration input_type=${attribute.inputType} ime_options=${attribute.imeOptions} needs_rime=${!isNullType} restarting=$restarting")
             postFcitxSessionJob(inputSessionGeneration) {

@@ -42,12 +42,15 @@ object HashUtils {
         return total to digest.digest().toHexString()
     }
 
-    fun calculateFileHash(fileName: String, bytes: ByteArray): String {
+    fun calculateFileHash(fileName: String, bytes: ByteArray): String =
+        calculateFileHashFromContentSha256(fileName, sha256(bytes))
+
+    fun calculateFileHashFromContentSha256(fileName: String, contentSha256: String): String {
         val normalizedFileName = fileName
             .substringAfterLast('/')
             .substringAfterLast('\\')
             .ifBlank { fileName }
-        val contentHash = sha256(bytes).uppercase(Locale.ROOT)
+        val contentHash = contentSha256.uppercase(Locale.ROOT)
         return sha256("$normalizedFileName|$contentHash")
     }
 
