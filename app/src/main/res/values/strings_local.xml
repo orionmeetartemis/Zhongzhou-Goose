@@ -217,7 +217,7 @@
     <string name="sync_status_mode_normal">正常</string>
     <string name="sync_status_mode_ime_idle">输入法空闲</string>
     <string name="sync_status_mode_power_save">省电模式</string>
-    <string name="sync_status_mode_screen_off">熄屏暂停</string>
+    <string name="sync_status_mode_screen_off">熄屏保活</string>
     <string name="sync_status_channel_signalr">SignalR 长连接</string>
     <string name="sync_status_channel_polling_interval">HTTP 轮询（当前 %1$d 秒/次）</string>
     <string name="sync_status_channel_websocket">WebSocket 长连接</string>
@@ -238,4 +238,11 @@
     <string name="sync_status_duration_hours">%1$d 小时</string>
     <string name="sync_status_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
     <string name="local_sync_interval_push_active_summary">%1$d s（当前为实时推送，仅在轮询回退时生效）</string>
+    <string name="screen_off_disconnect_delay_title">熄屏后延迟断开</string>
+    <string name="screen_off_disconnect_delay_immediate">立即断开</string>
+    <string name="screen_off_disconnect_delay_1m">1 分钟</string>
+    <string name="screen_off_disconnect_delay_5m">5 分钟（推荐）</string>
+    <string name="screen_off_disconnect_delay_15m">15 分钟</string>
+    <string name="screen_off_disconnect_delay_30m">30 分钟</string>
+    <string name="screen_off_disconnect_delay_never">不自动断开（需放行电池优化）</string>
 </resources>

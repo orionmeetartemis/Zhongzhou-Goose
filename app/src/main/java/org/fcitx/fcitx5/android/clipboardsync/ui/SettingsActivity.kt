@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.clipboardsync.MainService
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.clipboardsync.ScreenOffDisconnectPolicy
 import org.fcitx.fcitx5.android.clipboardsync.SyncBackendKind
 import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatus
 import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatusStore
@@ -142,6 +143,7 @@ object SettingsActivity {
         }
 
         private var testPushDialog: AlertDialog? = null
+        private var screenOffDelayDialog: AlertDialog? = null
 
         /**
          * The "connecting..." dialog of an in-flight test, so [onDestroyView] can dismiss it.
@@ -205,6 +207,7 @@ object SettingsActivity {
             SERVER_PROFILE_KEY,
             SYNC_ACCOUNT_KEY,
             "sync_interval",
+            ScreenOffDisconnectPolicy.PREF_KEY,
             SyncFilterPrefs.PREF_FILTER_ENTRY,
             DOWNLOAD_PATH_KEY,
             "test_connection",
@@ -218,6 +221,8 @@ object SettingsActivity {
             pendingProgressDialog = null
             testPushDialog?.dismiss()
             testPushDialog = null
+            screenOffDelayDialog?.dismiss()
+            screenOffDelayDialog = null
             super.onDestroyView()
         }
 
@@ -299,6 +304,11 @@ object SettingsActivity {
                 updateSyncIntervalSummary(intervalSec = intervalSec)
                 true
             }
+            findPreference<Preference>(ScreenOffDisconnectPolicy.PREF_KEY)?.setOnPreferenceClickListener {
+                showScreenOffDisconnectDelayDialog()
+                true
+            }
+            updateScreenOffDisconnectSummary()
             updateActionPreferencesEnabled(isQuickSyncEnabled(prefs))
             refreshStatusCard()
         }
@@ -343,6 +353,7 @@ object SettingsActivity {
             requireActivity().title = getString(R.string.settings_title)
             (activity as? AppCompatActivity)?.supportActionBar?.setTitle(R.string.settings_title)
             updateSyncFilterSummary(findPreference(SyncFilterPrefs.PREF_FILTER_ENTRY))
+            updateScreenOffDisconnectSummary()
             val prefs = preferenceManager.sharedPreferences
             syncQuickSyncSwitchState(prefs)
             refreshStatusCard()
@@ -405,6 +416,49 @@ object SettingsActivity {
             if (pref.summary != summary) {
                 pref.summary = summary
             }
+        }
+
+        private fun screenOffDisconnectLabelRes(delaySec: Int): Int = when (delaySec) {
+            ScreenOffDisconnectPolicy.DELAY_IMMEDIATE_SEC -> R.string.screen_off_disconnect_delay_immediate
+            ScreenOffDisconnectPolicy.DELAY_1_MIN_SEC -> R.string.screen_off_disconnect_delay_1m
+            ScreenOffDisconnectPolicy.DELAY_5_MIN_SEC -> R.string.screen_off_disconnect_delay_5m
+            ScreenOffDisconnectPolicy.DELAY_15_MIN_SEC -> R.string.screen_off_disconnect_delay_15m
+            ScreenOffDisconnectPolicy.DELAY_30_MIN_SEC -> R.string.screen_off_disconnect_delay_30m
+            ScreenOffDisconnectPolicy.DELAY_NEVER_SEC -> R.string.screen_off_disconnect_delay_never
+            else -> R.string.screen_off_disconnect_delay_5m
+        }
+
+        private fun updateScreenOffDisconnectSummary() {
+            val prefs = preferenceManager.sharedPreferences ?: return
+            val pref = findPreference<Preference>(ScreenOffDisconnectPolicy.PREF_KEY) ?: return
+            val delaySec = ScreenOffDisconnectPolicy.parseDelaySeconds(
+                prefs.getString(ScreenOffDisconnectPolicy.PREF_KEY, ScreenOffDisconnectPolicy.DEFAULT_DELAY_VALUE)
+            )
+            pref.summary = getString(screenOffDisconnectLabelRes(delaySec))
+        }
+
+        private fun showScreenOffDisconnectDelayDialog() {
+            val prefs = preferenceManager.sharedPreferences ?: return
+            val presets = ScreenOffDisconnectPolicy.PRESET_DELAY_SECONDS
+            val labels = presets.map { getString(screenOffDisconnectLabelRes(it)) }.toTypedArray()
+            val currentSec = ScreenOffDisconnectPolicy.parseDelaySeconds(
+                prefs.getString(ScreenOffDisconnectPolicy.PREF_KEY, ScreenOffDisconnectPolicy.DEFAULT_DELAY_VALUE)
+            )
+            val checkedIndex = presets.indexOf(currentSec).coerceAtLeast(0)
+            screenOffDelayDialog?.dismiss()
+            screenOffDelayDialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.screen_off_disconnect_delay_title)
+                .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                    val chosen = presets.getOrElse(which) { ScreenOffDisconnectPolicy.DEFAULT_DELAY_SEC }
+                    prefs.edit().putString(ScreenOffDisconnectPolicy.PREF_KEY, chosen.toString()).apply()
+                    updateScreenOffDisconnectSummary()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener {
+                    screenOffDelayDialog = null
+                }
+                .show()
         }
 
         override fun onStart() {

@@ -40,6 +40,10 @@
             app:unit="s" />
 
         <Preference
+            app:key="screen_off_disconnect_delay"
+            app:title="@string/screen_off_disconnect_delay_title" />
+
+        <Preference
             app:key="sync_filter"
             app:title="@string/sync_filter_title"
             app:summary="@string/sync_filter_summary_empty" />

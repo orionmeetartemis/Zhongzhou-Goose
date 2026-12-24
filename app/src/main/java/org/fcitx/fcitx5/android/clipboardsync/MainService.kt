@@ -353,6 +353,9 @@ class MainService : Service() {
     private var jsSyncTickJob: Job? = null
     private val jsWake = Channel<Unit>(Channel.CONFLATED)
     private var networkReconnectJob: Job? = null
+    private var screenOffDisconnectJob: Job? = null
+    @Volatile
+    private var screenOffAtElapsedMs: Long? = null
     private var scope = createScope()
     private val foxyClipboardSyncOwner by lazy {
         JsClipboardSyncOwner(
@@ -501,29 +504,48 @@ class MainService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    Log.d(TAG, "[Power] Screen turned off, stop sync loops to reduce background power")
-                    stopPeriodicSync()
-                    stopJsSyncTick()
-                    stopHealthMonitor()
-                    // The screenshot watcher has to stop here too: its ContentObserver plus its
-                    // fixed 5-second fallback poll were unaffected by screen-off, so a
-                    // non-interactive device kept querying MediaStore (720 queries/hour in theory;
-                    // Doze defers some, but the path was live). stop() is called directly instead
-                    // of going through updateScreenshotWatcher(), whose start branch now depends on
-                    // isScreenInteractive() and could still see the screen as interactive depending
-                    // on broadcast ordering.
+                    // Always stop screenshot watcher and JS sync tick immediately on screen-off.
                     screenshotClipboardWatcher.stop()
-                    if (cloudSyncEnabled()) {
-                        publishRuntimeStatus(state = SyncConnectionState.IDLE_PAUSED, clearError = true)
+                    stopJsSyncTick()
+                    val offAt = SystemClock.elapsedRealtime()
+                    screenOffAtElapsedMs = offAt
+                    cancelScreenOffDisconnectTimer()
+                    val delaySec = screenOffDisconnectDelaySeconds()
+                    when {
+                        delaySec == ScreenOffDisconnectPolicy.DELAY_IMMEDIATE_SEC -> {
+                            Log.d(TAG, "[Power] Screen turned off, stopping sync loops immediately")
+                            pauseCloudSyncForScreenOff()
+                        }
+
+                        delaySec < 0 -> {
+                            Log.d(TAG, "[Power] Screen turned off, keeping sync alive (never auto-disconnect)")
+                            publishRuntimeStatus()
+                            updateForegroundState()
+                        }
+
+                        else -> {
+                            Log.d(TAG, "[Power] Screen turned off, will pause sync after ${delaySec}s")
+                            publishRuntimeStatus()
+                            updateForegroundState()
+                            screenOffDisconnectJob = scope.launch {
+                                delay(delaySec * 1_000L)
+                                if (!isScreenInteractive() && screenOffAtElapsedMs == offAt) {
+                                    Log.d(TAG, "[Power] Screen-off grace period (${delaySec}s) expired, pausing sync")
+                                    pauseCloudSyncForScreenOff()
+                                }
+                            }
+                        }
                     }
-                    // Release the foreground state with them: a foreground notification for
-                    // loops that are not running is misleading and keeps the service pinned
-                    // (see shouldRunInForeground). The process itself is the IME process, so it
-                    // stays alive regardless; ACTION_SCREEN_ON re-acquires the foreground state.
-                    updateForegroundState()
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    scheduleReconnect("screen-on")
+                    cancelScreenOffDisconnectTimer()
+                    screenOffAtElapsedMs = null
+                    if (isSyncStreamHealthyOrConnecting()) {
+                        publishRuntimeStatus()
+                    } else {
+                        scheduleReconnect("screen-on")
+                    }
+                    if (shouldRunJsSync()) startJsSyncTick()
                     // Re-register the watcher that screen-off stopped. updateScreenshotWatcher()
                     // issues one compensating query immediately, so a screenshot taken while the
                     // screen was off is not missed until the next observer callback.
@@ -533,6 +555,8 @@ class MainService : Service() {
                     updateForegroundState()
                 }
                 Intent.ACTION_USER_PRESENT -> {
+                    cancelScreenOffDisconnectTimer()
+                    screenOffAtElapsedMs = null
                     if (!isSyncStreamHealthyOrConnecting()) {
                         scheduleReconnect("user-present")
                     }
@@ -690,6 +714,8 @@ class MainService : Service() {
         screenshotClipboardWatcher.stop()
         stopPeriodicSync()
         stopHealthMonitor()
+        cancelScreenOffDisconnectTimer()
+        screenOffAtElapsedMs = null
         activeRuntimeFingerprint = null
         stopForegroundState()
         publishRuntimeStatus(
@@ -867,7 +893,7 @@ class MainService : Service() {
             append('|')
             append(prefs.getBoolean(PREF_QUICK_SYNC, DEFAULT_QUICK_SYNC_ENABLED))
             append('|')
-            append(isScreenInteractive())
+            append(isCloudSyncAllowedByScreenState())
             append('|')
             append(jsSyncSelected())
         }
@@ -2216,7 +2242,7 @@ class MainService : Service() {
             quickSync = cloudSyncEnabled(),
             jsSelected = jsSyncSelected(),
             screenInteractive = isScreenInteractive(),
-        )
+        ) || (cloudSyncEnabled() && isCloudSyncAllowedByScreenState())
     }
 
     private fun createNotificationChannelIfNeeded() {
@@ -2698,7 +2724,37 @@ class MainService : Service() {
     private fun cloudSyncEnabled(): Boolean =
         prefs.getBoolean(PREF_QUICK_SYNC, DEFAULT_QUICK_SYNC_ENABLED) && SyncServerPreferences.hasConfiguredCurrent(prefs)
 
-    private fun shouldRunSyncLoops(): Boolean = cloudSyncEnabled() && isScreenInteractive()
+    private fun screenOffDisconnectDelaySeconds(): Int =
+        ScreenOffDisconnectPolicy.parseDelaySeconds(
+            prefs.getString(ScreenOffDisconnectPolicy.PREF_KEY, ScreenOffDisconnectPolicy.DEFAULT_DELAY_VALUE)
+        )
+
+    private fun cancelScreenOffDisconnectTimer() {
+        screenOffDisconnectJob?.cancel()
+        screenOffDisconnectJob = null
+    }
+
+    private fun pauseCloudSyncForScreenOff() {
+        cancelScreenOffDisconnectTimer()
+        screenOffAtElapsedMs = null
+        stopPeriodicSync()
+        stopHealthMonitor()
+        if (cloudSyncEnabled()) {
+            publishRuntimeStatus(state = SyncConnectionState.IDLE_PAUSED, clearError = true)
+        }
+        updateForegroundState()
+    }
+
+    private fun isCloudSyncAllowedByScreenState(): Boolean {
+        if (isScreenInteractive()) return true
+        return ScreenOffDisconnectPolicy.shouldKeepAliveWhileScreenOff(
+            delaySeconds = screenOffDisconnectDelaySeconds(),
+            screenOffAtElapsedMs = screenOffAtElapsedMs,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
+    private fun shouldRunSyncLoops(): Boolean = cloudSyncEnabled() && isCloudSyncAllowedByScreenState()
 
     private fun jsSyncSelected(): Boolean = JsClipboardSyncSelection.current.activeIdentity() != null
 
