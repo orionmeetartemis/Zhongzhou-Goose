@@ -170,4 +170,25 @@
     <string name="manual_capture_success">已读取系统剪贴板并加入同步队列</string>
     <string name="update_show_all_assets">显示其余 %1$d 个 APK</string>
     <string name="update_show_matching_assets">只显示本机适用的 APK</string>
+    <string name="sync_status_category_title">连接状态</string>
+    <string name="sync_settings_category_title">同步配置</string>
+    <string name="sync_status_state_disabled">未开启</string>
+    <string name="sync_status_state_idle_paused">待命（熄屏已暂停）</string>
+    <string name="sync_status_state_connecting">正在连接…</string>
+    <string name="sync_status_state_connected">已连接</string>
+    <string name="sync_status_state_reconnecting">连接中断，正在重连…</string>
+    <string name="sync_status_state_unreachable">服务器不可达</string>
+    <string name="sync_status_transport_signalr">SignalR 实时推送</string>
+    <string name="sync_status_transport_polling">HTTP 轮询</string>
+    <string name="sync_status_transport_websocket">WebSocket 实时同步</string>
+    <string name="sync_status_transport_sse">SSE 实时事件流</string>
+    <string name="sync_status_endpoint_unset">未设置服务器地址</string>
+    <string name="sync_status_endpoint_line">%1$s · %2$s</string>
+    <string name="sync_status_last_sync_never">最近同步：尚未同步</string>
+    <string name="sync_status_last_sync_just_now">最近同步：刚刚</string>
+    <string name="sync_status_last_sync_seconds">最近同步：%1$d 秒前</string>
+    <string name="sync_status_last_sync_minutes">最近同步：%1$d 分钟前</string>
+    <string name="sync_status_last_sync_hours">最近同步：%1$d 小时前</string>
+    <string name="sync_status_pending_uploads">待上传 %1$d 条</string>
+    <string name="local_sync_interval_push_active_summary">%1$d s（当前为实时推送，仅在轮询回退时生效）</string>
 </resources>

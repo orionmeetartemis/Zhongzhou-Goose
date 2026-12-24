@@ -32,18 +32,27 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreferenceCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.clipboardsync.MainService
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.clipboardsync.SyncBackendKind
+import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatus
+import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatusStore
+import org.fcitx.fcitx5.android.clipboardsync.SyncTransportMode
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.clipboardsync.SyncFilterPrefs
 import org.fcitx.fcitx5.android.clipboardsync.network.SyncClient
 import org.fcitx.fcitx5.android.clipboardsync.network.SyncClient.ServerBackend
 import org.fcitx.fcitx5.android.clipboardsync.service.QuickSyncTileService
+import org.fcitx.fcitx5.android.ui.main.settings.DialogSeekBarPreference
 import java.util.Locale
 
 /** Namespace kept for the persisted SettingsFragment class name; the host is ClipboardSyncSettingsActivity. */
@@ -51,6 +60,8 @@ object SettingsActivity {
     class SettingsFragment : PaddingPreferenceFragment() {
 
         companion object {
+            private const val SYNC_STATUS_CARD_KEY = "sync_status_card"
+            private const val STATUS_CLOCK_TICK_MS = 15_000L
             private const val SERVER_PROFILE_KEY = "server_profile"
             private const val SERVER_PROFILE_TYPE_KEY = "server_profile_type"
             private const val SERVER_PROFILE_CUSTOM_ALIAS_KEY = "server_profile_custom_alias"
@@ -143,11 +154,20 @@ object SettingsActivity {
         private var testPushSelectedFileView: TextView? = null
         private var testPushSelectedUri: Uri? = null
         private val quickSyncPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-            if (key != QUICK_SYNC_KEY && key != QUICK_SYNC_UNREACHABLE_KEY) {
-                return@OnSharedPreferenceChangeListener
+            when (key) {
+                QUICK_SYNC_KEY,
+                QUICK_SYNC_UNREACHABLE_KEY -> {
+                    syncQuickSyncSwitchState(prefs)
+                    context?.let { QuickSyncTileService.requestTileRefresh(it) }
+                    refreshStatusCard()
+                }
+
+                SERVER_ADDRESS_KEY,
+                SERVER_PROFILE_TYPE_KEY,
+                SERVER_PROFILE_CUSTOM_ALIAS_KEY -> {
+                    refreshStatusCard()
+                }
             }
-            syncQuickSyncSwitchState(prefs)
-            context?.let { QuickSyncTileService.requestTileRefresh(it) }
         }
 
         private val openTestPushDocument =
@@ -271,7 +291,38 @@ object SettingsActivity {
                 showTestPushDialog()
                 true
             }
+            findPreference<SyncStatusCardPreference>(SYNC_STATUS_CARD_KEY)?.onReconnectClick = {
+                context?.let(MainService::requestReconnect)
+            }
+            findPreference<DialogSeekBarPreference>("sync_interval")?.setOnPreferenceChangeListener { _, newValue ->
+                val intervalSec = (newValue as? Int ?: 3).coerceIn(1, 60)
+                updateSyncIntervalSummary(intervalSec = intervalSec)
+                true
+            }
             updateActionPreferencesEnabled(isQuickSyncEnabled(prefs))
+            refreshStatusCard()
+        }
+
+        override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+            super.onViewCreated(view, savedInstanceState)
+            viewLifecycleOwner.lifecycleScope.launch {
+                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    launch {
+                        SyncRuntimeStatusStore.status.collect { live ->
+                            refreshStatusCard(live)
+                        }
+                    }
+                    launch {
+                        while (isActive) {
+                            delay(STATUS_CLOCK_TICK_MS)
+                            val live = SyncRuntimeStatusStore.status.value
+                            if (live.lastSyncAtEpochMs > 0L) {
+                                refreshStatusCard(live)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         private fun migrateSyncIntervalPreferenceType(prefs: SharedPreferences) {
@@ -289,7 +340,66 @@ object SettingsActivity {
             updateSyncFilterSummary(findPreference(SyncFilterPrefs.PREF_FILTER_ENTRY))
             val prefs = preferenceManager.sharedPreferences
             syncQuickSyncSwitchState(prefs)
+            refreshStatusCard()
             QuickSyncTileService.requestTileRefresh(requireContext())
+        }
+
+        private fun resolveDisplayStatus(live: SyncRuntimeStatus): SyncRuntimeStatus {
+            val prefs = preferenceManager.sharedPreferences ?: return live
+            val profileType = prefs.getString(SERVER_PROFILE_TYPE_KEY, PROFILE_SYNC_CLIPBOARD)
+                ?: PROFILE_SYNC_CLIPBOARD
+            val address = prefs.getString(SERVER_ADDRESS_KEY, "").orEmpty().trim()
+                .ifBlank { storedAddressForProfile(prefs, profileType) }
+            return SyncRuntimeStatusStore.resolveForDisplay(
+                live = live,
+                quickSyncEnabled = isQuickSyncEnabled(prefs),
+                quickSyncUnreachable = isQuickSyncUnreachable(prefs),
+                configuredBackend = SyncBackendKind.fromProfileType(profileType),
+                configuredAddress = address,
+            )
+        }
+
+        private fun refreshStatusCard(live: SyncRuntimeStatus = SyncRuntimeStatusStore.status.value) {
+            val prefs = preferenceManager.sharedPreferences ?: return
+            val profileType = prefs.getString(SERVER_PROFILE_TYPE_KEY, PROFILE_SYNC_CLIPBOARD)
+                ?: PROFILE_SYNC_CLIPBOARD
+            val profile = profileByKey(profileType) ?: profiles.first()
+            val customAlias = prefs.getString(SERVER_PROFILE_CUSTOM_ALIAS_KEY, "").orEmpty().trim()
+            val label = if (profile.key == PROFILE_CUSTOM && customAlias.isNotEmpty()) {
+                customAlias
+            } else {
+                profile.label
+            }
+            val displayStatus = resolveDisplayStatus(live)
+            findPreference<SyncStatusCardPreference>(SYNC_STATUS_CARD_KEY)?.render(
+                status = displayStatus,
+                profileLabel = label,
+            )
+            updateSyncIntervalSummary(displayStatus = displayStatus)
+        }
+
+        private fun updateSyncIntervalSummary(
+            displayStatus: SyncRuntimeStatus = resolveDisplayStatus(SyncRuntimeStatusStore.status.value),
+            intervalSec: Int? = null,
+        ) {
+            val prefs = preferenceManager.sharedPreferences ?: return
+            val pref = findPreference<DialogSeekBarPreference>("sync_interval") ?: return
+            val value = (intervalSec ?: runCatching {
+                prefs.getInt("sync_interval", 3)
+            }.getOrElse {
+                prefs.getString("sync_interval", "3")?.toIntOrNull() ?: 3
+            }).coerceIn(1, 60)
+            val pushActive = displayStatus.transport == SyncTransportMode.SIGNALR ||
+                displayStatus.transport == SyncTransportMode.WEBSOCKET ||
+                displayStatus.transport == SyncTransportMode.SSE
+            val summary = if (pushActive) {
+                getString(R.string.local_sync_interval_push_active_summary, value)
+            } else {
+                "$value s"
+            }
+            if (pref.summary != summary) {
+                pref.summary = summary
+            }
         }
 
         override fun onStart() {

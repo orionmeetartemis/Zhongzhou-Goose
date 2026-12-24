@@ -1,0 +1,178 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+package org.fcitx.fcitx5.android.clipboardsync.ui
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Rect
+import android.os.Looper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.preference.PreferenceViewHolder
+import com.google.android.material.button.MaterialButton
+import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.clipboardsync.SyncBackendKind
+import org.fcitx.fcitx5.android.clipboardsync.SyncConnectionState
+import org.fcitx.fcitx5.android.clipboardsync.SyncRuntimeStatus
+import org.fcitx.fcitx5.android.clipboardsync.SyncTransportMode
+import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    sdk = [35],
+    qualifiers = "zh-rCN-w360dp-h800dp-mdpi",
+    application = FcitxApplication::class,
+    shadows = [EditorApplicationShadow::class],
+)
+class SyncStatusCardPreferenceTest {
+
+    private val activities = mutableListOf<ActivityController<Activity>>()
+
+    private fun host(dark: Boolean = false): Pair<Activity, Context> {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().also(activities::add).get()
+        val selection = SettingsUiPreferences.read(activity).copy(
+            mode = if (dark) SettingsUiPreferences.MODE_DARK else SettingsUiPreferences.MODE_LIGHT,
+            palette = SettingsUiPreferences.PALETTE_COMPAT,
+            followKeyboardTheme = false,
+        )
+        return activity to SettingsUiPreferences.themedContext(activity, selection)
+    }
+
+    @After
+    fun cleanUp() {
+        activities.forEach { it.pause().stop().destroy() }
+        RuntimeEnvironment.setFontScale(1f)
+    }
+
+    private fun bindAndMeasure(
+        activity: Activity,
+        context: Context,
+        preference: SyncStatusCardPreference,
+        width: Int = 360,
+        rtl: Boolean = false,
+    ): View {
+        val root = LayoutInflater.from(context).inflate(preference.layoutResource, null) as ViewGroup
+        root.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        val holder = PreferenceViewHolder.createInstanceForTests(root)
+        preference.onBindViewHolder(holder)
+        activity.setContentView(root)
+        shadowOf(Looper.getMainLooper()).idle()
+        repeat(2) {
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.AT_MOST),
+            )
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        }
+        return root
+    }
+
+    @Test
+    fun disabledStateHidesBadgeErrorAndReconnectAction() {
+        val (activity, context) = host(dark = false)
+        val pref = SyncStatusCardPreference(context)
+        pref.render(
+            SyncRuntimeStatus(
+                state = SyncConnectionState.DISABLED,
+                transport = SyncTransportMode.NONE,
+                endpointAddress = "",
+            ),
+            profileLabel = "SyncClipboard",
+        )
+        val root = bindAndMeasure(activity, context, pref)
+        assertEquals("未开启", root.findViewById<TextView>(R.id.sync_status_headline).text.toString())
+        assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_transport_badge).visibility)
+        assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_error_box).visibility)
+        assertEquals(View.GONE, root.findViewById<View>(R.id.sync_status_actions).visibility)
+    }
+
+    @Test
+    fun connectedSignalRCardShowsBadgePendingCountAndReachableReconnectInNarrowRtlLargeText() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        for ((dark, rtl) in listOf(false to false, true to true)) {
+            val (activity, context) = host(dark = dark)
+            val pref = SyncStatusCardPreference(context)
+            var reconnects = 0
+            pref.onReconnectClick = { reconnects += 1 }
+            val now = 1_000_000L
+            pref.render(
+                SyncRuntimeStatus(
+                    state = SyncConnectionState.CONNECTED,
+                    transport = SyncTransportMode.SIGNALR,
+                    backend = SyncBackendKind.SYNCCLIPBOARD,
+                    endpointAddress = "https://sync.example.com:5033",
+                    serviceActive = true,
+                    lastSyncAtEpochMs = now - 3_000L,
+                    pendingUploadCount = 2,
+                ),
+                profileLabel = "SyncClipboard",
+                nowEpochMs = now,
+            )
+            val root = bindAndMeasure(activity, context, pref, width = 300, rtl = rtl)
+            assertEquals("已连接", root.findViewById<TextView>(R.id.sync_status_headline).text.toString())
+            val badge = root.findViewById<TextView>(R.id.sync_status_transport_badge)
+            assertEquals(View.VISIBLE, badge.visibility)
+            assertEquals("SignalR 实时推送", badge.text.toString())
+            assertEquals(
+                "SyncClipboard · https://sync.example.com:5033",
+                root.findViewById<TextView>(R.id.sync_status_endpoint).text.toString(),
+            )
+            val meta = root.findViewById<TextView>(R.id.sync_status_meta).text.toString()
+            assertTrue(meta.contains("刚刚"))
+            assertTrue(meta.contains("待上传 2 条"))
+
+            val button = root.findViewById<MaterialButton>(R.id.sync_status_reconnect_button)
+            assertEquals(View.VISIBLE, root.findViewById<View>(R.id.sync_status_actions).visibility)
+            val bounds = Rect(0, 0, button.width, button.height)
+            (root as ViewGroup).offsetDescendantRectToMyCoords(button, bounds)
+            assertTrue(bounds.left >= 0 && bounds.right <= root.width && bounds.bottom <= root.height)
+            assertTrue(button.height >= 48)
+            button.performClick()
+            assertEquals(1, reconnects)
+        }
+    }
+
+    @Test
+    fun unreachableStateShowsErrorBannerAndTriggersReconnect() {
+        val (activity, context) = host(dark = true)
+        val pref = SyncStatusCardPreference(context)
+        var clicked = false
+        pref.onReconnectClick = { clicked = true }
+        pref.render(
+            SyncRuntimeStatus(
+                state = SyncConnectionState.UNREACHABLE,
+                transport = SyncTransportMode.SIGNALR,
+                backend = SyncBackendKind.SYNCCLIPBOARD,
+                endpointAddress = "https://sync.example.com",
+                serviceActive = true,
+                lastErrorSummary = "认证失败，请检查账号与密码 (HTTP 401)",
+            ),
+            profileLabel = "SyncClipboard",
+        )
+        val root = bindAndMeasure(activity, context, pref)
+        assertEquals("服务器不可达", root.findViewById<TextView>(R.id.sync_status_headline).text.toString())
+        assertEquals(View.VISIBLE, root.findViewById<View>(R.id.sync_status_error_box).visibility)
+        assertEquals(
+            "认证失败，请检查账号与密码 (HTTP 401)",
+            root.findViewById<TextView>(R.id.sync_status_error_text).text.toString(),
+        )
+        root.findViewById<MaterialButton>(R.id.sync_status_reconnect_button).performClick()
+        assertTrue(clicked)
+    }
+}

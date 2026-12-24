@@ -180,6 +180,11 @@ class MainService : Service() {
             isCredentialStorageUnlocked(context) && JsClipboardSyncSelection.current.activeIdentity() != null &&
                 JsClipboardSyncSelection.current.selected() != null
 
+        internal fun requestReconnect(context: Context) {
+            if (!isCredentialStorageUnlocked(context) || !shouldAutoStart(context)) return
+            context.startService(Intent(context, MainService::class.java).setAction(ACTION_RECONNECT_SYNC))
+        }
+
         internal fun wakeJsSync(context: Context): Boolean {
             if (!jsSyncSelected(context)) return false
             context.startService(Intent(context, MainService::class.java).setAction(ACTION_WAKE_JS))
@@ -418,6 +423,8 @@ class MainService : Service() {
     private lateinit var syncStateStore: SyncStateStore
 
     private val pendingUploads = mutableListOf<PendingUploadEntry>()
+    @Volatile
+    private var pendingUploadCountSnapshot = 0
     private val storedRemoteRevisions = mutableMapOf<String, String>()
     private val suppressedRemoteClipboardContents = linkedSetOf<String>()
     private val recentUploadedFiles = mutableListOf<RecentUploadedFile>()
@@ -468,6 +475,9 @@ class MainService : Service() {
                     // isScreenInteractive() and could still see the screen as interactive depending
                     // on broadcast ordering.
                     screenshotClipboardWatcher.stop()
+                    if (cloudSyncEnabled()) {
+                        publishRuntimeStatus(state = SyncConnectionState.IDLE_PAUSED, clearError = true)
+                    }
                     // Release the foreground state with them: a foreground notification for
                     // loops that are not running is misleading and keeps the service pinned
                     // (see shouldRunInForeground). The process itself is the IME process, so it
@@ -534,6 +544,12 @@ class MainService : Service() {
         // (3s by default) with no keyboard on screen. This service starting fresh means no IME
         // session is attached yet; whoever attaches next sets the flag again.
         prefs.edit().putBoolean(PREF_IME_SYNC_ACTIVE, false).apply()
+        publishRuntimeStatus(
+            state = if (cloudSyncEnabled()) SyncConnectionState.IDLE_PAUSED else SyncConnectionState.DISABLED,
+            transport = SyncTransportMode.NONE,
+            serviceActive = false,
+            clearError = true,
+        )
         createNotificationChannelIfNeeded()
     }
 
@@ -630,6 +646,12 @@ class MainService : Service() {
         stopHealthMonitor()
         activeRuntimeFingerprint = null
         stopForegroundState()
+        publishRuntimeStatus(
+            state = if (cloudSyncEnabled()) SyncConnectionState.IDLE_PAUSED else SyncConnectionState.DISABLED,
+            transport = SyncTransportMode.NONE,
+            serviceActive = false,
+            clearError = true,
+        )
         connectionSessionId += 1
         val activeConnection = connection
         connection = null
@@ -678,6 +700,12 @@ class MainService : Service() {
         }
         scope.cancel()
         selfStarted = false
+        publishRuntimeStatus(
+            state = if (cloudSyncEnabled()) SyncConnectionState.IDLE_PAUSED else SyncConnectionState.DISABLED,
+            transport = SyncTransportMode.NONE,
+            serviceActive = false,
+            clearError = true,
+        )
         super.onDestroy()
     }
 
@@ -686,6 +714,10 @@ class MainService : Service() {
             Log.d(TAG, "Sync credential/config changed: $key, resetting sync cache")
             resetRemoteCache()
             resetFailureState()
+            publishRuntimeStatus(
+                state = if (cloudSyncEnabled()) SyncConnectionState.CONNECTING else SyncConnectionState.DISABLED,
+                clearError = true,
+            )
             refreshSyncRuntime()
         } else if (
             key == SyncFilterPrefs.PREF_FILTER_BLOCKED_EXTENSIONS ||
@@ -710,6 +742,10 @@ class MainService : Service() {
             updateScreenshotWatcher()
             refreshSyncRuntime()
             if (key == PREF_QUICK_SYNC) {
+                publishRuntimeStatus(
+                    state = if (cloudSyncEnabled()) SyncConnectionState.CONNECTING else SyncConnectionState.DISABLED,
+                    clearError = true,
+                )
                 QuickSyncTileService.requestTileRefresh(this)
             }
         }
@@ -907,14 +943,26 @@ class MainService : Service() {
                         prefs.getString(PREF_SYNC_INTERVAL, "3")?.toLongOrNull() ?: 3L
                     }.coerceIn(1, 60)
 
+                    if (SyncRuntimeStatusStore.status.value.state != SyncConnectionState.CONNECTED) {
+                        publishRuntimeStatus(
+                            state = SyncConnectionState.CONNECTING,
+                            transport = SyncTransportMode.HTTP_POLLING,
+                        )
+                    }
                     checkRemoteClipboard()
                     resetFailureState()
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTED,
+                        transport = SyncTransportMode.HTTP_POLLING,
+                        clearError = true,
+                    )
                     flushPendingUploads("poll-loop")
 
                     delay(currentPollingIntervalSeconds(safeInterval) * 1000L)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -973,6 +1021,10 @@ class MainService : Service() {
                 remoteClipboardQueue = receiveQueue
 
                 try {
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTING,
+                        transport = SyncTransportMode.WEBSOCKET,
+                    )
                     client.connect { data ->
                         markBackendActivity()
                         if (!receiveQueue.offer(data)) {
@@ -983,6 +1035,11 @@ class MainService : Service() {
                     }
                     markBackendActivity()
                     resetFailureState()
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTED,
+                        transport = SyncTransportMode.WEBSOCKET,
+                        clearError = true,
+                    )
                     flushPendingUploads("clipcascade-connected")
                     val closeCause = client.awaitClose()
                     if (!isActive) {
@@ -991,6 +1048,7 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("ClipCascade websocket disconnected")
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -998,6 +1056,7 @@ class MainService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1033,6 +1092,10 @@ class MainService : Service() {
                 oneClipClient = client
 
                 try {
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTING,
+                        transport = SyncTransportMode.SSE,
+                    )
                     client.connect { event ->
                         markBackendActivity()
                         if (!event.update) {
@@ -1049,6 +1112,11 @@ class MainService : Service() {
                     checkRemoteClipboard()
                     markBackendActivity()
                     resetFailureState()
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTED,
+                        transport = SyncTransportMode.SSE,
+                        clearError = true,
+                    )
                     flushPendingUploads("oneclip-connected")
 
                     val closeCause = client.awaitClose()
@@ -1058,6 +1126,7 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("OneClip SSE disconnected")
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -1065,6 +1134,7 @@ class MainService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1131,6 +1201,10 @@ class MainService : Service() {
                 syncClipboardEventQueue = receiveQueue
 
                 try {
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTING,
+                        transport = SyncTransportMode.SIGNALR,
+                    )
                     client.connect(
                         onActivity = ::markBackendActivity,
                         onEvent = { event ->
@@ -1143,6 +1217,11 @@ class MainService : Service() {
                         },
                     )
                     markBackendActivity()
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTED,
+                        transport = SyncTransportMode.SIGNALR,
+                        clearError = true,
+                    )
                     checkRemoteClipboard()
                     resetFailureState()
                     flushPendingUploads("syncclipboard-connected")
@@ -1154,6 +1233,7 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("SyncClipboard SignalR disconnected")
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -1163,9 +1243,14 @@ class MainService : Service() {
                 } catch (e: SyncClipboardSignalRClient.SignalRUnsupportedException) {
                     Log.i(TAG, "[SyncClipboard] SignalR hub unavailable on ${endpoint.address}; switching to HTTP polling")
                     signalRUnsupportedEndpoints.add(endpoint.identity)
+                    publishRuntimeStatus(
+                        state = SyncConnectionState.CONNECTING,
+                        transport = SyncTransportMode.HTTP_POLLING,
+                    )
                     scope.launch { startPeriodicSync() }
                     return@launch
                 } catch (e: Exception) {
+                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -2244,9 +2329,63 @@ class MainService : Service() {
         return "$stateLabel · $base"
     }
 
+    private fun ServerBackend.toBackendKind(): SyncBackendKind = when (this) {
+        ServerBackend.SYNCCLIPBOARD -> SyncBackendKind.SYNCCLIPBOARD
+        ServerBackend.ONECLIP -> SyncBackendKind.ONECLIP
+        ServerBackend.CLIPCASCADE -> SyncBackendKind.CLIPCASCADE
+    }
+
+    private fun currentTransportMode(endpoint: ServerEndpoint): SyncTransportMode = when (endpoint.backend) {
+        ServerBackend.SYNCCLIPBOARD ->
+            if (endpoint.identity in signalRUnsupportedEndpoints) SyncTransportMode.HTTP_POLLING
+            else SyncTransportMode.SIGNALR
+        ServerBackend.CLIPCASCADE -> SyncTransportMode.WEBSOCKET
+        ServerBackend.ONECLIP -> SyncTransportMode.SSE
+    }
+
+    private fun publishRuntimeStatus(
+        state: SyncConnectionState? = null,
+        transport: SyncTransportMode? = null,
+        serviceActive: Boolean = serviceRunning,
+        markSyncedNow: Boolean = false,
+        clearError: Boolean = false,
+        errorCause: Throwable? = null,
+    ) {
+        val endpoint = currentEndpoint()
+        val resolvedAddress = SyncRuntimeStatusStore.redactEndpointForDisplay(endpoint.address)
+        val resolvedBackend = endpoint.backend.toBackendKind()
+        val resolvedTransport = transport ?: currentTransportMode(endpoint)
+        val errorSummary = errorCause?.let(SyncRuntimeStatusStore::summarizeSyncError)
+        val pendingCount = pendingUploadCountSnapshot
+        val nowMs = if (markSyncedNow) System.currentTimeMillis() else 0L
+        SyncRuntimeStatusStore.update { prev ->
+            prev.copy(
+                state = state ?: prev.state,
+                transport = resolvedTransport,
+                backend = resolvedBackend,
+                endpointAddress = resolvedAddress,
+                serviceActive = serviceActive,
+                lastSyncAtEpochMs = if (markSyncedNow) nowMs else prev.lastSyncAtEpochMs,
+                pendingUploadCount = pendingCount,
+                lastErrorSummary = when {
+                    clearError -> null
+                    errorSummary != null -> errorSummary
+                    else -> prev.lastErrorSummary
+                },
+            )
+        }
+    }
+
     private fun noteRemoteSyncSuccess() {
         lastSuccessfulRemoteSyncAt = SystemClock.elapsedRealtime()
         markBackendActivity()
+        val nowMs = System.currentTimeMillis()
+        SyncRuntimeStatusStore.update { prev ->
+            prev.copy(
+                lastSyncAtEpochMs = nowMs,
+                lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
+            )
+        }
     }
 
     private fun markBackendActivity() {
@@ -2631,6 +2770,7 @@ class MainService : Service() {
         cause: Exception
     ): Boolean {
         Log.e(TAG, "[Pull] Error checking remote clipboard for ${endpoint.profileKey}@${endpoint.address}", cause)
+        publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = cause)
 
         if (verifyEndpointRecovered(endpoint)) {
             Log.d(TAG, "[Pull] Endpoint recovered during connectivity retry: ${endpoint.address}")
@@ -2647,6 +2787,7 @@ class MainService : Service() {
 
         Log.e(TAG, "[Pull] All configured endpoints are unreachable, keeping quick sync enabled but marking it unavailable")
         prefs.edit().putBoolean(PREF_QUICK_SYNC_UNREACHABLE, true).apply()
+        publishRuntimeStatus(state = SyncConnectionState.UNREACHABLE, errorCause = cause)
         stopPeriodicSync()
         return true
     }
@@ -2865,6 +3006,13 @@ class MainService : Service() {
                 }
         }
         pruneRecentUploadedFiles()
+        syncPendingUploadCount()
+    }
+
+    private fun syncPendingUploadCount() {
+        val count = pendingUploads.size
+        pendingUploadCountSnapshot = count
+        SyncRuntimeStatusStore.update { it.copy(pendingUploadCount = count) }
     }
 
     private fun persistPendingUploadsLocked() {
@@ -2941,6 +3089,7 @@ class MainService : Service() {
                 }
             }
             persistPendingUploadsLocked()
+            syncPendingUploadCount()
             true
         }
     }
@@ -2956,6 +3105,7 @@ class MainService : Service() {
                 pendingUploads.removeAt(0)
             }
             persistPendingUploadsLocked()
+            syncPendingUploadCount()
             true
         }
     }
@@ -3076,6 +3226,7 @@ class MainService : Service() {
                             pendingUploads.removeAll { it.content == next.content }
                         }
                         persistPendingUploadsLocked()
+                        syncPendingUploadCount()
                     }
                     Log.d(TAG, "[Push] Uploaded queued clipboard item from $reason")
                 } catch (e: SyncClient.StaleClipboardContentException) {
@@ -3087,6 +3238,7 @@ class MainService : Service() {
                             pendingUploads.removeAll { it.content == next.content }
                         }
                         persistPendingUploadsLocked()
+                        syncPendingUploadCount()
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -3141,6 +3293,13 @@ class MainService : Service() {
             }
             persistLastSyncedContent(text)
             markBackendActivity()
+            val nowMs = System.currentTimeMillis()
+            SyncRuntimeStatusStore.update { prev ->
+                prev.copy(
+                    lastSyncAtEpochMs = nowMs,
+                    lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
+                )
+            }
         } finally {
             inFlightUploadTextSha256 = null
         }
