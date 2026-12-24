@@ -449,7 +449,7 @@ class SyncClipboardSignalRClient internal constructor(
                     }
 
                     6 -> {
-                        ws.send(PING_FRAME)
+                        // SignalR Ping (type 6) is a one-way keepalive; client keepalive is sent by startKeepAlive.
                     }
 
                     7 -> {

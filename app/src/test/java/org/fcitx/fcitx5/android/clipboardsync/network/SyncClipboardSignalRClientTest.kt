@@ -80,7 +80,6 @@ class SyncClipboardSignalRClientTest {
         val clientFrames = LinkedBlockingQueue<String>()
         val events = CopyOnWriteArrayList<SyncClipboardPushEvent>()
         val allEventsArrived = CountDownLatch(2)
-        val pongArrived = CountDownLatch(1)
         var activityCount = 0
 
         MockSignalRServer { _, req, input, output ->
@@ -110,12 +109,6 @@ class SyncClipboardSignalRClientTest {
                 val historyRecord = """{"type":1,"target":"RemoteHistoryChanged","arguments":[{"type":"Text","hash":"112233","text":"hello push","createTime":"2026-12-24T10:00:00Z","lastModified":"2026-12-24T10:00:01Z","size":10,"hasData":false,"isDeleted":false}]}""" + "\u001E"
                 writeServerTextFrame(output, historyRecord.substring(0, 40))
                 writeServerTextFrame(output, historyRecord.substring(40) + "{\"type\":6}\u001E")
-
-                val reply = readMaskedClientTextFrame(input)
-                clientFrames.offer(reply)
-                if (reply == "{\"type\":6}\u001E") {
-                    pongArrived.countDown()
-                }
                 allEventsArrived.await(5, TimeUnit.SECONDS)
             } else {
                 writeHttpResponse(output, 404, "Not Found", "text/plain", "unexpected: ${req.requestLine}")
@@ -134,9 +127,7 @@ class SyncClipboardSignalRClientTest {
                 }
                 assertTrue(client.isConnected())
                 assertTrue(allEventsArrived.await(5, TimeUnit.SECONDS))
-                assertTrue(pongArrived.await(5, TimeUnit.SECONDS))
                 assertEquals("{\"protocol\":\"json\",\"version\":1}\u001E", clientFrames.poll())
-                assertEquals("{\"type\":6}\u001E", clientFrames.poll())
                 assertTrue(activityCount >= 3)
 
                 assertTrue(server.requests.all { it.headers["authorization"]?.startsWith("Basic ") == true })

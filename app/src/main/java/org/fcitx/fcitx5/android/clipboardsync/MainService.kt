@@ -1612,6 +1612,7 @@ class MainService : Service() {
 
             if (endpoint.backend == ServerBackend.SYNCCLIPBOARD && !importedAll) {
                 Log.d(TAG, "[Pull] Remote history import is not ready yet; keeping SyncClipboard revision unchanged")
+                SyncClient.clearCurrentJsonEtag(url)
                 ensureRemoteBinding()
                 return
             }

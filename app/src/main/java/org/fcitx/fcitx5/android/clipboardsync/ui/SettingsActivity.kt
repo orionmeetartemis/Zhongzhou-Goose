@@ -613,6 +613,9 @@ object SettingsActivity {
 
                     syncCredentialPreferencesForActiveProfile()
                     updateServerProfileSummary(findPreference(SERVER_PROFILE_KEY))
+                    if (isQuickSyncEnabled(prefs) && serverAddress.isNotBlank()) {
+                        MainService.startSyncService(context, "server-profile-updated")
+                    }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()

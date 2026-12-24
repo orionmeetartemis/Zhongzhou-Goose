@@ -87,6 +87,23 @@ object SyncClient {
         }
     }
 
+    fun clearCurrentJsonEtag(serverUrl: String) {
+        runCatching { getBaseAndJsonUrl(serverUrl) }.getOrNull()?.let { (_, jsonUrl) ->
+            currentJsonEtags.remove(jsonUrl)
+        }
+    }
+
+    private fun rememberCurrentJsonEtag(jsonUrl: String, newEtag: String?, hadBody: Boolean) {
+        if (!newEtag.isNullOrEmpty()) {
+            if (currentJsonEtags.size >= MAX_ENDPOINT_CACHE_ENTRIES && !currentJsonEtags.containsKey(jsonUrl)) {
+                currentJsonEtags.clear()
+            }
+            currentJsonEtags[jsonUrl] = newEtag
+        } else if (hadBody) {
+            currentJsonEtags.remove(jsonUrl)
+        }
+    }
+
     fun syncClipboardMetadataKey(data: ClipboardData): String {
         val type = data.type.trim().lowercase(Locale.ROOT)
         val hash = data.hash.trim().lowercase(Locale.ROOT)
@@ -319,30 +336,25 @@ object SyncClient {
         val previousEtag = explicitEtag ?: currentJsonEtags[jsonUrl]
 
         val (rawPartialData, newEtag) = fetchClipboardJson(serverUrl, username, pass, previousEtag)
-        if (!newEtag.isNullOrEmpty()) {
-            if (currentJsonEtags.size >= MAX_ENDPOINT_CACHE_ENTRIES && !currentJsonEtags.containsKey(jsonUrl)) {
-                currentJsonEtags.clear()
-            }
-            currentJsonEtags[jsonUrl] = newEtag
-        } else if (rawPartialData != null) {
-            currentJsonEtags.remove(jsonUrl)
-        }
-
         if (rawPartialData == null) {
+            rememberCurrentJsonEtag(jsonUrl, newEtag, hadBody = false)
             val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: lastRevision
             return fetchResult(null, revision)
         }
         val partialData = rawPartialData.withSyncClipboardProfileId()
         if (skipCurrentIfUnchanged?.invoke(partialData) == true) {
+            rememberCurrentJsonEtag(jsonUrl, newEtag, hadBody = true)
             val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: buildRevisionToken(partialData)
             return fetchResult(null, revision)
         }
         if (preDownloadFilter?.invoke(partialData) == false) {
+            rememberCurrentJsonEtag(jsonUrl, newEtag, hadBody = true)
             val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: buildRevisionToken(partialData)
             return fetchResult(null, revision)
         }
 
         val data = downloadDetails(context, serverUrl, username, pass, partialData, downloadDirUri)
+        rememberCurrentJsonEtag(jsonUrl, newEtag, hadBody = true)
         val revision = newEtag?.let { REVISION_ETAG_PREFIX + it } ?: buildRevisionToken(data)
         return fetchResult(data, revision)
     }

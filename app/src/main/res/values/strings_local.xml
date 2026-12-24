@@ -173,7 +173,7 @@
     <string name="sync_status_category_title">连接状态</string>
     <string name="sync_settings_category_title">同步配置</string>
     <string name="sync_status_state_disabled">未开启</string>
-    <string name="sync_status_state_idle_paused">待命（熄屏已暂停）</string>
+    <string name="sync_status_state_idle_paused">已待命（暂停同步）</string>
     <string name="sync_status_state_connecting">正在连接…</string>
     <string name="sync_status_state_connected">已连接</string>
     <string name="sync_status_state_reconnecting">连接中断，正在重连…</string>
