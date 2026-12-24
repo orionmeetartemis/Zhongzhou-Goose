@@ -85,10 +85,10 @@ class SyncStatusCardPreference @JvmOverloads constructor(
         val reconnectButton = root.findViewById<MaterialButton>(R.id.sync_status_reconnect_button)
 
         val dotColorAttr = when (status.state) {
-            SyncConnectionState.CONNECTED -> com.google.android.material.R.attr.colorPrimary
+            SyncConnectionState.CONNECTED -> androidx.appcompat.R.attr.colorPrimary
             SyncConnectionState.CONNECTING,
             SyncConnectionState.RECONNECTING -> com.google.android.material.R.attr.colorTertiary
-            SyncConnectionState.UNREACHABLE -> com.google.android.material.R.attr.colorError
+            SyncConnectionState.UNREACHABLE -> androidx.appcompat.R.attr.colorError
             SyncConnectionState.DISABLED,
             SyncConnectionState.IDLE_PAUSED -> com.google.android.material.R.attr.colorOutline
         }
