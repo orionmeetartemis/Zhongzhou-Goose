@@ -8,9 +8,11 @@ import org.fcitx.fcitx5.android.BuildConfig
 
 object Const {
     const val versionName = "${BuildConfig.VERSION_NAME}-${BuildConfig.BUILD_TYPE}"
-    // Repository this build is made from; also the source of update checks
-    // (see UpdateRepository.fetchLatestRelease) and the About page links.
+    // Upstream repository for About page and docs links.
     const val githubRepo = "https://github.com/SandyYuR/Zhongzhou-Goose"
+    // Fork repository used as the source of in-app update checks
+    // (see UpdateRepository.fetchLatestRelease).
+    const val updateRepo = "https://github.com/orionmeetartemis/Zhongzhou-Goose"
     const val licenseSpdxId = "LGPL-2.1-or-later"
     const val licenseUrl = "https://www.gnu.org/licenses/old-licenses/lgpl-2.1"
     // Pin the code link to this APK; manuals are maintained on the docs branch.
@@ -18,7 +20,7 @@ object Const {
     val sourceUrl = "$githubRepo/tree/$sourceRevision"
     const val directRimeGuideUrl = "$githubRepo/blob/docs/docs/manual/DIRECT_RIME_USER_GUIDE_zh-CN.md"
     const val directRimeMaintainerUrl = "$githubRepo/blob/docs/docs/maintainer/DIRECT_RIME_MAINTAINER_GUIDE_zh-CN.md"
-    const val releasesUrl = "$githubRepo/releases"
+    const val releasesUrl = "$updateRepo/releases"
     val privacyPolicyUrl = "$directRimeGuideUrl#隐私与数据"
     val faqUrl = "$directRimeGuideUrl#常见问题"
 }
