@@ -82,6 +82,49 @@ class SyncStatusCardPreference @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Lightweight foreground clock tick update: refreshes only the relative-time and duration
+     * TextViews without reallocating MaterialShapeDrawables or rebinding click listeners.
+     */
+    fun refreshClockTexts(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        lastHeartbeatAtEpochMs: Long = SyncRuntimeStatusStore.lastHeartbeatAtEpochMs,
+    ) {
+        this.nowEpochMs = nowEpochMs
+        this.lastHeartbeatAtEpochMs = lastHeartbeatAtEpochMs
+        val root = boundView ?: return
+        val meta = root.findViewById<TextView>(R.id.sync_status_meta)
+        val nextMeta = buildSummaryMetaLine()
+        if (meta.text.toString() != nextMeta) {
+            meta.text = nextMeta
+        }
+        if (lastDetailsVisible == true) {
+            val uptimeView = root.findViewById<TextView>(R.id.sync_status_detail_uptime)
+            val nextUptime = formatUptimeValue()
+            if (uptimeView.text.toString() != nextUptime) {
+                uptimeView.text = nextUptime
+            }
+
+            val heartbeatView = root.findViewById<TextView>(R.id.sync_status_detail_heartbeat)
+            val nextHeartbeat = formatHeartbeatValue()
+            if (heartbeatView.text.toString() != nextHeartbeat) {
+                heartbeatView.text = nextHeartbeat
+            }
+
+            val lastDataView = root.findViewById<TextView>(R.id.sync_status_detail_last_data)
+            val nextLastData = formatLastDataSyncValue()
+            if (lastDataView.text.toString() != nextLastData) {
+                lastDataView.text = nextLastData
+            }
+
+            val recentErrorView = root.findViewById<TextView>(R.id.sync_status_detail_recent_error)
+            val nextRecentError = formatRecentErrorValue()
+            if (recentErrorView.text.toString() != nextRecentError) {
+                recentErrorView.text = nextRecentError
+            }
+        }
+    }
+
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
         // Do not overwrite holder.itemView.background; ExpressivePreferenceListStyle owns it.
@@ -222,11 +265,7 @@ class SyncStatusCardPreference @JvmOverloads constructor(
         uptimeView.setTextColor(valueColor)
 
         val heartbeatView = root.findViewById<TextView>(R.id.sync_status_detail_heartbeat)
-        heartbeatView.text = if (lastHeartbeatAtEpochMs > 0L) {
-            formatRelativeTime(lastHeartbeatAtEpochMs, nowEpochMs)
-        } else {
-            context.getString(R.string.sync_status_detail_none)
-        }
+        heartbeatView.text = formatHeartbeatValue()
         heartbeatView.setTextColor(valueColor)
 
         val reconnectsView = root.findViewById<TextView>(R.id.sync_status_detail_reconnects)
@@ -259,18 +298,34 @@ class SyncStatusCardPreference @JvmOverloads constructor(
         channelView.setTextColor(valueColor)
 
         val recentErrorView = root.findViewById<TextView>(R.id.sync_status_detail_recent_error)
-        if (!status.recentErrorSummary.isNullOrBlank()) {
-            val timeSuffix = if (status.recentErrorAtEpochMs > 0L) {
-                "（${formatRelativeTime(status.recentErrorAtEpochMs, nowEpochMs)}）"
+        recentErrorView.text = formatRecentErrorValue()
+        recentErrorView.setTextColor(
+            if (!status.recentErrorSummary.isNullOrBlank()) {
+                context.settingsColor(androidx.appcompat.R.attr.colorError)
             } else {
-                ""
+                valueColor
             }
-            recentErrorView.text = "${status.recentErrorSummary}$timeSuffix"
-            recentErrorView.setTextColor(context.settingsColor(androidx.appcompat.R.attr.colorError))
+        )
+    }
+
+    private fun formatHeartbeatValue(): String =
+        if (lastHeartbeatAtEpochMs > 0L) {
+            formatRelativeTime(lastHeartbeatAtEpochMs, nowEpochMs)
         } else {
-            recentErrorView.text = context.getString(R.string.sync_status_detail_no_error)
-            recentErrorView.setTextColor(valueColor)
+            context.getString(R.string.sync_status_detail_none)
         }
+
+    private fun formatRecentErrorValue(): String {
+        val summary = status.recentErrorSummary
+        if (summary.isNullOrBlank()) {
+            return context.getString(R.string.sync_status_detail_no_error)
+        }
+        val timeSuffix = if (status.recentErrorAtEpochMs > 0L) {
+            "（${formatRelativeTime(status.recentErrorAtEpochMs, nowEpochMs)}）"
+        } else {
+            ""
+        }
+        return "$summary$timeSuffix"
     }
 
     private fun buildSummaryMetaLine(): String {

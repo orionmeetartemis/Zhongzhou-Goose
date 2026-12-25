@@ -332,7 +332,7 @@ object SettingsActivity {
                                 live.recentErrorAtEpochMs > 0L ||
                                 SyncRuntimeStatusStore.lastHeartbeatAtEpochMs > 0L
                             if (hasRelativeClock) {
-                                refreshStatusCard(live)
+                                findPreference<SyncStatusCardPreference>(SYNC_STATUS_CARD_KEY)?.refreshClockTexts()
                             }
                         }
                     }

@@ -235,6 +235,13 @@ class SyncStatusCardPreferenceTest {
         assertEquals("SignalR 长连接", root.findViewById<TextView>(R.id.sync_status_detail_channel).text.toString())
         assertEquals("连接中断，正在等待重试（8 分钟前）", root.findViewById<TextView>(R.id.sync_status_detail_recent_error).text.toString())
 
+        // Lightweight clock-only refresh updates duration/heartbeat in place without replacing drawables
+        val dotBgBefore = root.findViewById<View>(R.id.sync_status_dot).background
+        pref.refreshClockTexts(nowEpochMs = now + 5_000L, lastHeartbeatAtEpochMs = now - 15_000L)
+        assertEquals("12 分 39 秒", root.findViewById<TextView>(R.id.sync_status_detail_uptime).text.toString())
+        assertEquals("20 秒前", root.findViewById<TextView>(R.id.sync_status_detail_heartbeat).text.toString())
+        assertTrue(root.findViewById<View>(R.id.sync_status_dot).background === dotBgBefore)
+
         toggleButton.performClick()
         assertEquals(View.GONE, detailsContainer.visibility)
         assertEquals("展开详情", toggleButton.text.toString())

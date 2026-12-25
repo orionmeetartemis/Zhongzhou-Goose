@@ -358,6 +358,14 @@ class MainService : Service() {
     private var screenOffAtElapsedMs: Long? = null
     @Volatile
     private var screenOffPauseActive: Boolean = false
+    private data class PendingSystemClipboardWrite(
+        val payload: String,
+        val isUri: Boolean,
+        val rootUri: Uri?,
+        val historyEntryAlreadyPresent: Boolean,
+    )
+    @Volatile
+    private var pendingSystemClipboardWrite: PendingSystemClipboardWrite? = null
     private var scope = createScope()
     private val foxyClipboardSyncOwner by lazy {
         JsClipboardSyncOwner(
@@ -657,6 +665,7 @@ class MainService : Service() {
         if (stopRequested) return
         ensureScope()
         reconcileScreenOffState()
+        flushPendingSystemClipboardWriteIfReady()
         if (serviceRunning) {
             // This is the path an IME focus change takes (startSyncService / stopSyncService both
             // end up here), and focus is what flips active <-> idle in the notification;
@@ -709,6 +718,7 @@ class MainService : Service() {
         stopPeriodicSync()
         stopHealthMonitor()
         clearScreenOffState()
+        pendingSystemClipboardWrite = null
         activeRuntimeFingerprint = null
         stopForegroundState()
         publishRuntimeStatus(
@@ -833,7 +843,10 @@ class MainService : Service() {
                 isClipboardEcho(content, normalizedContent, lastRemoteContent, lastUploadedContent, HostClipboardFilter::transform)) {
                 return@prepare false
             }
-            if (sendToCloud) lastLocalContent = normalizedContent
+            if (sendToCloud) {
+                lastLocalContent = normalizedContent
+                pendingSystemClipboardWrite = null
+            }
             if (syncEntry != null && syncIdentity != null && shouldRunJsSync()) {
                 val entry = buildJsonObject {
                     syncEntry.forEach { (key, value) -> put(key, value) }
@@ -1035,7 +1048,6 @@ class MainService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1121,7 +1133,6 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("ClipCascade websocket disconnected")
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -1129,7 +1140,6 @@ class MainService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1199,7 +1209,6 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("OneClip SSE disconnected")
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -1207,7 +1216,6 @@ class MainService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1306,7 +1314,6 @@ class MainService : Service() {
 
                     val error = closeCause as? Exception
                         ?: IOException("SyncClipboard SignalR disconnected")
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = error)
                     if (handleConnectivityFailure(endpoint, error)) {
                         continue
                     }
@@ -1323,7 +1330,6 @@ class MainService : Service() {
                     scope.launch { startPeriodicSync() }
                     return@launch
                 } catch (e: Exception) {
-                    publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = e)
                     if (handleConnectivityFailure(endpoint, e)) {
                         continue
                     }
@@ -1740,6 +1746,16 @@ class MainService : Service() {
     }
 
     private fun updateSystemClipboard(text: String) {
+        if (!isScreenInteractive() || !isImeSyncActive()) {
+            pendingSystemClipboardWrite = PendingSystemClipboardWrite(
+                payload = text,
+                isUri = false,
+                rootUri = null,
+                historyEntryAlreadyPresent = true,
+            )
+        } else {
+            pendingSystemClipboardWrite = null
+        }
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = ClipData.newPlainText("SyncClipboard", text).also { markRemoteClip(it) }
@@ -1755,6 +1771,16 @@ class MainService : Service() {
         rootUri: Uri? = null,
         historyEntryAlreadyPresent: Boolean = false
     ) {
+        if (!isScreenInteractive() || !isImeSyncActive()) {
+            pendingSystemClipboardWrite = PendingSystemClipboardWrite(
+                payload = uri.toString(),
+                isUri = true,
+                rootUri = rootUri,
+                historyEntryAlreadyPresent = historyEntryAlreadyPresent,
+            )
+        } else {
+            pendingSystemClipboardWrite = null
+        }
         try {
             grantRemoteClipboardPermissions(uri.toString(), rootUri)
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1765,6 +1791,24 @@ class MainService : Service() {
             Log.d(TAG, "[Pull] System clipboard updated with URI: $uri")
         } catch (e: Exception) {
             Log.e(TAG, "[Pull] Failed to update system clipboard with URI", e)
+        }
+    }
+
+    private fun flushPendingSystemClipboardWriteIfReady() {
+        if (!isScreenInteractive() || !isImeSyncActive()) return
+        val pending = pendingSystemClipboardWrite ?: return
+        pendingSystemClipboardWrite = null
+        if (pending.payload != lastRemoteContent || pending.payload != lastLocalContent) return
+        Log.d(TAG, "[Pull] Replaying deferred background clipboard write on IME focus")
+        rememberIgnoredRemoteClipboardContent(pending.payload)
+        if (pending.isUri) {
+            updateSystemClipboardWithUri(
+                uri = Uri.parse(pending.payload),
+                rootUri = pending.rootUri,
+                historyEntryAlreadyPresent = pending.historyEntryAlreadyPresent,
+            )
+        } else {
+            updateSystemClipboard(pending.payload)
         }
     }
 
@@ -2193,6 +2237,9 @@ class MainService : Service() {
             }
             Log.d(TAG, "[Reconnect] Restarting sync runtime: $reason")
             mapReconnectReason(reason)?.let(::noteReconnect)
+            withContext(Dispatchers.Main) {
+                updateForegroundState()
+            }
             refreshSyncRuntime()
         }
     }
@@ -2688,6 +2735,7 @@ class MainService : Service() {
         lastRemoteRevision = null
         lastRemoteContent = null
         lastSyncedSyncClipboardMetadataKey = null
+        pendingSystemClipboardWrite = null
         recentImportedSyncClipboardItems.clear()
         signalRUnsupportedEndpoints.clear()
         SyncClient.clearEndpointCache()
@@ -3064,6 +3112,15 @@ class MainService : Service() {
         endpoint: ServerEndpoint,
         cause: Exception
     ): Boolean {
+        if (!isScreenInteractive()) {
+            Log.i(TAG, "[Power] Connectivity lost while screen is off; pausing quietly until screen-on", cause)
+            withContext(Dispatchers.Main) {
+                if (!isScreenInteractive()) {
+                    pauseCloudSyncForScreenOff()
+                }
+            }
+            return true
+        }
         Log.e(TAG, "[Pull] Error checking remote clipboard for ${endpoint.profileKey}@${endpoint.address}", cause)
         publishRuntimeStatus(state = SyncConnectionState.RECONNECTING, errorCause = cause)
 
@@ -3492,6 +3549,7 @@ class MainService : Service() {
         }
         lastRemoteContent = null
         lastSyncedSyncClipboardMetadataKey = null
+        pendingSystemClipboardWrite = null
         recentImportedSyncClipboardItems.clear()
     }
 
