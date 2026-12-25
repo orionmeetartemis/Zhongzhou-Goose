@@ -28,6 +28,7 @@ internal interface NativeTestDelegate {
     fun rawInput(value: Long, previous: Long): RawInputState? = error("Unexpected native rawInput")
     fun end(value: Long): Snapshot = error("Unexpected native end")
     fun selectBuiltin(): Boolean = error("Unexpected native selectBuiltin")
+    fun builtinVersion(): String = error("Unexpected native builtinVersion")
     fun configureExternal(fd: Int, entrySymbol: String, identity: String): Unit = error("Unexpected native configureExternal")
     fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int): Unit = error("Unexpected native start")
     fun stop(): Unit = error("Unexpected native stop")
@@ -63,6 +64,7 @@ internal class NativeTestShadow {
     @Implementation fun rawInput(value: Long, previous: Long) = delegate.rawInput(value, previous)
     @Implementation fun end(value: Long) = delegate.end(value)
     @Implementation fun selectBuiltin() = delegate.selectBuiltin()
+    @Implementation fun builtinVersion() = delegate.builtinVersion()
     @Implementation fun configureExternal(fd: Int, entrySymbol: String, identity: String) = delegate.configureExternal(fd, entrySymbol, identity)
     @Implementation fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int) =
         delegate.start(shared, user, version, fullCheck, minLogLevel)

@@ -278,6 +278,15 @@ Java_org_fcitx_directrime_Native_selectBuiltin(JNIEnv* env, jobject) {
     } catch (const std::exception& e) { error(env, e); }
     return JNI_FALSE;
 }
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_fcitx_directrime_Native_builtinVersion(JNIEnv* env, jobject) {
+    try {
+        auto* api = rime_get_api();
+        const char* value = api && api->get_version ? api->get_version() : nullptr;
+        if (!value || !*value) throw std::runtime_error("内置引擎未报告 librime 版本");
+        return string(env, std::string(value));
+    } catch (const std::exception& e) { error(env, e); return nullptr; }
+}
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_org_fcitx_directrime_Native_configureExternal(JNIEnv* env, jobject, jint fd,
                                                     jstring entry, jstring identity) {

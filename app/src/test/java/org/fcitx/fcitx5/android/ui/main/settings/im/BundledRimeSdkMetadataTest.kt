@@ -28,6 +28,18 @@ class BundledRimeSdkMetadataTest {
         assertEquals("源码提交：0123456789ab", metadata.description(context))
     }
 
+    @Test fun runtimeVersionIsShownBeforeSourceProvenance() {
+        val metadata = BundledRimeSdkMetadata.parse("""{"schema_version":1,"librime_commit":"$commit"}""")
+            .copy(librimeVersion = " 1.19.0 ")
+        assertEquals(
+            listOf(
+                context.getString(R.string.rime_engine_version_value, "1.19.0"),
+                "源码提交：0123456789ab",
+            ),
+            metadata.description(context).lines()
+        )
+    }
+
     @Test fun developmentSdkShowsItsBaseAndSourceTreeSeparately() {
         val metadata = BundledRimeSdkMetadata.parse("""{
             "schema_version":1,"librime_commit":"$commit",

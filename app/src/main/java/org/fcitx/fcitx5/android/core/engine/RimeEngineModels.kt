@@ -109,6 +109,45 @@ data class RimePluginEngineCandidate(
     val staticInfo: RimeEngineStaticInfo
 )
 
+/** EVO behavior follows probed capabilities, with exact official identities only as compatibility fallback. */
+internal object RimeEngineFamily {
+    const val EVO_CAPABILITY = "evo-extensions"
+    private const val LEGACY_EVO_SONAME = "librime-evo.so"
+
+    private data class EvoIdentity(
+        val packageName: String,
+        val providerId: String,
+        val soname: String
+    )
+
+    private val identities = listOf(
+        EvoIdentity("org.rime.plugin.evo", "librime-evo", "librime.so"),
+        EvoIdentity("org.rime.plugin.sandyyur.librime_evo", "sandyyur-librime-evo", LEGACY_EVO_SONAME)
+    )
+
+    private fun RimeEngineRuntimeInfo.advertisesEvo() = capabilities.contains(EVO_CAPABILITY)
+
+    fun imported(staticInfo: RimeEngineStaticInfo, runtimeInfo: RimeEngineRuntimeInfo): Boolean =
+        runtimeInfo.advertisesEvo() || staticInfo.soname == LEGACY_EVO_SONAME
+
+    fun plugin(
+        candidate: RimePluginEngineCandidate,
+        authorization: PluginRimeEngineAuthorization
+    ): Boolean {
+        if (authorization.runtimeInfo.advertisesEvo()) return true
+        return identities.any { identity ->
+            candidate.packageName == identity.packageName &&
+                candidate.providerId == identity.providerId &&
+                candidate.soname == identity.soname &&
+                candidate.staticInfo.soname == identity.soname &&
+                authorization.packageName == identity.packageName &&
+                authorization.providerId == identity.providerId &&
+                authorization.staticInfo.soname == identity.soname &&
+                authorization.soname == identity.soname
+        }
+    }
+}
+
 sealed interface ResolvedRimeEngine {
     val selection: RimeEngineSelection
     val displayName: String

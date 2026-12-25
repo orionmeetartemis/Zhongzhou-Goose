@@ -123,6 +123,8 @@ internal object Native {
     /** Select the built-in engine after the current engine has stopped. */
     /** Select the linked SDK and report whether it exposes the EVO API. */
     external fun selectBuiltin(): Boolean
+    /** Version reported by the linked built-in SDK, independent of the selected engine. */
+    external fun builtinVersion(): String
     /** Configure/select an authorized external engine after the current engine has stopped. */
     external fun configureExternal(fd: Int, entry: String, identity: String): Array<String>
     /**
