@@ -198,7 +198,7 @@ class SyncStatusCardPreferenceTest {
                 backend = SyncBackendKind.SYNCCLIPBOARD,
                 endpointAddress = "https://sync.example.com",
                 serviceActive = true,
-                connectedSinceEpochMs = now - 12 * 60_000L,
+                connectedSinceEpochMs = now - (12 * 60_000L + 34_000L),
                 reconnectCount = 2,
                 lastReconnectReason = SyncReconnectReason.NETWORK_CHANGE,
                 uploadedCount = 3,
@@ -226,7 +226,7 @@ class SyncStatusCardPreferenceTest {
         toggleButton.performClick()
         assertEquals(View.VISIBLE, detailsContainer.visibility)
         assertEquals("收起详情", toggleButton.text.toString())
-        assertEquals("12 分钟", root.findViewById<TextView>(R.id.sync_status_detail_uptime).text.toString())
+        assertEquals("12 分 34 秒", root.findViewById<TextView>(R.id.sync_status_detail_uptime).text.toString())
         assertEquals("15 秒前", root.findViewById<TextView>(R.id.sync_status_detail_heartbeat).text.toString())
         assertEquals("2 次（网络切换）", root.findViewById<TextView>(R.id.sync_status_detail_reconnects).text.toString())
         assertEquals("上传 3 次 · 接收 5 次 · 待上传 1 条", root.findViewById<TextView>(R.id.sync_status_detail_counts).text.toString())

@@ -234,9 +234,8 @@
     <string name="sync_status_time_minutes_ago">%1$d 分钟前</string>
     <string name="sync_status_time_hours_ago">%1$d 小时前</string>
     <string name="sync_status_duration_seconds">%1$d 秒</string>
-    <string name="sync_status_duration_minutes">%1$d 分钟</string>
-    <string name="sync_status_duration_hours">%1$d 小时</string>
-    <string name="sync_status_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="sync_status_duration_minutes_seconds">%1$d 分 %2$d 秒</string>
+    <string name="sync_status_duration_hours_minutes_seconds">%1$d 小时 %2$d 分 %3$d 秒</string>
     <string name="local_sync_interval_push_active_summary">%1$d s（当前为实时推送，仅在轮询回退时生效）</string>
     <string name="screen_off_disconnect_delay_title">熄屏后延迟断开</string>
     <string name="screen_off_disconnect_delay_immediate">立即断开</string>

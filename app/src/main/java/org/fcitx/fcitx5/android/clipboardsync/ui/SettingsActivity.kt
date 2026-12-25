@@ -62,7 +62,7 @@ object SettingsActivity {
 
         companion object {
             private const val SYNC_STATUS_CARD_KEY = "sync_status_card"
-            private const val STATUS_CLOCK_TICK_MS = 15_000L
+            private const val STATUS_CLOCK_TICK_MS = 1_000L
             private const val SERVER_PROFILE_KEY = "server_profile"
             private const val SERVER_PROFILE_TYPE_KEY = "server_profile_type"
             private const val SERVER_PROFILE_CUSTOM_ALIAS_KEY = "server_profile_custom_alias"

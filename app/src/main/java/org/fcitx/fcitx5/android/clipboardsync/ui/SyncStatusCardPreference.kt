@@ -395,18 +395,22 @@ class SyncStatusCardPreference @JvmOverloads constructor(
 
     private fun formatDuration(durationMs: Long): String {
         val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+        val hours = (totalSec / 3600L).toInt()
+        val minutes = ((totalSec % 3600L) / 60L).toInt()
+        val seconds = (totalSec % 60L).toInt()
         return when {
-            totalSec < 60L -> context.getString(R.string.sync_status_duration_seconds, totalSec.toInt())
-            totalSec < 3600L -> context.getString(R.string.sync_status_duration_minutes, (totalSec / 60L).toInt())
-            else -> {
-                val hours = (totalSec / 3600L).toInt()
-                val minutes = ((totalSec % 3600L) / 60L).toInt()
-                if (minutes > 0) {
-                    context.getString(R.string.sync_status_duration_hours_minutes, hours, minutes)
-                } else {
-                    context.getString(R.string.sync_status_duration_hours, hours)
-                }
-            }
+            hours > 0 -> context.getString(
+                R.string.sync_status_duration_hours_minutes_seconds,
+                hours,
+                minutes,
+                seconds,
+            )
+            minutes > 0 -> context.getString(
+                R.string.sync_status_duration_minutes_seconds,
+                minutes,
+                seconds,
+            )
+            else -> context.getString(R.string.sync_status_duration_seconds, seconds)
         }
     }
 
