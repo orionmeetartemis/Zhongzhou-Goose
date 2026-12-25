@@ -13,7 +13,7 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class UiSettingsBackupTest {
     private fun prefs(name: String) = RuntimeEnvironment.getApplication()
         .getSharedPreferences(name, Context.MODE_PRIVATE).apply { edit().clear().commit() }

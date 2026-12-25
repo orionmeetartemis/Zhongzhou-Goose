@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream
 
 /** Real directory configuration and import transactions with owner lifecycle callbacks. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class DirectRimeProfileOperationsTest {
     @get:Rule val temporary = TemporaryFolder()
     private lateinit var context: Context

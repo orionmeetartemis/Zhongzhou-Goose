@@ -5,6 +5,7 @@ import android.os.Looper
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.children
 import androidx.work.Configuration
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -14,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -99,6 +101,21 @@ class WanxiangUpdateActivityTest {
             controller.pause().stop().destroy()
             if (parked.exists() && !directory.exists()) check(parked.renameTo(directory))
         }
+    }
+
+    @Test fun advancedSettingsMenuOpensTheEditorOnlyWhenIdle() = withReadyActivity { activity, _ ->
+        val menu = MaterialToolbar(activity).menu
+        activity.onCreateOptionsMenu(menu)
+        val advanced = menu.children.single { it.title == activity.getString(R.string.wanxiang_advanced_open) }
+        renderWork(activity, WorkInfo.State.RUNNING, Data.EMPTY)
+        activity.onPrepareOptionsMenu(menu)
+        assertFalse(advanced.isEnabled)
+
+        runBlocking { activity.showWork(null) }
+        activity.onPrepareOptionsMenu(menu)
+        assertTrue(advanced.isEnabled)
+        assertTrue(activity.onOptionsItemSelected(advanced))
+        assertEquals(WanxiangAdvancedActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
     }
 
     @Test fun queuedWorkWithoutProgressDoesNotBorrowTheCurrentlySelectedDirectory() {

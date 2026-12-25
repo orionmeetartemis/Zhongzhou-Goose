@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsVoiceSessionTest {
     @Before fun approveFixtureHosts() {
         listOf("js:review-http", "js:response", "js:review").forEach {

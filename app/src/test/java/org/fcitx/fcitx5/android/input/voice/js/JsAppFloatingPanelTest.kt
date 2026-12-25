@@ -37,7 +37,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class JsAppFloatingPanelTest {
     private val form = Json.parseToJsonElement("""{"maxWidth":340,"maxHeight":360,"layout":{"type":"column","children":[
@@ -107,7 +107,7 @@ class JsAppFloatingPanelTest {
         assertFalse(editor.isLocalCursorActive)
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35])
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [30, 35])
     fun unfocusedLocalCaretActuallyDrawsBlinksAndPausesWithTheEditor() = withPanel { dialog, service, _ ->
         val editor = descendants(dialog.findViewById(android.R.id.content)).filterIsInstance<JsAppEditText>().single()
         makeEditorWindowVisibleWithoutFocus(editor)
@@ -140,7 +140,7 @@ class JsAppFloatingPanelTest {
         assertTrue(cursorPixels(editor) > 0)
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35])
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [30, 35])
     fun caretUsesTheLiveLayoutForEmptyTextRtlAndScrolledMultilineInput() = withPanel { dialog, _, _ ->
         val editor = descendants(dialog.findViewById(android.R.id.content)).filterIsInstance<JsAppEditText>().single()
         makeEditorWindowVisibleWithoutFocus(editor)

@@ -22,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InlinePngIconTest {
     private val resources get() = appContext.resources

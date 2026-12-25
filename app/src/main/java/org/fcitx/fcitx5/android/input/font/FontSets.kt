@@ -20,8 +20,11 @@ import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.data.theme.ThemeStoragePaths
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.utils.FileUtil
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
@@ -445,12 +448,11 @@ object FontSets {
                 configFile(context, newName)
             }
             if (oldProfile != null) {
-                check(!newFile.parentFile!!.exists() && oldProfile.parentFile!!.renameTo(newFile.parentFile)) {
-                    "重命名字体集失败"
-                }
+                check(!newFile.parentFile!!.exists()) { "重命名字体集失败" }
+                moveProfileDirectory(oldProfile.parentFile!!, newFile.parentFile!!)
             } else {
                 check(newFile.parentFile!!.isDirectory || newFile.parentFile!!.mkdirs()) { "无法创建字体集目录" }
-                check(oldFile.renameTo(newFile)) { "重命名字体集失败" }
+                FileUtil.replaceAtomically(oldFile, newFile)
             }
             synchronized(resolvedSetCache) {
                 resolvedSetCache.remove(oldName)
@@ -469,6 +471,35 @@ object FontSets {
             }
             newName
         }
+
+    private fun moveProfileDirectory(source: File, target: File) {
+        try {
+            Files.move(source.toPath(), target.toPath())
+            return
+        } catch (_: IOException) {
+            // Windows test hosts can deny directory renames while Android uses the atomic path.
+        }
+        check(target.mkdirs()) { "重命名字体集失败" }
+        try {
+            val files = requireNotNull(source.listFiles()) { "无法读取字体集目录" }
+            for (file in files) {
+                require(file.isFile && !Files.isSymbolicLink(file.toPath())) { "字体集目录包含不支持的条目" }
+                FileUtil.writeAtomically(File(target, file.name)) { output ->
+                    file.inputStream().use { it.copyTo(output) }
+                }
+            }
+            val config = files.firstOrNull { it.name == "fontset.json" }
+                ?: throw IOException("字体集目录缺少配置文件")
+            if (!config.delete()) throw IOException("无法删除原字体集配置")
+            for (file in files.filterNot { it == config }) {
+                if (!file.delete()) file.deleteOnExit()
+            }
+            if (!source.delete()) source.deleteOnExit()
+        } catch (error: Throwable) {
+            target.deleteRecursively()
+            throw error
+        }
+    }
 
     suspend fun deleteFontSet(context: Context, name: String) = withContext(dispatcher) {
         require(name != DEFAULT_SET_NAME) { "默认字体集不可删除" }

@@ -3,6 +3,7 @@ package org.fcitx.fcitx5.android.ui.main.rimeupdate
 
 import android.content.Context
 import android.graphics.Typeface
+import android.view.Gravity
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -24,9 +25,9 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 import org.fcitx.fcitx5.android.utils.settingsColor
 
 internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
-    private val content = column().apply { setPadding(dp(16), dp(12), dp(16), dp(16)) }
+    private val content = column().apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
     val scroll = ScrollView(context).apply { isFillViewport = true; addView(content) }
-    val profile = text(context.getString(R.string.wanxiang_loading_directory), true).apply { textSize = 18f }
+    val profile = text(context.getString(R.string.wanxiang_loading_directory), true)
     val target = text("").apply { setTextIsSelectable(true); visibility = GONE }
     val pathToggle = EditorUi.button(context, R.string.scheme_update_show_path, true) { showPath(target.visibility != VISIBLE) }
     val status = OperationStatusView(context)
@@ -40,7 +41,9 @@ internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
     val retry = EditorUi.button(context, R.string.wanxiang_retry_directory, true) { onRetry() }
     private val tasks = column()
     private val empty = text(context.getString(R.string.scheme_update_empty))
-    private val footer = column().apply { setPadding(dp(16), dp(8), dp(16), dp(12)) }
+    private val footer = column().apply { setPadding(dp(16), dp(4), dp(16), dp(8)) }
+    private val taskCard = EditorUi.card(context, tasks)
+    private val actions = WrappingActionRow(context).apply { addView(execute); addView(cancel); addView(retry) }
     private val editors = mutableListOf<View>()
     private val runners = mutableListOf<View>()
     private var selectedCount = 0
@@ -60,18 +63,26 @@ internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
         addView(scroll, LayoutParams(-1, 0, 1f))
         addView(footer, LayoutParams(-1, -2))
-        content.addView(EditorUi.card(context, box().apply {
-            addView(text(context.getString(R.string.scheme_update_current), true))
-            addView(profile, gap())
-            addView(pathToggle, gap())
+        content.addView(column().apply {
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(column().apply {
+                    addView(text(context.getString(R.string.scheme_update_current)))
+                    addView(profile)
+                }, LayoutParams(0, -2, 1f))
+                addView(pathToggle, LayoutParams(-2, -2))
+            })
             addView(target, gap())
-            addView(text(context.getString(R.string.scheme_update_hint)), gap())
-        }), block())
-        content.addView(WrappingActionRow(context).apply { addView(add); addView(delete) }, block())
-        content.addView(empty, block())
-        content.addView(tasks, LayoutParams(-1, -2))
-        footer.addView(status, block(6))
-        footer.addView(WrappingActionRow(context).apply { addView(execute); addView(cancel); addView(retry) })
+        }, block(8))
+        content.addView(WrappingActionRow(context).apply {
+            gravity = Gravity.START
+            addView(add); addView(delete)
+        }, block(8))
+        content.addView(empty, block(8))
+        content.addView(taskCard, LayoutParams(-1, -2))
+        content.addView(text(context.getString(R.string.scheme_update_hint)), gap())
+        footer.addView(status, block(4))
+        footer.addView(actions, LayoutParams(-1, -2))
         setControls(false, false, true)
     }
 
@@ -85,24 +96,35 @@ internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
         tasks.removeAllViews(); editors.clear(); runners.clear()
         selectedCount = items.count { it.selected }
         empty.visibility = if (items.isEmpty()) VISIBLE else GONE
+        taskCard.visibility = if (items.isEmpty()) GONE else VISIBLE
         delete.visibility = if (items.isEmpty()) GONE else VISIBLE
         execute.text = context.getString(R.string.scheme_update_run_count, selectedCount)
-        items.forEach { task ->
-            tasks.addView(EditorUi.card(context, box().apply {
+        items.forEachIndexed { index, task ->
+            if (index > 0) tasks.addView(View(context).apply {
+                setBackgroundColor(context.settingsColor(com.google.android.material.R.attr.colorOutlineVariant))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LayoutParams(-1, dp(1)).apply { marginStart = dp(12); marginEnd = dp(12) })
+            tasks.addView(column().apply {
+                setPadding(dp(8), dp(4), dp(8), dp(8))
                 val selection = MaterialCheckBox(context).apply {
                     text = task.name; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
                     minHeight = dp(48); isChecked = task.selected
                     setOnCheckedChangeListener { _, checked -> onSelect(task, checked) }
                 }
-                editors += selection
-                addView(selection, LayoutParams(-1, -2))
-                addView(text(task.fileName + " · " + context.getString(if (task.unpack) R.string.scheme_update_unpack else R.string.scheme_update_raw)), gap())
-                addView(text(task.destinations.joinToString("、") { it.ifEmpty { context.getString(R.string.scheme_update_root) } }), gap())
-                val edit = EditorUi.button(context, R.string.scheme_update_edit, true) { onEdit(task) }
-                val run = EditorUi.button(context, R.string.scheme_update_run_one, true) { onRunOne(task) }
-                editors += edit; runners += run
-                addView(WrappingActionRow(context).apply { addView(edit); addView(run) }, gap())
-            }), block())
+                val edit = EditorUi.icon(context, R.drawable.ic_baseline_edit_24, R.string.scheme_update_edit) { onEdit(task) }
+                val run = EditorUi.icon(context, R.drawable.ic_settings_download, R.string.scheme_update_run_one) { onRunOne(task) }
+                editors += selection; editors += edit; runners += run
+                addView(LinearLayout(context).apply {
+                    orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    addView(selection, LayoutParams(0, -2, 1f))
+                    addView(edit, LayoutParams(dp(48), dp(48)))
+                    addView(run, LayoutParams(dp(48), dp(48)))
+                })
+                addView(text(task.fileName + " · " + context.getString(if (task.unpack) R.string.scheme_update_unpack else R.string.scheme_update_raw)),
+                    LayoutParams(-1, -2).apply { marginStart = dp(12); marginEnd = dp(8) })
+                addView(text(task.destinations.joinToString("、") { it.ifEmpty { context.getString(R.string.scheme_update_root) } }),
+                    LayoutParams(-1, -2).apply { marginStart = dp(12); marginEnd = dp(8); topMargin = dp(2) })
+            }, LayoutParams(-1, -2))
         }
         updateControls()
         scroll.post { scroll.scrollTo(0, offset) }
@@ -114,6 +136,8 @@ internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
         cancel.isEnabled = value && canCancel
         retry.visibility = if (!value && !canStart) VISIBLE else GONE
         retry.isEnabled = !value
+        val width = if (cancel.visibility == GONE && retry.visibility == GONE) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+        if (execute.layoutParams.width != width) execute.layoutParams = ViewGroup.MarginLayoutParams(width, LayoutParams.WRAP_CONTENT)
         updateControls()
     }
     private fun updateControls() {
@@ -135,14 +159,13 @@ internal class RimeSchemeUpdateForm(context: Context) : LinearLayout(context) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
     private fun column() = LinearLayout(context).apply { orientation = VERTICAL }
-    private fun box() = column().apply { setPadding(dp(16), dp(12), dp(16), dp(16)) }
     private fun text(value: String, title: Boolean = false) = MaterialTextView(context).apply {
         text = value; textSize = if (title) 16f else 14f
         if (title) typeface = Typeface.DEFAULT_BOLD
         setTextColor(context.settingsColor(if (title) com.google.android.material.R.attr.colorOnSurface else com.google.android.material.R.attr.colorOnSurfaceVariant))
     }
-    private fun gap() = LayoutParams(-1, -2).apply { topMargin = dp(8) }
-    private fun block(bottom: Int = 12) = LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
+    private fun gap() = LayoutParams(-1, -2).apply { topMargin = dp(4) }
+    private fun block(bottom: Int = 8) = LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
 

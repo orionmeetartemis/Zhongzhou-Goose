@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsServiceHostTest {
     private val plugin = "service-host-fixture"
     private val provider = "js:" + plugin

@@ -20,7 +20,15 @@ internal object RimeAssistantFiles {
     const val MAX_FILES = 128
     const val MAX_WRITES = 16
     const val DIRECTORY = "rime-assistant"
-    private val reserved = setOf("user.yaml", "installation.yaml", "shared_data_version.yaml")
+    // aux_code.yaml is a generated tabular auxiliary-code table in Wanxiang EVO despite its
+    // YAML suffix. It is user data on the scale of a dictionary and must never enter the
+    // assistant snapshot or be overwritten by a YAML proposal.
+    private val reserved = setOf(
+        "user.yaml",
+        "installation.yaml",
+        "shared_data_version.yaml",
+        "aux_code.yaml",
+    )
 
     @Serializable data class Target(val profile: String, val path: String)
     class Document(val content: String, val sha256: String, val bytes: Int, private val original: ByteArray) {

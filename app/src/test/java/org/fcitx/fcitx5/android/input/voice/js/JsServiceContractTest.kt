@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class)
+@Config(sdk = [30], application = FcitxApplication::class)
 class JsServiceContractTest {
     private val script = """
         foxy.plugin.register({id:'contract-service',version:'1',hosts:[],features:[]});

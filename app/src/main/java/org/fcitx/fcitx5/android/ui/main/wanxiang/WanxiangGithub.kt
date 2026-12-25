@@ -74,6 +74,7 @@ internal object WanxiangGithub {
         return listOfNotNull(data.optString("tag_name").takeIf { it.isNotBlank() }, quota?.let { "API: $it" }).joinToString(" · ")
     }
     fun downloadUrl(client: OkHttpClient, asset: WanxiangPackage): String {
+        if (asset.url == WanxiangSelection.EVO_ARCHIVE_URL) return asset.url
         if (!asset.url.startsWith("https://github.com/amzxyz/")) return asset.url
         val repo = if (asset.kind == WanxiangPackage.Kind.MODEL) "rime-wanxiang-data" else "rime-wanxiang"
         val release = when {

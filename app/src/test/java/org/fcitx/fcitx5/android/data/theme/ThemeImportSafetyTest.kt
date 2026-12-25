@@ -16,7 +16,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ThemeImportSafetyTest {
     private fun zip(theme: Theme.Custom, includeCrop: Boolean = true, emptyCrop: Boolean = false): ByteArray = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { out ->

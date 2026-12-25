@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Pixel regressions: an item straddles the viewport while the fixed key face stays put. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = Application::class, manifest = Config.NONE)
+@Config(sdk = [30, 35], application = Application::class, manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AuxBarRecyclerViewTest {
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()

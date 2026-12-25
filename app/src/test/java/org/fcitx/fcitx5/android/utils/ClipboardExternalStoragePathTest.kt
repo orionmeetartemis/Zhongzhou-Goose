@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
  * 暂存时读任意可读文件，删除时删到任意位置。解析必须逐段校验，异常一律拒绝。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class ClipboardExternalStoragePathTest {
 
     @Test

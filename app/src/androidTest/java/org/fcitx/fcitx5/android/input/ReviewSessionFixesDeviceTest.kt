@@ -268,10 +268,6 @@ class ReviewSessionFixesDeviceTest {
                 instrumentation.context.assets.open("smoke/" + name).use { source ->
                     FileOutputStream(target).use { output ->
                         source.copyTo(output)
-                        if (name == "direct_smoke.schema.yaml") {
-                            // EVO builds dictionaries only when the schema declares them explicitly.
-                            output.write("\nbuild:\n  dictionaries:\n    direct_smoke: {}\n".toByteArray(Charsets.UTF_8))
-                        }
                         output.fd.sync()
                     }
                 }

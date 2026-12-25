@@ -32,12 +32,15 @@ internal class DirectRimeEngineOperations(
     interface Owner {
         var started: Boolean
         var configuredEvoFamily: Boolean
+        fun onActiveSelectionChanged(usesBuiltinEvo: Boolean) = Unit
         fun clearSnapshot()
         fun clearStartupError()
         fun refreshSchemas()
         fun resetSlotPresentationCaches()
+        fun onWorkspaceChanging() = Unit
     }
 
+    @Volatile
     var activeSelection = RimeEngineSelection.Builtin
         private set
     var newActivation = false
@@ -53,7 +56,7 @@ internal class DirectRimeEngineOperations(
     fun resetStartupState() {
         owner.configuredEvoFamily = false
         newActivation = false
-        activeSelection = RimeEngineSelection.Builtin
+        setActiveSelection(RimeEngineSelection.Builtin)
     }
 
     fun startupSucceeded() {
@@ -101,14 +104,14 @@ internal class DirectRimeEngineOperations(
     fun configureSelectedEngine(): Boolean {
         owner.configuredEvoFamily = false
         if (directBootMode) {
-            activeSelection = RimeEngineSelection.Builtin
+            setActiveSelection(RimeEngineSelection.Builtin)
             return false
         }
         val (state, forceFullCheck) = repository().beginActivation()
         newActivation = forceFullCheck
         // Set this before payload publication, provider revalidation or profile checks. Any of
         // those can fail and must roll back the persisted external selection, not blame builtin.
-        activeSelection = state.active
+        setActiveSelection(state.active)
         if (state.active.kind != RimeEngineKind.BUILTIN) {
             armExternalOperationWatchdog(EXTERNAL_START_TIMEOUT_MS)
         }
@@ -137,7 +140,7 @@ internal class DirectRimeEngineOperations(
         }
         if (targetProfile != null && targetProfile != config.current) config.switch(targetProfile)
         when (resolved) {
-            ResolvedRimeEngine.Builtin -> Native.selectBuiltin()
+            ResolvedRimeEngine.Builtin -> owner.configuredEvoFamily = Native.selectBuiltin()
             is ResolvedRimeEngine.External -> {
                 val file = File(resolved.filePath)
                 require(file.isFile) { "外部引擎文件不存在" }
@@ -155,6 +158,7 @@ internal class DirectRimeEngineOperations(
         val requested = repository().state()
         if (requested.active == activeSelection && requested.activation == null) return
         val requestedSelection = requested.active
+        owner.onWorkspaceChanging()
 
         // Keep this outside the recoverable target-load block. If the current engine cannot
         // finalize cleanly, starting any other slot in the contaminated process is unsafe; an
@@ -289,6 +293,11 @@ internal class DirectRimeEngineOperations(
         processHandler.postDelayed({
             android.os.Process.killProcess(android.os.Process.myPid())
         }, 500)
+    }
+
+    private fun setActiveSelection(selection: RimeEngineSelection) {
+        activeSelection = selection
+        owner.onActiveSelectionChanged(selection.kind == RimeEngineKind.BUILTIN)
     }
 
     private fun armExternalOperationWatchdog(delayMillis: Long) {

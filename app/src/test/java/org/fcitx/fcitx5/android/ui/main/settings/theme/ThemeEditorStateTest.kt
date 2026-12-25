@@ -29,7 +29,7 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ThemeEditorStateTest {
 
     @Test fun generatedCounterpartSavesImmediatelyAfterRecreationAndPairsWithItsSource() {

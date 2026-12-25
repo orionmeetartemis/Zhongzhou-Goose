@@ -1,0 +1,95 @@
+schema:
+  schema_id: evo_example
+  name: EVO 音节示例
+  version: "1.0"
+
+switches:
+  - name: ascii_mode
+    reset: 0
+    states: [中文, 西文]
+  - name: notes
+    reset: 0
+    states: [隐藏注释, 显示注释]
+
+engine:
+  processors:
+    - ascii_composer
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+  filters:
+    - rewriter@word_note
+    - uniquifier
+
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/
+  delimiter: " '"
+
+build:
+  $evo_example:
+    type: dictionary
+    prism:
+      $full:
+        - derive/^hao$/haox/
+        - fuzzy/^ni$/li/n_l
+      $compact:
+        - derive/^hao$/ho/
+  $evo_example_english:
+    type: dictionary
+    prism:
+      - derive|^([a-z]{1,3})$|$1/|
+  $evo_example_fixed:
+    type: dictionary
+  $example_note:
+    type: rewrite
+    files: [notes.txt]
+
+runtime_settings:
+  input_method:
+    label: 拼写
+    type: prism
+    mode: single
+    default: $full
+    values:
+      - {value: $full, label: 标准}
+      - {value: $compact, label: 紧凑}
+  fuzzy_group:
+    label: n / l
+    mode: multiple
+    default: []
+    values:
+      - {value: n_l, label: 启用}
+  completion:
+    label: 补全
+    mode: boolean
+    default: false
+
+translator:
+  dictionary: $evo_example
+  prism: ${input_method}
+  word_sources: [fixed_terms, english_words]
+  fuzzy: ${fuzzy_group}
+  enable_completion: ${completion}
+  user_dict_mode: "off"
+
+fixed_terms:
+  dictionary: $evo_example_fixed
+  user_dict_mode: "off"
+
+english_words:
+  dictionary: $evo_example_english
+  enable_completion: false
+  user_dict_mode: "off"
+
+word_note:
+  data: $example_note
+  mode: comment
+  option: notes
+  tags: [abc]

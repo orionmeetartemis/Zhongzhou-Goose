@@ -31,6 +31,7 @@ internal object NumericKeyIconSlots {
     }
 
     fun forSym(label: String, sym: Int): String? {
+        if (label == "@" && sym == FcitxKeyMapping.FcitxKey_at) return "keys.numpad.at"
         val digit = label.singleOrNull()?.takeIf { it in '0'..'9' }
         if (digit != null && (sym == digit.code || sym == FcitxKeyMapping.FcitxKey_KP_0 + (digit - '0'))) {
             return "keys.numpad.$digit"

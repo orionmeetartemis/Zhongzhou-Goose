@@ -22,7 +22,7 @@ import java.io.File
 
 /** Real buttons -> serialized JS callback -> mock HTTP -> real app/editor input connections. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppWorkflowTest {
     private inner class Harness : AutoCloseable {
         val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()

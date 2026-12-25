@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class MacroEditorDialogLayoutTest {
     private fun page(manySteps: Boolean = false, initialSteps: List<MacroStep>? = null,

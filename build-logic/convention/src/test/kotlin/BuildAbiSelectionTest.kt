@@ -3,7 +3,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BuildAbiSelectionTest {
-    private val supported = linkedSetOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+    private val supported = linkedSetOf("arm64-v8a", "x86_64")
+
+    @Test fun productionContractIsAndroid11And64BitOnly() {
+        assertEquals(30, Versions.minSdk)
+        assertEquals(setOf("arm64-v8a", "x86_64"), Versions.supportedABIs)
+    }
 
     @Test fun unspecifiedAbisKeepAllSupportedArchitectures() {
         assertEquals(supported.toList(), selectBuildAbis(null, supported))
@@ -18,7 +23,8 @@ class BuildAbiSelectionTest {
     }
 
     @Test fun emptyAndUnknownSelectionsFailBeforeAgpConfiguration() {
-        for (value in listOf("", " ", ",", "x86_64,", ",arm64-v8a", "x86_64,,arm64-v8a", "arm64", "mips")) {
+        for (value in listOf("", " ", ",", "x86_64,", ",arm64-v8a", "x86_64,,arm64-v8a",
+            "arm64", "mips", "armeabi-v7a", "x86")) {
             assertThrows(IllegalArgumentException::class.java) { selectBuildAbis(value, supported) }
         }
     }

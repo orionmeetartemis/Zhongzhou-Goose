@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class StrokeAuxBarVisibilityTest {
     private val positions = listOf(AuxBarPosition.Left, AuxBarPosition.Right, AuxBarPosition.Top, AuxBarPosition.Bottom)
     private val syllables = listOf(AuxBarAction(1, "ni"), AuxBarAction(2, "hao"))

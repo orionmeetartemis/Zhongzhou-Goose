@@ -32,7 +32,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = Application::class)
+@Config(sdk = [30, 35], application = Application::class)
 class RimeSchemeUpdateWorkerTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var user: File

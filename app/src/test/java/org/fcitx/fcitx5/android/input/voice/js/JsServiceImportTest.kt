@@ -10,7 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class)
+@Config(sdk = [30], application = FcitxApplication::class)
 class JsServiceImportTest {
     private val meta = "foxy.plugin.register({id:'service-only',version:'1',hosts:[],features:[]});"
     private val valid = """

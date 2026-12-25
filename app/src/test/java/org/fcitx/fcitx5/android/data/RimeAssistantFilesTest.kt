@@ -21,7 +21,7 @@ import java.io.File
 import java.security.MessageDigest
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class RimeAssistantFilesTest {
     @get:Rule val temp = TemporaryFolder()
     private fun target(user: File) = RimeAssistantFiles.Target("rime", user.canonicalPath)
@@ -33,12 +33,14 @@ class RimeAssistantFilesTest {
     @Test fun inventoryReadsOnlyRootConfigurationYaml() {
         val user = temp.newFolder()
         put(user, "test.schema.yaml", "schema: {schema_id: test}\n")
-        listOf("user.yaml", "installation.yaml", "shared_data_version.yaml", "a.dict.yaml", "build/a.yaml",
+        listOf("user.yaml", "installation.yaml", "shared_data_version.yaml", "aux_code.yaml", "a.dict.yaml", "build/a.yaml",
             "sync/a.yaml", "lua/a.lua", ".hidden.yaml", "data.userdb.yaml").forEach { put(user, it, "private data") }
+        File(user, "aux_code.yaml").writeBytes(ByteArray(RimeAssistantFiles.MAX_FILE_BYTES + 1) { 'a'.code.toByte() })
         val snapshot = RimeAssistantFiles.capture(target(user))
         assertEquals(setOf("test.schema.yaml"), snapshot.files.keys)
         listOf("../a.yaml", "a/b.yaml", "a\\b.yaml", "D:a.yaml", "/a.yaml", ".a.yaml", "a.yaml ", "a\u0000.yaml",
-            "USER.YAML", "installation.yaml", "shared_data_version.yaml", "a.DICT.YAML").forEach { assertFalse(it, RimeAssistantFiles.allowed(it)) }
+            "USER.YAML", "installation.yaml", "shared_data_version.yaml", "AUX_CODE.YAML",
+            "a.DICT.YAML").forEach { assertFalse(it, RimeAssistantFiles.allowed(it)) }
     }
 
     @Test fun hashesUseTheOriginalUtf8BytesIncludingBomAndCrlf() {

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "source": "amzxyz/librime-evo@b73b55774d7fb79d3cdf8cfbd28fe093e51a7b2e:.agents/skills/rime-evo",
+  "repositoryHead": "0f82d80fb102e3275c2735024677aa6abb2ab4b5",
+  "license": "BSD-3-Clause",
+  "files": {
+    "agents/openai.yaml": "12b45ff83bac800330958be3a876c4ecac21ab0c7b530d40e995c74f75c32554",
+    "assets/evo-lua-types.lua": "1fa8e31f9da2951e166b1bc46aa9409b09cca0a165279fd12336e5e8e2e95075",
+    "assets/example/default.yaml": "5e1212bb59ae79b041d6085f445bfc285e685804ca41df1a7a41ec3f7d9715ed",
+    "assets/example/evo_example.dict.yaml": "4a5fb9ab8cc6d30f24cd258d07b03b5cd0fa6026ab40930ee5fce391cc6eb4d7",
+    "assets/example/evo_example.schema.yaml": "4fb5828885210e6df5f7e40d80eec6703de2b4b242e6b2387258cd8429eb4176",
+    "assets/example/evo_example_english.dict.yaml": "8c18dd5fe4e3c8fe5125d7506d3e77c8f94f9058718f6324751a33f55e34f96d",
+    "assets/example/evo_example_fixed.dict.yaml": "239d047fd633a102a97a3aa761c83272c9b95128c826aa4c26bc9f1c56cb6544",
+    "assets/example/evo_example_table.dict.yaml": "f6e28d2b09c362f5a39986dd221f1909ac74a03c5ccddf3ea47365752a7c2b80",
+    "assets/example/evo_example_table.schema.yaml": "462e92224a62e619faec95681dfb5e95c49d2e35cced1a8f6a01cd43911d8e1b",
+    "assets/example/lua/evo_example.lua": "3f17cc23f7218242e4148aa909d0a9ef6ecf5695cdafecf57e7fcbf31e1ca9c2",
+    "assets/example/notes.txt": "86dd5095c26cbcb13d01f608ad398e70d86b98b7f22b68fcbec8f6089e776a5d",
+    "LICENSE": "f67d27a6d2d586fcfed4b4c886a83747095396a39b6641e18e855086be2ec400",
+    "references/configuration.md": "49e05d3ad79f4501b35648c1d2c3e2666687ec65b4abed4be6fe9fec970ddfbc",
+    "references/deployment.md": "1751fae6809797bef3c5270420d04e8856e51cb79d84e43c787d64acbb91bd40",
+    "references/diagnosis.md": "ec68b6d24b044ecf4fd6a4c436a3b92c647c569853768eccc6f9315526cf864d",
+    "references/evolution.md": "62ab4eec2543e852e36804e510666088e1b4ba6064530f2012b8ef500b82fffa",
+    "references/gears.md": "ce0b02c9774e109a8f7e1aa639708999018ebefcf7f84dedab62f7a2be1c6a78",
+    "references/lua.md": "21b8670816de52cecd6e8d65cfa08e4563f79cb13ac027af3e1dd3a231d229e1",
+    "references/plum.md": "570d3178ef114a8355d8accf1721f089aa6ecba8c22b857381e7d735b78ae678",
+    "references/spelling.md": "26475a7a5fe2a34eae272d856d1d3e80ef6071bb7351e9179f30530083324c1a",
+    "references/translation.md": "d11f50c43ca443053e2c3020c93b8d79ab5f948c8b8961284275382a016691b1",
+    "references/userdb.md": "46ea23a5f45917238f31a643d2546f7aa8b5d8e06f8860d78a5d0b3e9458441a",
+    "references/weasel.md": "a0aaf6cc8c3ff1b570afbb7e4908c8d8fd04723e8d7289cdc034b68afa9e8eb1",
+    "SKILL.md": "13b085e9f53116256854feb66e22630d5ed27b460fc0b1f585bc988695e23039"
+  }
+}

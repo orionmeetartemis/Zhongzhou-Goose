@@ -4,8 +4,10 @@ package org.fcitx.fcitx5.android.data.webdav
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -13,6 +15,70 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebDavClientTest {
+    @Test
+    fun listingOnlyReadsCompletedSnapshotsDirectlyInsideDeviceFolders() {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = when (request.path) {
+                    "/dav/sync/" -> listing(
+                        "/dav/sync/" to true,
+                        "/dav/sync/Phone/" to true,
+                        "/dav/sync/Desk/" to true,
+                        "/dav/sync/Desk/archive/" to true,
+                        "/dav/sync/orphan.userdb.tsv" to false
+                    )
+                    "/dav/sync/Phone/" -> listing(
+                        "/dav/sync/Phone/" to true,
+                        "/dav/sync/Phone/zc.userdb.tsv" to false,
+                        "/dav/sync/Phone/zc.pending.userdb.tsv" to false,
+                        "/dav/sync/Phone/.hidden.userdb.tsv" to false,
+                        "/dav/sync/Phone/settings.yaml" to false,
+                        "/dav/sync/Phone/notes.tsv" to false,
+                        "/dav/sync/Phone/archive/" to true,
+                        "/dav/sync/Phone/archive/old.userdb.tsv" to false,
+                        "/dav/sync/Desk/other.userdb.tsv" to false
+                    )
+                    "/dav/sync/Desk/" -> listing("/dav/sync/Desk/en.userdb.tsv" to false)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            server.start()
+            val config = WebDavConfig(server.url("/dav/").toString(), "sync", "", "")
+            val snapshots = WebDavClient(config).listSnapshots()
+            assertEquals(listOf("Phone/zc.userdb.tsv", "Desk/en.userdb.tsv"), snapshots.map { it.path })
+            assertEquals(3, server.requestCount)
+            repeat(3) {
+                val request = server.takeRequest()
+                assertEquals("PROPFIND", request.method)
+                assertEquals("1", request.getHeader("Depth"))
+            }
+        }
+    }
+
+    private fun listing(vararg entries: Pair<String, Boolean>): MockResponse {
+        val responses = entries.joinToString("") { (path, directory) ->
+            val type = if (directory) "<D:collection/>" else ""
+            "<D:response><D:href>$path</D:href><D:propstat>" +
+                "<D:prop><D:resourcetype>$type</D:resourcetype></D:prop>" +
+                "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        }
+        return MockResponse().setResponseCode(207).setBody("<D:multistatus xmlns:D=\"DAV:\">$responses</D:multistatus>")
+    }
+
+    @Test
+    fun connectionTestUsesSelectedRemoteFolder() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(207))
+            val config = WebDavConfig(server.url("/").toString(), "home/rime-sync", "", "")
+            WebDavClient(config).checkConnection()
+            val request = server.takeRequest()
+            assertEquals("PROPFIND", request.method)
+            assertEquals("/home/rime-sync/", request.path)
+            assertEquals("0", request.getHeader("Depth"))
+        }
+    }
+
     @Test
     fun uploadUsesObservedVersionAndSurfacesConcurrentChange() {
         MockWebServer().use { server ->

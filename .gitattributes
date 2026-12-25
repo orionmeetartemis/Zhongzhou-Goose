@@ -20,6 +20,9 @@ app/src/main/assets/assistants/rime/*.md text eol=lf
 app/src/main/assets/assistants/rime/references/*.md text eol=lf
 app/src/main/assets/assistants/rime/*.json text eol=lf
 
+# Preserve the exact upstream bytes of the librime-evo knowledge bundle.
+app/src/main/assets/assistants/rime-evo/** -text
+
 # Preserve the exact source bytes of vendored Foxy tool scripts.
 app/src/main/assets/bundled/js-apps/zdic-foxy.js -text
 app/src/main/assets/bundled/js-apps/baidu-baike-foxy.js -text

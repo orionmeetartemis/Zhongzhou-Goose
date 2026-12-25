@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 /** Actual backend owner/admission/publishing with the process's existing Native shadow. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class DirectRimeInteractionContractTest {
     private lateinit var backend: DirectRimeBackend
@@ -343,14 +343,21 @@ class DirectRimeInteractionContractTest {
         assertTrue(native.sequenceReads.isEmpty())
     }
 
+    @Test fun staleMenuRequestDoesNotReadNewCandidateActions() = runBlocking {
+        sequenceFixture()
+        val expected = backend.candidateActionContext
+        assertTrue(backend.getCandidateActions(0, true, expected.copy(version = expected.version + 1)).isEmpty())
+        assertTrue(native.sequenceReads.isEmpty())
+    }
+
     @Test fun stoppedEvoAndStaleInputNeverReadSchemaBindings() = runBlocking {
         sequenceFixture()
         ReflectionHelpers.setField(backend, "started", false)
-        assertEquals(listOf(0), backend.getCandidateActions(0).map { it.id })
+        assertTrue(backend.getCandidateActions(0).isEmpty())
         assertFalse(backend.triggerCandidateActionIfCurrent(0, 5, true, backend.candidateActionContext))
         ReflectionHelpers.setField(backend, "started", true)
         backend.invalidateInputSession()
-        assertEquals(listOf(0), backend.getCandidateActions(0).map { it.id })
+        assertTrue(backend.getCandidateActions(0).isEmpty())
         assertTrue(native.sequenceReads.isEmpty())
         assertTrue(native.actions.isEmpty())
     }
@@ -358,12 +365,12 @@ class DirectRimeInteractionContractTest {
     @Test fun maintenanceAndUnreadyEvoNeverReadSchemaBindings() = runBlocking {
         sequenceFixture()
         ReflectionHelpers.setField(backend, "maintenance", true)
-        assertEquals(listOf(0), backend.getCandidateActions(0).map { it.id })
+        assertTrue(backend.getCandidateActions(0).isEmpty())
         assertFalse(backend.triggerCandidateActionIfCurrent(0, 5, true, backend.candidateActionContext))
         ReflectionHelpers.setField(backend, "maintenance", false)
         native.gate = 1
         backend.sendKey('x', 0u, 0, false, 0)
-        assertEquals(listOf(0), backend.getCandidateActions(0).map { it.id })
+        assertTrue(backend.getCandidateActions(0).isEmpty())
         assertFalse(backend.triggerCandidateActionIfCurrent(0, 5, true, backend.candidateActionContext))
         assertTrue(native.sequenceReads.isEmpty())
         assertTrue(native.actions.isEmpty())

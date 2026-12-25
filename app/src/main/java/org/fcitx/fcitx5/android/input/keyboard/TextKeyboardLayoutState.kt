@@ -16,7 +16,8 @@ import org.fcitx.fcitx5.android.core.InputMethodEntry
  * input method for window-level callers such as keyboard height resolution.
  */
 internal class TextKeyboardLayoutState(
-    var ime: InputMethodEntry? = null
+    var ime: InputMethodEntry? = null,
+    val isPreview: Boolean = false,
 ) {
     /**
      * 本次布局要用的排列（普通 / 分体），由 [BaseKeyboard] 每趟布局开始时写入，

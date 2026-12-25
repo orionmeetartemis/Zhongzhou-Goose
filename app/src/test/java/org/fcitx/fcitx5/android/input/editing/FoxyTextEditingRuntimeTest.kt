@@ -38,7 +38,7 @@ class FoxyCommitServiceShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FoxyCommitServiceShadow::class])
 class FoxyTextEditingRuntimeTest {
     private fun buttons(root: View): List<TextEditingButton> {

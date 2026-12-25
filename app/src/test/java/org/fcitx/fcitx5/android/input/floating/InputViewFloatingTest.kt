@@ -58,7 +58,7 @@ class FloatingServiceShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FloatingServiceShadow::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InputViewFloatingTest {

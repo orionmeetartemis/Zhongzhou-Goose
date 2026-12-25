@@ -13,7 +13,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "mdpi")
+@Config(sdk = [30], qualifiers = "mdpi")
 class ThemeGridHeightLimitTest {
     @Test
     fun largeThemeGridStaysScrollableWithinTheDialogHeightLimit() {

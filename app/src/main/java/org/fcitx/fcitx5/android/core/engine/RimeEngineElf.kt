@@ -104,16 +104,12 @@ internal object RimeEngineElf {
 
     fun processAbi(architecture: String = System.getProperty("os.arch").orEmpty()): String = when {
         architecture.equals("aarch64", true) || architecture.equals("arm64", true) -> "arm64-v8a"
-        architecture.startsWith("arm", true) -> "armeabi-v7a"
         architecture.equals("x86_64", true) || architecture.equals("amd64", true) -> "x86_64"
-        architecture.contains("86") -> "x86"
         else -> throw IllegalStateException("无法识别当前进程架构：$architecture")
     }
 
     private fun machineAbi(machine: Int, bits: Int): String? = when (machine to bits) {
-        EM_ARM to 32 -> "armeabi-v7a"
         EM_AARCH64 to 64 -> "arm64-v8a"
-        EM_386 to 32 -> "x86"
         EM_X86_64 to 64 -> "x86_64"
         else -> null
     }
@@ -387,8 +383,6 @@ internal object RimeEngineElf {
     private const val ELFCLASS64 = 2
     private const val ELFDATA2LSB = 1
     private const val ET_DYN = 3
-    private const val EM_386 = 3
-    private const val EM_ARM = 40
     private const val EM_X86_64 = 62
     private const val EM_AARCH64 = 183
     private const val PT_LOAD = 1L

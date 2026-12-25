@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = org.fcitx.fcitx5.android.FcitxApplication::class,
+@Config(sdk = [30], application = org.fcitx.fcitx5.android.FcitxApplication::class,
     shadows = [org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow::class])
 class HostsMappingTransactionTest {
     private lateinit var context: Context

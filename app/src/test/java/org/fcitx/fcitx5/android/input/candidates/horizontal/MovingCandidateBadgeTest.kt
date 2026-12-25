@@ -32,7 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MovingCandidateBadgeTest {
     private fun selectable(text: String, version: Long, index: Int = 0) = word(text).apply {
         selectionTarget = CandidateSelectionTarget(CandidateActionContext(9, version), index, false)

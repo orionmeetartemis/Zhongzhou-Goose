@@ -4,9 +4,17 @@
  */
 package org.fcitx.fcitx5.android.ui.main
 
+import android.content.Context
 import android.os.SystemClock
+import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.RawConfig
+import org.fcitx.fcitx5.android.utils.toast
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 
@@ -16,6 +24,57 @@ class MainViewModel : ViewModel() {
     val toolbarButton = MutableLiveData(ButtonMode.NONE)
 
     val fcitx: FcitxConnection = FcitxDaemon.connect(javaClass.name)
+
+    internal enum class Maintenance(val path: String) {
+        DEPLOY("deploy"), SYNC("sync"), CLEAN("clean-deploy")
+    }
+
+    private val running = MutableLiveData<Maintenance?>(null)
+    internal val maintenance: LiveData<Maintenance?> get() = running
+
+    internal fun maintain(context: Context, action: Maintenance, target: RawConfig = RawConfig()) {
+        if (running.value != null) return
+        val app = context.applicationContext
+        running.value = action
+        viewModelScope.launch {
+            try {
+                fcitx.runOnReady { setAddonSubConfig("rime", action.path, target) }
+                app.toast(R.string.done)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                app.toast(error)
+            } finally {
+                running.value = null
+            }
+        }
+    }
+
+    internal data class PreeditState(val value: String? = null, val busy: Boolean = false, val failed: Boolean = false)
+    private val preedit = MutableLiveData(PreeditState())
+    internal val preeditState: LiveData<PreeditState> get() = preedit
+
+    /** Keep rime.conf authoritative. Changing the input group must not create a separate preference. */
+    internal fun requestPreeditMode(value: String? = null) {
+        val previous = checkNotNull(preedit.value)
+        if (previous.busy) return
+        preedit.value = previous.copy(busy = true, failed = false)
+        viewModelScope.launch {
+            try {
+                val actual = fcitx.runOnReady {
+                    if (value != null) setImConfig("rime", RawConfig(arrayOf(RawConfig("PreeditMode", value))))
+                    getImConfig("rime").findByName("cfg")?.findByName("PreeditMode")?.value
+                }
+                check(actual in PREEDIT_MODES) { "Invalid PreeditMode" }
+                preedit.value = PreeditState(actual)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                timber.log.Timber.w(error, "Failed to access Rime preedit mode")
+                preedit.value = previous.copy(busy = false, failed = true)
+            }
+        }
+    }
 
     /**
      * 搜索跳转后需要滚动到的偏好键。
@@ -71,8 +130,9 @@ class MainViewModel : ViewModel() {
         FcitxDaemon.disconnect(javaClass.name)
     }
 
-    private companion object {
+    companion object {
+        internal val PREEDIT_MODES = listOf("No", "ComposingText", "CommitPreview")
         /** Long enough for an engine-configured page to finish building its list. */
-        const val PENDING_SCROLL_TIMEOUT_MS = 10_000L
+        private const val PENDING_SCROLL_TIMEOUT_MS = 10_000L
     }
 }

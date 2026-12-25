@@ -35,7 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class PagingCandidateViewAdapterTest {
     @Test fun fontChangeStillAcceptsTheNewOffsetBeforeAnyHolderConsumesIt() = fixture { view, adapter, fonts, candidates ->
         fonts.publish()

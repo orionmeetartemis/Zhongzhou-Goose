@@ -1,7 +1,7 @@
 package org.fcitx.directrime
 
 /**
- * Constructor is the batched JNI boundary; cursor is a UTF-8 byte offset from librime.
+ * Constructor is the batched JNI boundary; cursor and selection are UTF-8 byte offsets from librime.
  * Display arrays are producer-owned, read-only values and may be shared across snapshots.
  */
 class Snapshot(
@@ -34,7 +34,9 @@ class Snapshot(
     /** Only a bounded prefix of the original candidate menu was scanned. */
     val strokeTruncated: Boolean = false,
     /** Root composition identity: append/undo keep it; clear and ordinary edits invalidate it. */
-    val strokeEpoch: Long = 0L
+    val strokeEpoch: Long = 0L,
+    val selStartBytes: Int = 0,
+    val selEndBytes: Int = 0
 ) {
     companion object {
         /** JNI has compared all display fields. Keep prior snapshots immutable and never replay their commit. */
@@ -44,7 +46,7 @@ class Snapshot(
             previous.cursorBytes, previous.candidates, previous.comments, previous.tabs,
             previous.schemaName, previous.highlighted, previous.preview, previous.labels,
             inputStatistics, previous.tabsRevision, previous.strokeSequence, previous.strokeAvailable,
-            previous.strokeTruncated, previous.strokeEpoch
+            previous.strokeTruncated, previous.strokeEpoch, previous.selStartBytes, previous.selEndBytes
         )
     }
 
@@ -62,17 +64,24 @@ class Snapshot(
         strokeSequence == previous.strokeSequence && strokeAvailable == previous.strokeAvailable &&
         strokeTruncated == previous.strokeTruncated && strokeEpoch == previous.strokeEpoch &&
         preedit == previous.preedit &&
-        cursorBytes == previous.cursorBytes && schema == previous.schema &&
+        cursorBytes == previous.cursorBytes && selStartBytes == previous.selStartBytes &&
+        selEndBytes == previous.selEndBytes && schema == previous.schema &&
         schemaName == previous.schemaName && ascii == previous.ascii && page == previous.page &&
         lastPage == previous.lastPage && highlighted == previous.highlighted && preview == previous.preview &&
         candidates.contentEquals(previous.candidates) && comments.contentEquals(previous.comments) &&
         labels.contentEquals(previous.labels) && tabs.contentEquals(previous.tabs)
 
     val ready get() = gate == 0
-    val cursorUtf16: Int get() {
+    val cursorUtf16: Int get() = utf16Offset(cursorBytes)
+    val selStartUtf16: Int get() = utf16Offset(selStartBytes, exact = true)
+    val selEndUtf16: Int get() = utf16Offset(selEndBytes, exact = true)
+
+    // Invalid selection boundaries must not split a surrogate pair or style unrelated text.
+    private fun utf16Offset(offset: Int, exact: Boolean = false): Int {
+        if (exact && offset < 0) return -1
         var index = 0
         var bytes = 0
-        while (index < preedit.length && bytes < cursorBytes) {
+        while (index < preedit.length && bytes < offset) {
             val c = preedit[index]
             val pair = c.isHighSurrogate() && index + 1 < preedit.length && preedit[index + 1].isLowSurrogate()
             val width = when {
@@ -83,11 +92,11 @@ class Snapshot(
                 else -> 3
             }
             // Match UTF-8 decoding's replacement character for a truncated final code point.
-            if (cursorBytes - bytes < width) return index + 1
+            if (offset - bytes < width) return if (exact) -1 else index + 1
             bytes += width
             index += if (pair) 2 else 1
         }
-        return index
+        return if (exact && bytes != offset) -1 else index
     }
     val gateMessage get() = when (gate) {
         0 -> if (ascii) "英文" else schema
@@ -112,7 +121,10 @@ internal object Native {
 
     init { System.loadLibrary("direct-rime") }
     /** Select the built-in engine after the current engine has stopped. */
-    external fun selectBuiltin()
+    /** Select the linked SDK and report whether it exposes the EVO API. */
+    external fun selectBuiltin(): Boolean
+    /** Version reported by the linked built-in SDK, independent of the selected engine. */
+    external fun builtinVersion(): String
     /** Configure/select an authorized external engine after the current engine has stopped. */
     external fun configureExternal(fd: Int, entry: String, identity: String): Array<String>
     /**
@@ -138,7 +150,14 @@ internal object Native {
     external fun schemas(): Array<String>
     external fun schemaEntries(): Array<String>
     external fun options(): Array<String>
-    external fun prewarmAssets(): Array<String>
+    external fun prewarmAssets(active: java.util.concurrent.atomic.AtomicBoolean? = null): Array<String>
+    external fun candidateEditAvailable(): Boolean
+    external fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean): Int
+    external fun nativeSettingsAvailable(): Boolean
+    external fun schemaSwitchSelectionAvailable(): Boolean
+    external fun runtimeSettings(schema: String): Array<Array<String>>
+    external fun selectRuntimeSetting(schema: String, group: String, values: Array<String>): Boolean
+    external fun deploymentDegraded(): Boolean
     /**
      * Wanxiang super_sequence returns four slots: up, down, reset, pin. Otherwise [evo],
      * the configured engine identity, enables raw editor bindings as
@@ -150,6 +169,7 @@ internal object Native {
     external fun schemaSelection(): String
     /** Schema a new session would activate; empty when no schema is available. */
     external fun currentSchema(): String
+    external fun setCodeChoiceReadable(readable: Boolean): Boolean
     /** Selected option followed by deployed enabled options; empty for unsupported engine/schema. */
     external fun inputTypeState(schema: String, evo: Boolean): Array<String>
     external fun selectInputType(schema: String, option: String, evo: Boolean, generation: Long = -1): Boolean
@@ -157,5 +177,8 @@ internal object Native {
     external fun sync(): Boolean
     /** Actual librime sync root after configuration/deployment, including custom sync_dir. */
     external fun syncDir(): String
+    external fun syncId(): String
+    external fun changeSyncId(expected: String, replacement: String): Boolean
+    external fun userDictionaryOperation(operation: Int, dictionary: String, snapshot: String): Int
     external fun candidates(generation: Long, offset: Int, limit: Int): Array<String>
 }

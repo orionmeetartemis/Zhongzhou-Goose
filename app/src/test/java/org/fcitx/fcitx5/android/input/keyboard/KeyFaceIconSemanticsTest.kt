@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.Key
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -11,6 +12,52 @@ import org.junit.Test
 
 class KeyFaceIconSemanticsTest {
     private fun tap(code: String) = MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx(code)))))
+
+    @Test fun punctuationIconsMatchTheCaptionAndTheKeyAction() {
+        for (label in listOf(".", "。")) {
+            val key = SymbolKey(label)
+            assertEquals("keys.period", key.effectiveIconSlot)
+            assertEquals(KeyAction.FcitxKeyAction("."), key.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)
+        }
+        assertNull(SymbolKey("句号").effectiveIconSlot)
+        assertEquals("keys.numpad.at", NumPadKey("@", FcitxKeyMapping.FcitxKey_at).effectiveIconSlot)
+        assertNull(NumPadKey("邮箱", FcitxKeyMapping.FcitxKey_at).effectiveIconSlot)
+        assertNull(NumPadKey("@", FcitxKeyMapping.FcitxKey_KP_2).effectiveIconSlot)
+        assertNull(MacroKey("@", tap = tap("2")).effectiveIconSlot)
+    }
+
+    @Test fun switchIconsRequireBothTheStandardLabelAndTheMatchingDestination() {
+        val symbols = PickerWindow.Key.Symbol.name
+        assertEquals("keys.symbols", LayoutSwitchKey("符号", symbols).effectiveIconSlot)
+        for (label in listOf("123", "?123")) {
+            assertEquals("keys.numpad", LayoutSwitchKey(label, NumberKeyboard.Name).effectiveIconSlot)
+            assertNull(LayoutSwitchKey(label, symbols).effectiveIconSlot)
+            assertNull(LayoutSwitchKey(label).effectiveIconSlot)
+        }
+        assertNull(LayoutSwitchKey("符号", NumberKeyboard.Name).effectiveIconSlot)
+        assertNull(LayoutSwitchKey("运算", NumberKeyboard.Name).effectiveIconSlot)
+        assertEquals("keys.custom", LayoutSwitchKey("符号", symbols, iconSlot = "keys.custom").effectiveIconSlot)
+    }
+
+    @Test fun inferredIconsStayOutOfSavedLayoutsAndExplicitOverridesSurviveReloads() {
+        fun KeyDef.press() = behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action
+        val keys = listOf(
+            SymbolKey("。"),
+            NumPadKey("@", FcitxKeyMapping.FcitxKey_at),
+            LayoutSwitchKey("123", NumberKeyboard.Name)
+        )
+        for (key in keys) {
+            for (explicit in listOf(null, "keys.custom")) {
+                key.iconSlotOverride = explicit
+                val saved = LayoutJsonUtils.keyDefToJson(key)
+                assertEquals(explicit, saved["iconSlot"])
+                val json = LayoutJsonUtils.convertToJsonProperty(saved).jsonObject
+                val restored = requireNotNull(LayoutJsonUtils.createKeyDef(requireNotNull(LayoutJsonUtils.parseKeyJson(json))))
+                assertEquals(explicit ?: key.iconSlot, restored.effectiveIconSlot)
+                assertEquals(key.press(), restored.press())
+            }
+        }
+    }
 
     @Test fun numericIconsFollowLiteralMacroKeyNamesButKeepNumPadSymAliases() {
         fun parseKey(json: String): KeyDef = requireNotNull(LayoutJsonUtils.createKeyDef(

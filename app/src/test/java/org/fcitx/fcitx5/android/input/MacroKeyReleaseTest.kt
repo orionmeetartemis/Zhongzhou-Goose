@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MacroKeyReleaseTest {
     private class Connection(context: Context) : BaseInputConnection(View(context), false) {
         val events = mutableListOf<KeyEvent>()

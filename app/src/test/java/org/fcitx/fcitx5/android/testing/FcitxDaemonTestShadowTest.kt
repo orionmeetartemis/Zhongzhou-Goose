@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FcitxDaemonTestShadow::class])
 class FcitxDaemonTestShadowTest {
     @After fun resetDaemon() { FcitxDaemonTestShadow.reset() }

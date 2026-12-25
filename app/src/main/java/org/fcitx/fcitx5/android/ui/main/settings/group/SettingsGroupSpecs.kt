@@ -87,8 +87,32 @@ object SettingsGroupSpecs {
     const val ID_INPUT = "input"
     const val ID_APPEARANCE = "appearance"
     const val ID_CONVENIENCE = "convenience"
+    const val ID_RIME_DATA_UPDATES = "rime-data-updates"
 
     private val all: List<SettingsGroupSpec> = listOf(
+        SettingsGroupSpec(
+            id = ID_RIME_DATA_UPDATES,
+            title = R.string.settings_home_rime_data_updates,
+            summary = R.string.settings_home_rime_data_updates_summary,
+            icon = R.drawable.ic_baseline_sync_24,
+            entries = { context ->
+                listOf(
+                    SettingsGroupEntry.route(
+                        R.string.wanxiang_group,
+                        R.drawable.ic_baseline_sync_24,
+                        SettingsRoute.RimeSchemeUpdates,
+                        R.string.settings_home_rime_scheme_updates_summary
+                    ),
+                    SettingsGroupEntry.route(
+                        R.string.settings_rime_section_data,
+                        R.drawable.ic_settings_folder_manage,
+                        SettingsRoute.rimeData(context),
+                        R.string.rime_data_management_summary
+                    )
+                )
+            }
+        ),
+
         SettingsGroupSpec(
             id = ID_INPUT,
             title = R.string.settings_group_input,
@@ -150,10 +174,9 @@ object SettingsGroupSpecs {
                         R.string.settings_ui_appearance_summary,
                         R.string.settings_section_settings_ui
                     )
-                    // 2026-09-29：「弹出字符设定」改挂「键盘 → 键盘布局自定义」组
-                    // （`KeyboardGroupFragment.GROUP_EDITORS`）——它改的是长按按键弹出的
-                    // 字符映射，属于键盘的内容/定义，与外观无关；放在这里会让「外观」
-                    // 的小字（主题、图标和字体）对不上内容。
+                    // 「弹出字符设定」编辑长按按键弹出的字符映射，属于键盘内容定义。
+                    // 它现在与其它布局工具直接显示在「键盘布局与操作」页；保留的
+                    // GROUP_EDITORS 路由只用于恢复旧导航状态。
                 )
             }
         ),

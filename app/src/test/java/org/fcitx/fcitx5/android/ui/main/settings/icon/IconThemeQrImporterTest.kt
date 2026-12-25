@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = android.app.Application::class)
+@Config(sdk = [30], application = android.app.Application::class)
 class IconThemeQrImporterTest {
     private val theme = IconTheme("二维码测试", icons = mapOf("toolbar.more" to "★"))
     private fun chunks(theme: IconTheme = this.theme) = IconThemeQrTransferCodec.encodeIconThemeToChunks(theme)

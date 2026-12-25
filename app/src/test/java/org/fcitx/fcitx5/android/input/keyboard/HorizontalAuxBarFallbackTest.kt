@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class HorizontalAuxBarFallbackTest {
     @Test fun topAndBottomRestoreConfiguredActionsWhenTabsDisappear() {
         val context = RuntimeEnvironment.getApplication()

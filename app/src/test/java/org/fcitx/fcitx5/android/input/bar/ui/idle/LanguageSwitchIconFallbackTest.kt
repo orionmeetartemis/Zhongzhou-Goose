@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
  * 是互斥的两种显示方式（文字可见 = 用了主题内容，图片可见 = 用了内置资源）。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class LanguageSwitchIconFallbackTest {
     private val context get() = RuntimeEnvironment.getApplication()

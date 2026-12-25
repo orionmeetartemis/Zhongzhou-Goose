@@ -31,7 +31,6 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.core.widget.NestedScrollView
-import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -56,6 +55,7 @@ import org.fcitx.fcitx5.android.input.candidates.candidateSurface
 import org.fcitx.fcitx5.android.input.font.FontRole
 import org.fcitx.fcitx5.android.input.font.ShellFonts
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
+import org.fcitx.fcitx5.android.ui.main.SettingsPageFragment
 import org.fcitx.fcitx5.android.ui.main.withSettingsPage
 import org.fcitx.fcitx5.android.utils.importErrorDialog
 import org.fcitx.fcitx5.android.utils.isDarkMode
@@ -67,7 +67,7 @@ import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.wrapContent
 import org.fcitx.fcitx5.android.ui.main.settings.theme.CustomThemeActivity.EditorInput
 
-class ThemeFragment : Fragment() {
+class ThemeFragment : SettingsPageFragment() {
 
     private var scrollView: NestedScrollView? = null
     private var previewUi: KeyboardPreviewUi? = null

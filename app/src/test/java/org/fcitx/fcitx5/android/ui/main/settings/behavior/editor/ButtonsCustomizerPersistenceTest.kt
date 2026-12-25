@@ -21,7 +21,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ButtonsCustomizerPersistenceTest {
     @Test fun failedSaveKeepsDirtyBaselineAndDoesNotCollectExistingIcons() {
         val context = RuntimeEnvironment.getApplication()

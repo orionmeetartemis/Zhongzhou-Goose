@@ -46,7 +46,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "zh-rCN-w393dp-h851dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "zh-rCN-w393dp-h851dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class PickerSearchTest {
     @Test fun choosingAnOfflineKeywordResultRestoresTheOriginalConnectionBeforeCommitting() =

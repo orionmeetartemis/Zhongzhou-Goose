@@ -13,8 +13,10 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.Action
+import org.fcitx.fcitx5.android.core.DirectRimeStatusMenu
 import org.fcitx.fcitx5.android.core.SubtypeManager
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
+import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
@@ -211,9 +213,14 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(Statu
                             return
                         }
                         lateinit var popup: ThemedPopupMenu
-                        popup = ThemedPopupMenu(context, theme) {
+                        popup = ThemedPopupMenu(
+                            context = context,
+                            theme = theme,
+                            preserveEditorFocus = true,
+                        ) {
                             if (popupMenu === popup) popupMenu = null
                         }
+                        val session = FcitxDaemon.currentInputSession
                         val items = buildList {
                             actions.forEach { action ->
                                 if (action.isSeparator) {
@@ -222,7 +229,12 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(Statu
                                     add(
                                         ThemedPopupMenu.Item.Action(
                                             label = action.shortText,
-                                            onClick = { activateAction(action) },
+                                            onClick = {
+                                                if (entry.action.id == DirectRimeStatusMenu.ROOT_ID &&
+                                                    DirectRimeStatusMenu.schemaIndex(action.id, actions.size) != null) {
+                                                    service.postRimeSchemaSwitch(session) { selectRimeSchema(action.name, it) }
+                                                } else activateAction(action)
+                                            },
                                         )
                                     )
                                 }

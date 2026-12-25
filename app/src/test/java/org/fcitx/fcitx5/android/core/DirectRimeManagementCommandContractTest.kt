@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream
 
 /** Exercise the existing dispatcher, maintenance and repository guards with no native engine. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class DirectRimeManagementCommandContractTest {
     @get:Rule val temporary = TemporaryFolder()

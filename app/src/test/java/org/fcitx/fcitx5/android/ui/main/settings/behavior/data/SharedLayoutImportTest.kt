@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, application = android.app.Application::class, sdk = [28])
+@Config(manifest = Config.NONE, application = android.app.Application::class, sdk = [30])
 class SharedLayoutImportTest {
     @get:org.junit.Rule val temporaryFolder = org.junit.rules.TemporaryFolder()
 

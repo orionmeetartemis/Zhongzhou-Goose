@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 
 /** Calls the real getLayout path, including its early returns and cached row definitions. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class TextKeyboardCandidateFilterFallbackTest {
     private fun obj(raw: String) = Json.parseToJsonElement(raw) as JsonObject

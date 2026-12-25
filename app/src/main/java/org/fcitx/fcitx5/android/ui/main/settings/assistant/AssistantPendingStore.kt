@@ -2,16 +2,14 @@
 package org.fcitx.fcitx5.android.ui.main.settings.assistant
 
 import android.content.Context
-import android.util.AtomicFile
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.utils.FileUtil
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -127,13 +125,29 @@ internal class AssistantPendingStore(context: Context, kind: String) {
 
     private data class State(val token: String, val pending: JsonObject?)
 
-    private fun readState(): State? {
-        val atomic = AtomicFile(stateFile)
-        val input = try { atomic.openRead() } catch (error: FileNotFoundException) {
-            if (!stateFile.exists() && !File(stateFile.path + ".bak").exists()) return null
-            throw error
+    /** Complete migration from the Android AtomicFile layout and discard interrupted writes. */
+    private fun recoverAtomicArtifacts() {
+        val legacyBackup = File(stateFile.path + ".bak")
+        val legacyNew = File(stateFile.path + ".new")
+        val temporary = File(stateFile.path + ".tmp")
+        for (file in listOf(stateFile, legacyBackup, legacyNew, temporary)) {
+            if (file.exists() && !file.isFile) throw IOException("Invalid assistant pending state file")
         }
-        val bytes = input.use(::boundedBytes)
+        if (!stateFile.exists()) {
+            when {
+                legacyBackup.isFile -> FileUtil.replaceAtomically(legacyBackup, stateFile)
+                legacyNew.isFile -> FileUtil.replaceAtomically(legacyNew, stateFile)
+            }
+        }
+        for (file in listOf(legacyBackup, legacyNew, temporary)) {
+            if (file.exists() && !file.delete()) throw IOException("Unable to remove stale assistant pending state")
+        }
+    }
+
+    private fun readState(): State? {
+        recoverAtomicArtifacts()
+        if (!stateFile.exists()) return null
+        val bytes = stateFile.inputStream().use(::boundedBytes)
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         val state = Json.parseToJsonElement(text).jsonObject
@@ -161,28 +175,14 @@ internal class AssistantPendingStore(context: Context, kind: String) {
         val bytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
         val parent = checkNotNull(stateFile.parentFile)
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Unable to create assistant pending directory")
-        // AtomicFile can log, rather than throw, on some filesystem errors. Refuse non-file
-        // artifacts before startWrite can treat one as an old backup or an unfinished write.
-        for (file in listOf(stateFile, File(stateFile.path + ".bak"), File(stateFile.path + ".new"))) {
-            if (file.exists() && !file.isFile) throw IOException("Invalid assistant pending state file")
-        }
+        recoverAtomicArtifacts()
+        val temporary = File(stateFile.path + ".tmp")
+        if (temporary.exists() && !temporary.isFile) throw IOException("Invalid assistant pending state file")
         FcitxDaemon.requireUserDataAvailable()
         if (!isCurrentInMemory(token)) return false
-        val atomic = AtomicFile(stateFile)
-        var output: FileOutputStream? = null
-        try {
-            output = atomic.startWrite()
+        FileUtil.writeAtomically(stateFile) { output ->
             output.write(bytes)
             output.flush()
-            // AtomicFile itself only logs an fsync failure on several Android versions.
-            output.fd.sync()
-            atomic.finishWrite(output)
-            if (File(stateFile.path + ".bak").exists() || File(stateFile.path + ".new").exists()) {
-                throw IOException("Unable to commit assistant pending state")
-            }
-        } catch (error: Throwable) {
-            try { atomic.failWrite(output) } catch (rollback: Throwable) { error.addSuppressed(rollback) }
-            throw error
         }
         return isCurrentInMemory(token)
     }

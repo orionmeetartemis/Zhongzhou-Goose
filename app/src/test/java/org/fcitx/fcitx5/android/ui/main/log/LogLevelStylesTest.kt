@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
  * 会把「灰 Verbose vs 淡红 Error」判成同色（误报），也会放过真正难分的低饱和对。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LogLevelStylesTest {
 
     private val levels = listOf('V', 'D', 'I', 'W', 'E', 'F')

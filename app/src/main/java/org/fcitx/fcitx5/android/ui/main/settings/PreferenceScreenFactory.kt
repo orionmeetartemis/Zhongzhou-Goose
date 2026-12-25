@@ -77,6 +77,32 @@ object PreferenceScreenFactory {
         return screen
     }
 
+    internal fun rimeUserDataDirPreference(context: Context, title: String): Preference =
+        LongClickPreference(context).apply {
+            setTitle(title)
+            setOnPreferenceClickListener {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(title)
+                    .setMessage(R.string.open_rime_user_data_dir)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        try {
+                            context.startActivity(buildDocumentsProviderIntent())
+                        } catch (e: Exception) {
+                            context.toast(e)
+                        }
+                    }
+                    .show()
+                true
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setOnPreferenceLongClickListener {
+                    openCurrentRimeDataDir(context)
+                }
+            }
+        }
+
     private fun general(
         context: Context,
         fragmentManager: FragmentManager,
@@ -111,31 +137,6 @@ object PreferenceScreenFactory {
             } catch (e: Exception) {
                 Timber.w("Unable to navigate(route=$route): $e")
                 false
-            }
-        }
-
-        fun rimeUserDataDir(title: String): Preference = LongClickPreference(context).apply {
-            setOnPreferenceClickListener {
-                MaterialAlertDialogBuilder(context)
-                    .setTitle(title)
-                    .setMessage(R.string.open_rime_user_data_dir)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        try {
-                            context.startActivity(buildDocumentsProviderIntent())
-                        } catch (e: Exception) {
-                            context.toast(e)
-                        }
-                    }
-                    .show()
-                true
-            }
-
-            // make it a hidden option, because of compatibility issues
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                setOnPreferenceLongClickListener {
-                    openCurrentRimeDataDir(context)
-                }
             }
         }
 
@@ -210,7 +211,8 @@ object PreferenceScreenFactory {
                         true
                     }
                 }
-                ConfigExternal.ETy.RimeUserDataDir -> rimeUserDataDir(
+                ConfigExternal.ETy.RimeUserDataDir -> rimeUserDataDirPreference(
+                    context,
                     descriptor.description ?: descriptor.name
                 )
                 else -> unsupported()
@@ -373,7 +375,7 @@ object PreferenceScreenFactory {
         return true
     }
 
-    private fun openCurrentRimeDataDir(context: Context): Boolean {
+    internal fun openCurrentRimeDataDir(context: Context): Boolean {
         FcitxApplication.getInstance().coroutineScope.launch {
             val connectionName = "settings-rime-user-dir-${System.nanoTime()}"
             val conn = FcitxDaemon.connect(connectionName)

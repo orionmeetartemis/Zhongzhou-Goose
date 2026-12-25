@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  * 能证明「这次启动之前用户已经清空过」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [30])
 class LogCrashSessionTest {
 
     private fun crashIntent(stackTrace: String): Intent = Intent().apply {

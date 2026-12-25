@@ -4,6 +4,7 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.InputMethodSubMode
 
@@ -83,3 +84,22 @@ internal class KeyboardInputLifecycleTracker {
 
     private fun InputMethodEntry.identity() = Identity(uniqueName, subMode)
 }
+
+/** Tracks actual Rime language changes, independently of the selected keyboard layout. */
+internal class KeyboardLanguageModeTracker {
+    private var lastAsciiMode: Boolean? = null
+
+    fun onInputMethodUpdate(ime: InputMethodEntry): Boolean {
+        if (ime.uniqueName != DirectRimeInputMethodEntryCache.IME_ID) return false
+        val asciiMode = ime.subMode.name == DirectRimeInputMethodEntryCache.LATIN_MODE_NAME
+        // Startup/deployment can publish a placeholder without a selected schema. The schema is
+        // only carried by the sub mode icon; ASCII mode has none by design.
+        if (!asciiMode && ime.subMode.icon.substringAfter(SCHEMA_ICON_PREFIX, "").isEmpty()) return false
+        val changed = lastAsciiMode?.let { it != asciiMode } ?: false
+        lastAsciiMode = asciiMode
+        return changed
+    }
+}
+
+/** Marks a sub mode icon that names the Rime schema, see [DirectRimeInputMethodEntryCache]. */
+private const val SCHEMA_ICON_PREFIX = "fcitx-rime:"

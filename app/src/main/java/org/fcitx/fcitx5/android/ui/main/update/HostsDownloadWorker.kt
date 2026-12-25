@@ -31,7 +31,6 @@ class HostsDownloadWorker internal constructor(context: Context, parameters: Wor
     override suspend fun getForegroundInfo() = foreground(0, 0)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < 29) return@withContext Result.failure()
         val files = files(applicationContext, id)
         val publisher = DownloadPublisher(applicationContext)
         try {
@@ -83,7 +82,8 @@ class HostsDownloadWorker internal constructor(context: Context, parameters: Wor
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            val retry = e is IOException && e !is InvalidAssetDownload && runAttemptCount < MAX_RETRIES
+            val retry = (foregroundStartDeferred(e) ||
+                (e is IOException && e !is InvalidAssetDownload)) && runAttemptCount < MAX_RETRIES
             if (retry) Result.retry()
             else {
                 runCatching { files.tryLocked { publisher.removePending(files); files.removePrivateContent() } }
@@ -107,9 +107,8 @@ class HostsDownloadWorker internal constructor(context: Context, parameters: Wor
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, applicationContext.getString(android.R.string.cancel),
                 workManager.createCancelPendingIntent(id)).build()
     }
-    private fun foreground(bytes: Long, total: Long): ForegroundInfo = if (Build.VERSION.SDK_INT >= 29)
+    private fun foreground(bytes: Long, total: Long): ForegroundInfo =
         ForegroundInfo(notificationId, notification(bytes, total), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    else ForegroundInfo(notificationId, notification(bytes, total))
 
     internal companion object {
         const val ASSET = "asset"

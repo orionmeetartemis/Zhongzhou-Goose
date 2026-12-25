@@ -19,7 +19,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+KNOWN_ABIS = ("arm64-v8a", "x86_64")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]*$")
 NATIVE_LIB_PATTERN = re.compile(r"^lib/([^/]+)/.+[.]so$")
 

@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 
 /** MotionEvent arbitration tests. Child delivery is recorded, not a native engine/mock IME. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class StrokeGestureInputTest {
     private class Fixture {
         private val context = RuntimeEnvironment.getApplication()

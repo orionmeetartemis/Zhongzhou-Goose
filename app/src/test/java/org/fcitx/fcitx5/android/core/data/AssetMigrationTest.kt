@@ -24,7 +24,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class, shadows = [AssetFileOs::class])
+@Config(sdk = [30], application = Application::class, shadows = [AssetFileOs::class])
 class AssetMigrationTest {
     @get:Rule val temp = TemporaryFolder()
     private fun write(root: File, path: String, text: String): File = File(root, path).apply {

@@ -22,6 +22,7 @@ struct Snapshot {
     bool handled = true, ascii = false, lastPage = true;
     Gate gate = NoSession;
     int cursor = 0, page = 0, highlighted = -1;
+    int selStart = 0, selEnd = 0; // UTF-8 offsets into preedit.
     std::string commit, preedit, schema, schemaName, preview;
     std::vector<std::string> candidates, comments, tabs, labels;
     std::string strokeSequence;
@@ -32,8 +33,14 @@ struct Snapshot {
 };
 struct Tab {
     std::string label;
-    size_t span;
-    bool operator==(const Tab& other) const { return label == other.label && span == other.span; }
+    size_t span = 0, start = 0, end = 0;
+    std::string replacement;
+    std::string alias{};
+    bool operator==(const Tab& other) const {
+        return label == other.label && span == other.span && start == other.start &&
+            end == other.end && replacement == other.replacement &&
+            alias == other.alias;
+    }
 };
 struct RawInput { std::string text; int caret; };
 
@@ -43,6 +50,9 @@ struct EngineLog {
     void (*write)(RimeLogLevel, const char*) = nullptr;
 #endif
 };
+#ifdef RIME_EVO_CODE_CHOICE_GRAPH
+bool hasCodeChoiceGraph(RimeApi* api);
+#endif
 
 class Engine {
 public:
@@ -67,7 +77,15 @@ public:
     std::vector<std::string> schemas();
     std::vector<std::string> schemaEntries();
     std::vector<std::string> options();
-    std::vector<std::string> prewarmAssets();
+    std::vector<std::string> prewarmAssets(Bool (*cancelled)(void*) = nullptr, void* userdata = nullptr);
+    bool candidateEditAvailable();
+    int candidateEditMask(int64_t generation, int64_t revision, int index, bool global);
+    bool setCodeChoiceReadable(bool readable);
+    bool nativeSettingsAvailable();
+    bool schemaSwitchSelectionAvailable();
+    std::vector<std::vector<std::string>> runtimeSettings(const std::string& schema);
+    bool selectRuntimeSetting(const std::string& schema, const std::string& group,
+                              const std::vector<std::string>& values);
     // Wanxiang super_sequence returns four slots/defaults: up, down, reset, pin.
     // EVO returns ["evo-editor-bindings-v1", rawKey, rawAction, ...] in iterator order,
     // including noop/unknown actions and unreadable actions as empty strings. No bindings
@@ -85,6 +103,11 @@ public:
     bool selectSchemas(const std::vector<std::string>& ids);
     bool sync();
     std::string syncDir() const;
+    std::string syncId() const;
+    bool changeSyncId(const std::string& expected, const std::string& replacement);
+    enum class UserDictionaryOperation { Backup, Restore, Export, Import };
+    int userDictionaryOperation(UserDictionaryOperation operation, const std::string& dictionary,
+                                const std::string& snapshot);
     std::vector<std::string> candidates(int64_t generation, int offset, int limit);
     std::vector<int64_t> sessionStats() const;
     // ns: core/session, read_commit/context/status, input_tabs, core thread CPU.
@@ -100,8 +123,11 @@ private:
         bool ascii;
     };
     void owner() const;
+    bool resetForUserData();
     Gate gate(int64_t generation) const;
-    Snapshot snapshot(int64_t generation, bool handled = true, int64_t inputStatistics = -1);
+    enum class ChoiceRefresh { Context, Display, Replacement };
+    Snapshot snapshot(int64_t generation, bool handled = true, int64_t inputStatistics = -1,
+                      ChoiceRefresh refresh = ChoiceRefresh::Context);
     bool highlightLanded(size_t index, bool pageLocal);
     void clearStroke(bool advanceEpoch = true);
     void rebuildStrokeView();
@@ -119,9 +145,29 @@ private:
     void clearSession();
     void bindSession(bool noLearning, bool reuse, bool resetAscii = false);
     void configureLog(bool enable);
+    void prepareCodeChoices();
+    void clearCodeChoices();
+    bool readCodeChoices(const Snapshot& snapshot, std::vector<Tab>& tabs, ChoiceRefresh refresh);
+#ifdef RIME_EVO_CODE_CHOICE_GRAPH
+    bool applyCodeChoice(const Tab& choice);
+    std::vector<Tab> positionedTabs(ChoiceRefresh refresh);
+    struct PickedCode {
+        size_t start, end;
+        bool usesFollowingByte;
+    };
+    struct {
+        std::string input;
+        size_t caret = 0;
+        int64_t optionsRevision = -1;
+        std::vector<PickedCode> selected;
+        std::vector<Tab> tabs;
+    } picker_;
+#endif
+    bool selectCodeChoice(int index);
     void initialize(bool fullCheck);
     void acceptUsableDeployment();
     bool deploymentUsable();
+    bool hasDeployedSchema(const std::string& schema);
     bool fixSchemaListOrder();
     // librime writes var/option/<name> only when its own switcher menu toggles
     // an option listed in switcher/save_options. This frontend sets options
@@ -151,6 +197,8 @@ private:
     std::atomic<bool> sessionNoLearning_{false}; // Also read on librime log callback threads.
     enum class SyncResult { Idle, Waiting, Succeeded, Failed };
     std::atomic<SyncResult> syncResult_{SyncResult::Idle};
+    enum class MaintenanceResult { Idle, Requested, Running, Succeeded, Failed };
+    std::atomic<MaintenanceResult> maintenanceResult_{MaintenanceResult::Idle};
     std::atomic<bool> deployFailed_{false};
     // A forced deployment can fail one schema task while still producing the workspace and
     // the remaining schemas; frontends such as Foxy keep using that engine. Track the
@@ -164,6 +212,8 @@ private:
     std::string shared_, user_, version_;
     int minLogLevel_ = 2;
     std::vector<Tab> tabs_;
+    std::string selectedCodePrefix_;
+    bool codeChoiceReadable_ = true;
     static constexpr size_t strokeScanLimit = 2000;
     StrokeDictionary strokeDictionary_;
     std::string strokeSequence_, strokeSelectKeys_;
@@ -178,6 +228,9 @@ private:
     // A key intercepted on press must not invoke a schema binding on its release either.
     std::set<int> strokeSuppressedReleases_;
     std::optional<StatusCache> statusCache_;
+    // Value-only list of the deployed workspace, invalidated before native finalize
+    // and initialize. Never retain a RimeConfig or a core-owned pointer here.
+    std::optional<std::vector<std::string>> deployedSchemaEntries_;
     bool saveOptionsLoaded_ = false;
     std::set<std::string> saveOptions_;
     std::mutex optionNotificationMutex_;

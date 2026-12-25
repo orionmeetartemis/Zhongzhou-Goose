@@ -36,7 +36,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyboardTestPanelTest {
     class Host : SettingsUiActivity() {
         lateinit var toolbar: MaterialToolbar
@@ -59,7 +59,7 @@ class KeyboardTestPanelTest {
     }
 
     @Test
-    @Config(sdk = [29, 30])
+    @Config(sdk = [30])
     fun contentCaptureOptOutRespectsItsPlatformApiBoundary() = host { activity ->
         if (Build.VERSION.SDK_INT < 29) return@host
         // Supply an enabled Activity-scoped service; the default shadow starts disabled
@@ -133,7 +133,7 @@ class KeyboardTestPanelTest {
         assertEquals("456", panel.input.text.toString())
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35], qualifiers = "zh-rCN-w360dp-h800dp-mdpi")
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [30, 35], qualifiers = "zh-rCN-w360dp-h800dp-mdpi")
     fun typeButtonsStayEqualInOneRowOrTheLargeTextTwoByTwoFallback() {
         try {
             for (scale in listOf(1f, 1.6f)) {

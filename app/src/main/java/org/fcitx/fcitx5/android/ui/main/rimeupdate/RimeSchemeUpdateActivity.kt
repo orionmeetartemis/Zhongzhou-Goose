@@ -238,6 +238,8 @@ class RimeSchemeUpdateActivity : SettingsUiActivity() {
         form.cancel.visibility = if (active) View.VISIBLE else View.GONE
         form.add.isEnabled = !submitting && !active && configError == null
         val error = configError ?: localError
+        form.status.visibility = if (error != null || submitting || active || readingTarget || message != null || info != null)
+            View.VISIBLE else View.GONE
         val bound = workTarget?.let { getString(R.string.scheme_update_job_target, it.profile, it.path) }.orEmpty()
         when {
             error != null -> form.status.show(getString(R.string.scheme_update_failed), error, OperationStatusView.State.ERROR)

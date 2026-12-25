@@ -15,4 +15,8 @@ speller:
 translator:
   dictionary: direct_smoke
   enable_user_dict: false
+  user_dict_mode: off
   enable_sentence: false
+build:
+  $direct_smoke:
+    type: dictionary

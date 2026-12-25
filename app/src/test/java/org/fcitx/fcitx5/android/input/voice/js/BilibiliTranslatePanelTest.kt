@@ -27,7 +27,7 @@ import org.robolectric.shadows.ShadowListPopupWindow
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "zh-rCN-w393dp-h851dp-xhdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "zh-rCN-w393dp-h851dp-xhdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class BilibiliTranslatePanelTest {
     @Test fun rejectedCompositionStillShowsTheWholeCopyableTranslationBelowTheSource() = runBlocking {

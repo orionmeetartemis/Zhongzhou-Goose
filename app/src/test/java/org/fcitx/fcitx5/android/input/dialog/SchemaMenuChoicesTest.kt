@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SchemaMenuChoicesTest {
     private fun fixture(fontScale: Float = 1f, block: (Activity, android.content.Context) -> Unit) {
         val controller = Robolectric.buildActivity(Activity::class.java)

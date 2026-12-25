@@ -13,7 +13,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class AuxBarRadiusPreferenceTest {
     private val storage = RuntimeEnvironment.getApplication()
         .getSharedPreferences("aux-bar-radius-test", Context.MODE_PRIVATE)

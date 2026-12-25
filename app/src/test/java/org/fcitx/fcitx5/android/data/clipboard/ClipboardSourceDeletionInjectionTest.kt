@@ -36,7 +36,7 @@ import java.util.UUID
  * x86_64 CI 上跑；这里直接压删除汇点，任何位置的修复都必须让该汇点拒绝这次删除。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class ClipboardSourceDeletionInjectionTest {
 
     private val context: Context get() = RuntimeEnvironment.getApplication()

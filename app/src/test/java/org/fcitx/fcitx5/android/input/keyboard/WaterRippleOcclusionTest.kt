@@ -42,7 +42,7 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(
-    sdk = [28, 35], qualifiers = "w393dp-h851dp-xhdpi",
+    sdk = [30, 35], qualifiers = "w393dp-h851dp-xhdpi",
     application = FcitxApplication::class, shadows = [EditorApplicationShadow::class]
 )
 class WaterRippleOcclusionTest {

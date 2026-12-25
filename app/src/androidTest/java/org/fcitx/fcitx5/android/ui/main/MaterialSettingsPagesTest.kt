@@ -24,9 +24,14 @@ import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.filters.SdkSuppress
 import androidx.core.graphics.ColorUtils
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -50,9 +55,14 @@ import org.fcitx.fcitx5.android.ui.common.SettingsSlider
 import org.fcitx.fcitx5.android.ui.common.MaterialSpinner
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeImportActivity
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeEngineManagerActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeDataUpdatesFragment
 import org.fcitx.fcitx5.android.ui.setup.SetupActivity
+import org.fcitx.fcitx5.android.ui.main.update.ReleaseAsset
 import org.fcitx.fcitx5.android.ui.main.update.ReleaseInfo
+import org.fcitx.fcitx5.android.ui.main.update.UpdateAssetAdapter
 import org.fcitx.fcitx5.android.ui.main.update.UpdateCheckActivity
 import org.fcitx.fcitx5.android.ui.main.update.UpdateHostsSettingsActivity
 import org.fcitx.fcitx5.android.ui.main.update.UpdateMirrorEditActivity
@@ -67,7 +77,7 @@ import java.io.File
 import java.util.UUID
 
 /** Actually launch the pages: an XML Toolbar/MaterialToolbar mismatch compiles successfully. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class MaterialSettingsPagesTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
@@ -256,9 +266,112 @@ class MaterialSettingsPagesTest {
                     assertTrue(descendants(activity.window.decorView).filterIsInstance<ImageView>().any {
                         it.id == android.R.id.icon && it.isShown && it.drawable != null
                     })
+                    capture(activity, "about")
                 }
             }
         } finally { needNotifications = originalNeedNotifications }
+    }
+
+    @Test fun flattenedSettingsExposeActionsDirectlyInBothModes() {
+        var needNotifications by AppPrefs.getInstance().internal.needNotifications
+        val originalNeedNotifications = needNotifications
+        try {
+            needNotifications = false
+            modes { _ ->
+                fun currentPreferenceFragment(activity: Activity): PreferenceFragmentCompat? =
+                    (activity as MainActivity).supportFragmentManager.fragments
+                        .filterIsInstance<androidx.navigation.fragment.NavHostFragment>()
+                        .singleOrNull()
+                        ?.childFragmentManager
+                        ?.primaryNavigationFragment as? PreferenceFragmentCompat
+
+                page(MainActivity::class.java, extras = {
+                    action = Intent.ACTION_RUN
+                    putExtra(MainActivity.EXTRA_SETTINGS_ROUTE, SettingsRoute.RimeDataUpdates)
+                }, ready = { currentPreferenceFragment(it) is RimeDataUpdatesFragment }) { activity ->
+                    val page = currentPreferenceFragment(activity) as RimeDataUpdatesFragment
+                    val sections = (0 until page.preferenceScreen.preferenceCount)
+                        .map(page.preferenceScreen::getPreference)
+                        .filterIsInstance<PreferenceCategory>()
+                    assertEquals(
+                        listOf(activity.getString(R.string.wanxiang_group), activity.getString(R.string.settings_rime_section_data)),
+                        sections.map { it.title.toString() },
+                    )
+                    assertEquals(
+                        listOf("wanxiang_update", "scheme_update"),
+                        (0 until sections[0].preferenceCount).map { sections[0].getPreference(it).key },
+                    )
+                    assertTrue((0 until sections[1].preferenceCount).any { sections[1].getPreference(it).key == "DeployAction" })
+                    capture(activity, "rime-data-updates")
+                }
+
+                page(MainActivity::class.java, extras = {
+                    action = Intent.ACTION_RUN
+                    putExtra(MainActivity.EXTRA_SETTINGS_ROUTE, SettingsRoute.VirtualKeyboard)
+                }, ready = { currentPreferenceFragment(it) is KeyboardSettingsFragment }) { activity ->
+                    val page = currentPreferenceFragment(activity) as KeyboardSettingsFragment
+                    val section = page.preferenceScreen.findPreference<PreferenceCategory>("keyboard_editors")
+                    assertNotNull(section)
+                    assertEquals(5, section!!.preferenceCount)
+                    capture(activity, "keyboard-layout-actions")
+                }
+            }
+        } finally {
+            needNotifications = originalNeedNotifications
+        }
+    }
+
+    @Test fun updaterRetainsExpandedAndFilteredApksAcrossRecreation() {
+        val primary = Build.SUPPORTED_ABIS.first()
+        val other = if (primary == "arm64-v8a") "x86_64" else "arm64-v8a"
+        val assets = listOf(primary, other).map { abi ->
+            ReleaseAsset("fixture-$abi.apk", "https://example.test/$abi.apk", 1L, null)
+        }
+        releaseField.set(null, ReleaseInfo("v0.0.0-test", "UI fixture", "", assets))
+        var current = instrumentation.startActivitySync(Intent(context, UpdateCheckActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as UpdateCheckActivity
+
+        fun awaitAssets(previous: UpdateCheckActivity? = null) {
+            val deadline = SystemClock.uptimeMillis() + 15_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                var ready = false
+                onMain {
+                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<UpdateCheckActivity>().firstOrNull { it !== previous } ?: return@onMain
+                    current = activity
+                    ready = activity.findViewById<View>(R.id.updateShowAllAssets).isShown
+                }
+                if (ready) return
+                SystemClock.sleep(30)
+            }
+            fail("The update page did not load the two-ABI fixture")
+        }
+
+        fun checkAssets(expanded: Boolean) {
+            val adapter = current.findViewById<RecyclerView>(R.id.assetsRecycler).adapter as UpdateAssetAdapter
+            assertEquals(if (expanded) assets else assets.take(1), adapter.currentList().map { it.asset })
+            val label = if (expanded) current.getString(R.string.update_show_matching_assets)
+                else current.getString(R.string.update_show_all_assets, 1)
+            assertEquals(label, current.findViewById<TextView>(R.id.updateShowAllAssets).text.toString())
+        }
+
+        try {
+            awaitAssets()
+            onMain { checkAssets(expanded = false) }
+            for (expanded in listOf(true, false)) {
+                val previous = current
+                onMain {
+                    previous.findViewById<View>(R.id.updateShowAllAssets).performClick()
+                    checkAssets(expanded)
+                    previous.recreate()
+                }
+                awaitAssets(previous)
+                onMain { checkAssets(expanded) }
+            }
+        } finally {
+            onMain { current.finish() }
+            instrumentation.waitForIdleSync()
+        }
     }
 
     @Test fun updateOverflowMenuOpensMirrorManagement() {
@@ -372,6 +485,35 @@ class MaterialSettingsPagesTest {
                 }
             }
         } finally { image.delete() }
+    }
+
+    @Test fun userDictionaryManagerUsesMaterialControlsInBothModes() = modes { dark ->
+        page(RimeUserDictionariesActivity::class.java, ready = { activity ->
+            activity.findViewById<MaterialToolbar>(R.id.toolbar)?.title ==
+                activity.getString(R.string.user_dictionaries)
+        }) { activity ->
+            themedToolbar(activity, dark)
+            val buttons = descendants(activity.window.decorView).filterIsInstance<MaterialButton>()
+            val labels = buttons.map { it.text.toString() }
+            listOf(
+                R.string.user_dictionaries_backup,
+                R.string.user_dictionaries_restore,
+                R.string.user_dictionaries_export,
+                R.string.user_dictionaries_import,
+                R.string.user_dictionaries_change_id,
+                R.string.user_dictionaries_sync,
+                R.string.webdav_sync_title
+            ).forEach { resource -> assertTrue(activity.getString(resource) in labels) }
+            val actions = buttons.filter { it.text.toString() in setOf(
+                activity.getString(R.string.user_dictionaries_backup),
+                activity.getString(R.string.user_dictionaries_restore),
+                activity.getString(R.string.user_dictionaries_export),
+                activity.getString(R.string.user_dictionaries_import)
+            ) }
+            assertEquals(4, actions.count())
+            assertTrue(actions.all { it.width > 0 && it.height >=
+                (48 * activity.resources.displayMetrics.density).toInt() })
+        }
     }
 
     @Test fun engineManagerToolbarBackClosesPage() {

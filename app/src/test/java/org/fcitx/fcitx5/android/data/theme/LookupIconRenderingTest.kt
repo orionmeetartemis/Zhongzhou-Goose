@@ -12,7 +12,10 @@ import java.io.File
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.input.action.ThemeToggleAction
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
+import org.fcitx.fcitx5.android.ui.main.settings.icon.getDefaultIconResForSlot
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LookupIconRenderingTest {
     private val assets = File("src/main/assets/bundled")
     private fun source(name: String) = File(assets, "icon_sources/$name").readText()
@@ -64,10 +67,12 @@ class LookupIconRenderingTest {
 
     @Test fun defaultDrawablesKeepTheOriginalContoursTransformsAndHoles() {
         val context = RuntimeEnvironment.getApplication()
+        assertEquals(ThemeToggleAction.defaultIcon, getDefaultIconResForSlot(ThemeToggleAction.iconSlot))
         for ((name, resource) in listOf(
             "zdic-toolbar-default.svg" to R.drawable.ic_zdic_24,
             "baidu-baike-toolbar-default.svg" to R.drawable.ic_baidu_baike_24,
             "today-toolbar-default.svg" to R.drawable.ic_today_24,
+            "theme-toggle-default.svg" to ThemeToggleAction.defaultIcon,
         )) {
             val expected = svgBitmap(source(name), 192, 192)
             val actual = drawableBitmap(requireNotNull(AppCompatResources.getDrawable(context, resource)), 192, 192)

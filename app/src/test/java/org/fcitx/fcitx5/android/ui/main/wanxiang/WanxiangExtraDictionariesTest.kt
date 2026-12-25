@@ -18,7 +18,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = Application::class)
+@Config(sdk = [30, 35], application = Application::class)
 class WanxiangExtraDictionariesTest {
     @get:Rule val temp = TemporaryFolder()
     private fun put(root: File, path: String, value: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(value) }
@@ -70,6 +70,30 @@ class WanxiangExtraDictionariesTest {
         assertTrue(result.exceptionOrNull() is CancellationException)
         assertFalse(File(job, "auxiliary.json").exists())
         assertTrue(payload.list().isNullOrEmpty())
+    }
+    @Test fun extraDictionaryIsCopiedByteForByteWithoutAnyCharacterTable() {
+        val payload = temp.newFolder("payload")
+        val download = temp.newFile().apply {
+            writeBytes("\uFEFF---\r\nname: original\r\nversion: '1'\r\n...\r\n女儿\tnǚ ér\t100\r\n".toByteArray())
+        }
+        val asset = WanxiangPackage(WanxiangPackage.Kind.EXTRA, "medical.dict.yaml", "https://example.invalid/file")
+        WanxiangExtraDictionaries.stageEvo(download, payload, asset)
+        assertArrayEquals(download.readBytes(), File(payload, "dicts/medical.dict.yaml").readBytes())
+        assertFalse(File(payload, "dicts/medical.pro.dict.yaml").exists())
+        assertFalse(File(payload, "dicts/medical.lite.dict.yaml").exists())
+    }
+
+    @Test fun invalidResponseOrCancellationCannotPublishAnExtra() {
+        val payload = temp.newFolder("cancel-payload")
+        val download = temp.newFile().apply { writeText("<html>error</html>") }
+        val asset = WanxiangPackage(WanxiangPackage.Kind.EXTRA, "medical.dict.yaml", "https://example.invalid/file")
+        assertTrue(runCatching { WanxiangExtraDictionaries.stageEvo(download, payload, asset) }.isFailure)
+        download.writeText("---\nname: medical\n...\n中\tzhōng\t1\n")
+        val cancelled = runCatching {
+            WanxiangExtraDictionaries.stageEvo(download, payload, asset) { throw CancellationException("cancelled") }
+        }
+        assertTrue(cancelled.exceptionOrNull() is CancellationException)
+        assertFalse(File(payload, "dicts/medical.dict.yaml").exists())
     }
     @Test fun largeProtectionConfigurationsUsePrivateJobStorageAndLegacyJobsStillLoad() {
         val context = RuntimeEnvironment.getApplication()

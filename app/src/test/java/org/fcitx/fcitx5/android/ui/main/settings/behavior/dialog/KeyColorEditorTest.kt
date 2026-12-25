@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowDialog
 import splitties.dimensions.dp
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyColorEditorTest {
     private val title = R.string.text_keyboard_layout_key_background_color
     private val field = "backgroundColor"
@@ -167,7 +167,7 @@ class KeyColorEditorTest {
         assertEquals("accent1 500", KeyColorEditor.formatColorReferenceName(activity, "system_accent1_500"))
     }
 
-    @Test @Config(sdk = [23, 28])
+    @Test @Config(sdk = [30])
     fun legacySdkOptionsKeepTheirOrderAndThemeResetSnapshotsBeforeChanging() = page { activity ->
         val events = mutableListOf<String>()
         val dialog = show(activity, custom = 0, before = { events += "before" },

@@ -6,14 +6,13 @@
 package org.fcitx.fcitx5.android.data
 
 import android.content.Context
-import android.os.Build
 import androidx.core.content.edit
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.FcitxApplication
 import timber.log.Timber
 import java.util.ArrayDeque
 
-class RecentlyUsed(val type: String, val limit: Int) {
+class RecentlyUsed(val type: String, val limit: Int, private val trackFrequency: Boolean = false) {
 
     companion object {
         // for backwords compatibility only
@@ -25,11 +24,14 @@ class RecentlyUsed(val type: String, val limit: Int) {
         .getSharedPreferences(PREFERENCE_NAME, Context.MODE_PRIVATE)
 
     private val maxItems = limit.coerceAtLeast(0)
-    private val map = LinkedHashMap<String, Boolean>(maxItems)
+    private val map = LinkedHashMap<String, Int>(maxItems)
+    private val countsKey = "${type}_counts"
 
     init {
-        val loadedItems = migrate() ?: load()
-        loadedItems.forEach { map[it] = true }
+        val migrated = migrate()
+        val loadedItems = migrated ?: load()
+        val counts = if (trackFrequency && migrated == null) loadCounts() else emptyMap()
+        loadedItems.forEach { map[it] = counts[it]?.coerceAtLeast(1) ?: 1 }
         val trimmed = trimToLimit()
         if (trimmed || loadedItems.size != map.size) {
             save()
@@ -37,6 +39,13 @@ class RecentlyUsed(val type: String, val limit: Int) {
     }
 
     val items: List<String> get() = map.keys.reversed()
+
+    fun items(rankByFrequency: Boolean): List<String> =
+        if (trackFrequency && rankByFrequency) items.sortedByDescending(map::getValue) else items
+
+    private fun loadCounts(): Map<String, Int> = runCatching {
+        sharedPreferences.getString(countsKey, null)?.let { Json.decodeFromString<Map<String, Int>>(it) }.orEmpty()
+    }.getOrDefault(emptyMap())
 
     private fun load(): List<String> {
         val rawValue = sharedPreferences.getString(type, "") ?: ""
@@ -56,19 +65,16 @@ class RecentlyUsed(val type: String, val limit: Int) {
     private fun save() {
         sharedPreferences.edit {
             putString(type, Json.encodeToString<List<String>>(map.keys.toList()))
+            if (trackFrequency) {
+                val counts = map.filterValues { it > 1 }
+                if (counts.isEmpty()) remove(countsKey) else putString(countsKey, Json.encodeToString(counts))
+            }
         }
     }
 
     fun insert(item: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            map.putLast(item, true)
-        } else {
-            // LinkedHashMap's encounter order is not affected when `put` an existing key
-            if (map.containsKey(item)) {
-                map.remove(item)
-            }
-            map.put(item, true)
-        }
+        val uses = map.remove(item) ?: 0
+        map[item] = if (trackFrequency) uses.coerceAtMost(Int.MAX_VALUE - 1) + 1 else 1
         trimToLimit()
         save()
     }
@@ -104,6 +110,7 @@ class RecentlyUsed(val type: String, val limit: Int) {
                 // save to sharedPreferences before deleting old file
                 sharedPreferences.edit {
                     putString(type, Json.encodeToString<List<String>>(lines))
+                    if (trackFrequency) remove(countsKey)
                 }
                 file.delete()
                 if (dir.list()?.isEmpty() == true) {

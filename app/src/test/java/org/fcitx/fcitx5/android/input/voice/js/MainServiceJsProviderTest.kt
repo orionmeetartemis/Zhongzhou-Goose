@@ -29,7 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MainServiceJsProviderTest {
     @Test fun jsOnlyCaptureDoesNotEnterCloudQueueAndPauseSurvivesRefresh() {
         val app = FcitxApplication.getInstance()

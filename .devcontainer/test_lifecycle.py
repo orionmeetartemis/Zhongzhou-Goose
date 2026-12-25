@@ -12,6 +12,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import importlib.util
+
+
+def load_toolchain_check():
+    spec = importlib.util.spec_from_file_location("toolchain_check", SCRIPTS / "toolchain-check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -199,6 +207,41 @@ fi
         result = self.run_script("test.sh", FIXTURE_GRADLE_EXIT="37")
         self.assertEqual(result.returncode, 37, result.stdout)
         self.assertFalse(any("tools/check-junit-results.py" in line for line in self.commands()))
+
+
+class ToolchainCheckPlatformVersionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_toolchain_check()
+
+    def test_platform_api_version_handles_legacy_major_and_minor_versions(self):
+        self.assertEqual(self.module.platform_api_version("36"), "36")
+        self.assertEqual(self.module.platform_api_version("37"), "37.0")
+        self.assertEqual(self.module.platform_api_version("37", "0"), "37.0")
+        self.assertEqual(self.module.platform_api_version("37", "1"), "37.1")
+        self.assertEqual(self.module.platform_api_version("36", "1"), "36.1")
+
+    def test_build_versions_reads_optional_compile_sdk_minor(self):
+        with tempfile.TemporaryDirectory(prefix="toolchain-versions-") as tmp:
+            versions_kt = Path(tmp) / "Versions.kt"
+            versions_kt.write_text(
+                'object Versions {\n'
+                '    val java = JavaVersion.VERSION_17\n'
+                '    const val compileSdk = 37\n'
+                '    const val compileSdkMinor = 1\n'
+                '    const val defaultBuildTools = "36.1.0"\n'
+                '    const val defaultNDK = "28.0.13004108"\n'
+                '    const val defaultCMake = "3.31.6"\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            parsed = self.module.build_versions(versions_kt)
+            self.assertEqual(parsed["compileSdk"], "37")
+            self.assertEqual(parsed["compileSdkMinor"], "1")
+            self.assertEqual(
+                self.module.platform_api_version(parsed["compileSdk"], parsed.get("compileSdkMinor")),
+                "37.1",
+            )
 
 
 if __name__ == "__main__":

@@ -13,14 +13,15 @@ import org.fcitx.fcitx5.android.utils.FileUtil
 @Serializable
 data class WebDavSyncState(
     val version: Int = 1,
-    val files: Map<String, SyncRecord> = emptyMap()
+    val files: Map<String, SyncRecord> = emptyMap(),
+    val pendingMerge: Boolean = false
 )
 
 /** Persists what was synced last time, so the next run can tell "changed here" from "changed there". */
 class WebDavSyncStateStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun load(): Map<String, SyncRecord> {
+    fun load(): WebDavSyncState {
         val parent = file.absoluteFile.parentFile
             ?: throw IOException("WebDAV sync history has no parent directory")
         if (!parent.isDirectory || !parent.canRead()) {
@@ -28,7 +29,7 @@ class WebDavSyncStateStore(private val file: File) {
         }
         val entries = parent.list()
             ?: throw IOException("WebDAV sync history directory cannot be read")
-        if (file.name !in entries) return emptyMap()
+        if (file.name !in entries) return WebDavSyncState()
         if (!file.isFile || !file.canRead()) {
             throw IOException("WebDAV sync history file cannot be read")
         }
@@ -39,7 +40,7 @@ class WebDavSyncStateStore(private val file: File) {
             throw IOException("WebDAV sync history file cannot be read", e)
         }
         return try {
-            json.decodeFromString(WebDavSyncState.serializer(), text).files
+            json.decodeFromString(WebDavSyncState.serializer(), text)
         } catch (e: SerializationException) {
             throw IOException("WebDAV sync history file is invalid", e)
         } catch (e: IllegalArgumentException) {
@@ -47,12 +48,17 @@ class WebDavSyncStateStore(private val file: File) {
         }
     }
 
-    fun save(files: Map<String, SyncRecord>) {
-        val text = json.encodeToString(WebDavSyncState.serializer(), WebDavSyncState(files = files))
+    fun save(state: WebDavSyncState) {
+        val text = json.encodeToString(WebDavSyncState.serializer(), state)
         val parent = file.absoluteFile.parentFile
         FileUtil.writeAtomically(file, parent) { output ->
             output.write(text.toByteArray(StandardCharsets.UTF_8))
         }
+    }
+
+    fun markMerged() {
+        val current = load()
+        if (current.pendingMerge) save(current.copy(pendingMerge = false))
     }
 
     companion object {

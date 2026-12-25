@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rime EVO 开发与配置"
+  short_description: "维护 librime-evo 方案、拼写转写、资源部署、候选与前端接入"
+  default_prompt: "用 $rime-evo 沿源码定位这条输入问题，并在隔离的 EVO 环境中验证。"

@@ -23,7 +23,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class, shadows = [SymlinkAwareOs::class])
+@Config(sdk = [30], application = Application::class, shadows = [SymlinkAwareOs::class])
 class FcitxDataProviderSafetyTest {
     @get:Rule val temporary = TemporaryFolder()
     private fun provider(root: File): FcitxDataProvider {

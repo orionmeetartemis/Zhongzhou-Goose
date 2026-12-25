@@ -30,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class AssistantSyntaxHighlighterTest {
     private fun sourceTokens(source: String, language: String, diff: Boolean = false) =
         AssistantSyntaxHighlighter.scan(source, language, diff).also { assertFalse(it.budgetExceeded) }.tokens

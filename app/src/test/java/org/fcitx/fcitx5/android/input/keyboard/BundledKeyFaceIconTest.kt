@@ -16,6 +16,7 @@ import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 import org.junit.Assert.*
@@ -30,7 +31,7 @@ import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class BundledKeyFaceIconTest {
     private val context get() = RuntimeEnvironment.getApplication()
@@ -238,6 +239,40 @@ class BundledKeyFaceIconTest {
                 }
                 assertNull(macros.first { it.label == "," }.effectiveIconSlot)
             }
+        } finally {
+            IconThemeManager.activeTheme = previous
+        }
+    }
+
+    @Test fun standardKeysRenderWatercolorIconsAndRestoreLabelsWithoutTheSlots() {
+        val row = listOf(
+            SymbolKey("。"), SymbolKey(".", swipeUpLabel = "!"),
+            NumPadKey("@", FcitxKeyMapping.FcitxKey_at),
+            LayoutSwitchKey("符号", PickerWindow.Key.Symbol.name),
+            LayoutSwitchKey("?123", NumberKeyboard.Name)
+        )
+        val previous = IconThemeManager.activeTheme
+        try {
+            IconThemeManager.activeTheme = watercolor
+            val keyboard = keyboard(listOf(row))
+            measure(keyboard, 400, 68)
+            val faces = keyboard.descendants.filterIsInstance<TextKeyView>().toList()
+            assertEquals(listOf("。", ".", "@", "符号", "?123"), faces.map { it.contentDescription })
+            for (key in faces) {
+                val image = when (key) {
+                    is IconTextKeyView -> key.img
+                    is AltTextKeyView -> key.img
+                    else -> error("Missing icon layer for ${key.mainText.text}")
+                }
+                assertEquals(View.VISIBLE, image.visibility)
+                assertTrue(inkHeight(image) > 0)
+            }
+            IconThemeManager.activeTheme = IconTheme(name = "no icons")
+            keyboard.refreshIconTheme()
+            measure(keyboard, 400, 68)
+            assertTrue(faces.all { it.mainText.visibility == View.VISIBLE })
+            assertEquals(listOf("。", ".", "@", "符号", "?123"), faces.map { it.mainText.text.toString() })
+            assertEquals("!", (faces[1] as AltTextKeyView).altText.text.toString())
         } finally {
             IconThemeManager.activeTheme = previous
         }

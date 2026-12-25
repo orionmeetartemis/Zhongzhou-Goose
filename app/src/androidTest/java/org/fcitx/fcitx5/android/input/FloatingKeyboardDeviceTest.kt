@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /** Real window gestures; restores only the preferences it can change and never replaces a profile. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class FloatingKeyboardDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext

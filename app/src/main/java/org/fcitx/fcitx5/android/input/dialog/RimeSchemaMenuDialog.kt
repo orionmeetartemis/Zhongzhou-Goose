@@ -13,16 +13,10 @@ import org.fcitx.fcitx5.android.core.FcitxAPI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
-import org.fcitx.fcitx5.android.ui.main.settings.behavior.manager.SubModeManager
+import org.fcitx.fcitx5.android.core.RimeSchemaMenu
 import timber.log.Timber
 
-/**
- * Rime 方案切换菜单：语言键长按弹出。
- *
- * 与布局编辑器的「不同方案不同布局」共用 SubModeManager 的 selector 语义
- * （状态区方案菜单 → 分隔符之前的条目 → 去掉首位西文伪条目），点选后经
- * [FcitxAPI.activateAction] 把动作 id 写回引擎，引擎侧切方案并广播状态更新。
- */
+/** Rime 方案切换菜单，选中方案由原生引擎的方案 ID 标识。 */
 object RimeSchemaMenuDialog {
     suspend fun build(
         fcitx: FcitxAPI,
@@ -34,19 +28,17 @@ object RimeSchemaMenuDialog {
         val themed = SettingsUiPreferences.themedContext(context, SettingsUiPreferences.read(context))
         val builder = MaterialAlertDialogBuilder(themed)
         val dialogContext = builder.context
-        val actions =
-            runCatching { fcitx.statusArea() }
-                .onFailure { Timber.w(it, "Failed to resolve rime schema menu") }
-                .getOrElse { emptyArray() }
-        val entries = SubModeManager.resolveSchemaMenuEntries(actions)
-        val selected = SubModeManager.resolveSelectedSchemaAction(actions)
-        // The frontend's "abc" label is an input mode, not the selected Rime schema.
-        val enabledIndex = entries.indexOfFirst { it.second == selected }
+        val menu = runCatching { fcitx.rimeSchemaMenu() }
+            .onFailure { Timber.w(it, "Failed to resolve rime schema menu") }
+            .getOrElse { RimeSchemaMenu(inputSession, "", emptyList()) }
+        val entries = menu.entries.mapIndexed { index, entry -> entry.label to index }
+        val enabledIndex = menu.entries.indexOfFirst { it.id == menu.activeId }
         lateinit var dialog: AlertDialog
-        val root = buildSchemaMenuChoices(dialogContext, entries, enabledIndex) { actionId ->
-            if (canSelect()) service.postFcitxJob {
+        val root = buildSchemaMenuChoices(dialogContext, entries, enabledIndex) { index ->
+            val schemaId = menu.entries[index].id
+            if (menu.inputSession == inputSession && canSelect()) service.postRimeSchemaSwitch(menu.inputSession) { session ->
                 if (withContext(Dispatchers.Main.immediate) { canSelect() }) {
-                    activateSchemaActionIfCurrent(actionId, inputSession)
+                    selectRimeSchema(schemaId, session)
                 }
             }
             dialog.dismiss()

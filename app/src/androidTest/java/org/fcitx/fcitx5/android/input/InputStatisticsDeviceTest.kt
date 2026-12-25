@@ -45,7 +45,7 @@ import java.util.IdentityHashMap
 import java.util.UUID
 
 /** Real IME, physical soft-key taps and real InputConnections. Requires a disposable emulator. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class InputStatisticsDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext

@@ -98,9 +98,17 @@
             android:exported="false"
             android:label="@string/direct_rime_import" />
         <activity
+            android:name=".ui.main.settings.im.RimeResourceImportsActivity"
+            android:exported="false"
+            android:label="@string/rime_resource_imports" />
+        <activity
             android:name=".ui.main.settings.im.RimeEngineManagerActivity"
             android:exported="false"
             android:label="@string/rime_engine_variants_title" />
+        <activity
+            android:name=".ui.main.settings.im.RimeUserDictionariesActivity"
+            android:exported="false"
+            android:label="@string/user_dictionaries" />
         <activity
             android:name=".ui.main.settings.assistant.rime.RimeAssistantActivity"
             android:exported="false"

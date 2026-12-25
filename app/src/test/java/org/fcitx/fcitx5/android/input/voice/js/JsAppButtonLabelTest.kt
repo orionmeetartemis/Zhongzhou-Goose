@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 /** The original 2048 script pads every tile with blank lines, including empty tiles. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28, 35], qualifiers = "zh-rCN-w393dp-h851dp-xhdpi",
+@Config(sdk = [30, 35], qualifiers = "zh-rCN-w393dp-h851dp-xhdpi",
     application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppButtonLabelTest {
     private suspend fun gameSpec(): JsonObject {

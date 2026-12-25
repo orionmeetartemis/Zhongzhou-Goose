@@ -3,7 +3,6 @@ package org.fcitx.fcitx5.android.ui.main.settings.assistant
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.util.AtomicFile
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.FcitxApplication
@@ -24,7 +23,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class AssistantPendingStoreTest {
     private val directory get() = File(appContext.noBackupFilesDir, "assistant_pending")
     private fun file(kind: String = "layout") = File(directory, "$kind.json")
@@ -76,7 +75,7 @@ class AssistantPendingStoreTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [30])
     fun minSdkCredentialProtectedPendingCanBeSavedRestoredAndConsumed() = runBlocking {
         val page = store()
         val token = page.begin()
@@ -231,7 +230,7 @@ class AssistantPendingStoreTest {
         val original = record("committed")
         assertTrue(store.save(token, original))
         val bytes = file().readBytes()
-        AtomicFile(file()).startWrite().use { it.write("{unfinished".toByteArray()) }
+        File(file().path + ".new").writeText("{unfinished")
         assertEquals(AssistantStoredPending(token, original), this@AssistantPendingStoreTest.store().read())
         assertArrayEquals(bytes, file().readBytes())
     }
@@ -242,7 +241,7 @@ class AssistantPendingStoreTest {
         val original = record("original")
         assertTrue(store.save(token, original))
         val bytes = file().readBytes()
-        val blockedTemporary = File(file().path + ".new")
+        val blockedTemporary = File(file().path + ".tmp")
         assertTrue(blockedTemporary.mkdir())
         for (action in listOf<suspend () -> Any>({ store.save(token, record("replacement")) }, { store.clear(token) }, { store.begin() })) {
             assertTrue(runCatching { action() }.exceptionOrNull() is IOException)

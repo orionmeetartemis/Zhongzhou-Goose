@@ -5,6 +5,10 @@
 package org.fcitx.fcitx5.android.core
 
 import kotlinx.coroutines.flow.SharedFlow
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
+
+internal class RimeUserDataSyncDeferred : Exception()
 
 /**
  * Snapshot state that is safe to read without dispatching to the fcitx owner thread.
@@ -56,6 +60,18 @@ interface FcitxImmediateState {
  */
 interface FcitxAPI : FcitxImmediateState {
 
+    /** Published on the owner after a deployment or profile/engine change. */
+    val schemeConfigurationRevision: kotlinx.coroutines.flow.StateFlow<Long>? get() = null
+
+    /**
+     * Whether the active engine is the built-in librime-evo. External engine variants use the
+     * generic Rime assistant knowledge instead of the EVO-specific skill.
+     */
+    val engineUsesBuiltinEvo: Boolean get() = false
+
+    /** Published engine identity for pages that must discard state after an engine switch. */
+    val engineUsesBuiltinEvoFlow: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
+
     enum class AddonDep {
         Required,
         Optional
@@ -98,6 +114,21 @@ interface FcitxAPI : FcitxImmediateState {
 
     /** Run Rime's user-dictionary sync and return the exact root it wrote to. */
     suspend fun synchronizeUserDataAndGetDirectory(): String? = null
+    suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean): String? =
+        synchronizeUserDataAndGetDirectory()
+
+    suspend fun userDictionaryState(): RimeUserDictionaryState? = null
+
+    suspend fun userDictionaryOperation(
+        state: RimeUserDictionaryState,
+        operation: RimeUserDictionaryOperation,
+        dictionary: String,
+        snapshot: String = ""
+    ): Int = error("Rime user dictionaries are unavailable")
+
+    suspend fun changeUserDictionarySyncId(
+        state: RimeUserDictionaryState, replacement: String
+    ): Unit = error("Rime user dictionaries are unavailable")
 
     /**
      * Save the input method profile and non-Rime addon state.
@@ -186,7 +217,9 @@ interface FcitxAPI : FcitxImmediateState {
 
     suspend fun getCandidates(offset: Int, limit: Int): Array<CandidateWord>
 
-    suspend fun getCandidateActions(idx: Int): Array<CandidateAction>
+    suspend fun getCandidateActions(
+        idx: Int, global: Boolean = false, expected: CandidateActionContext = candidateActionContext,
+    ): Array<CandidateAction>
     suspend fun triggerCandidateAction(idx: Int, actionIdx: Int)
 
     suspend fun triggerCandidateActionIfCurrent(
@@ -196,6 +229,10 @@ interface FcitxAPI : FcitxImmediateState {
         if (global) triggerGlobalCandidateAction(idx, actionIdx) else triggerCandidateAction(idx, actionIdx)
         return true
     }
+
+    suspend fun rimeSchemaMenu(): RimeSchemaMenu = RimeSchemaMenu(inputSession, "", emptyList())
+
+    suspend fun selectRimeSchema(schemaId: String, expectedInputSession: Long): Boolean = false
 
     suspend fun activateSchemaActionIfCurrent(id: Int, expectedInputSession: Long): Boolean {
         if (inputSession != expectedInputSession) return false
@@ -217,4 +254,8 @@ interface FcitxAPI : FcitxImmediateState {
         return true
     }
 
+}
+
+data class RimeSchemaMenu(val inputSession: Long, val activeId: String, val entries: List<Entry>) {
+    data class Entry(val id: String, val label: String)
 }

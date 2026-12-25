@@ -15,7 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = android.app.Application::class)
+@Config(sdk = [30], application = android.app.Application::class)
 class ClearUrlsRuleFilterTest {
     private fun raw() = RuntimeEnvironment.getApplication().assets.open("clearurls/data.min.json")
         .bufferedReader().use { it.readText() }

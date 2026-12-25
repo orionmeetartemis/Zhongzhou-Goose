@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.update
 
+import android.app.ForegroundServiceStartNotAllowedException
+import android.os.Build
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.utils.FileUtil
@@ -20,6 +22,11 @@ internal data class DownloadCheckpoint(
     val pendingUri: String? = null,
     val publishedUri: String? = null
 )
+
+/** Android can temporarily deny foreground promotion after a background restart. */
+internal fun foregroundStartDeferred(error: Throwable): Boolean =
+    Build.VERSION.SDK_INT >= 31 && (error is ForegroundServiceStartNotAllowedException ||
+        error.cause is ForegroundServiceStartNotAllowedException)
 
 /** A work UUID owns a private directory. It never uses an asset name as a filesystem path. */
 internal class DownloadFiles(root: File, id: UUID) {
@@ -52,7 +59,7 @@ internal class DownloadFiles(root: File, id: UUID) {
     fun markCancelled() { prepare(); FileUtil.writeAtomically(child("cancelled"), "1") }
     fun requireSpace(additional: Long, available: Long = directory.usableSpace) {
         if (additional < 0 || available - additional < 32L * 1024 * 1024)
-            throw InvalidAssetDownload("Insufficient storage for download and publication")
+            throw DownloadSpaceException("Insufficient storage for download and publication")
     }
 
     /** The caller holds this lock until async HTTP callbacks have closed their files too. */

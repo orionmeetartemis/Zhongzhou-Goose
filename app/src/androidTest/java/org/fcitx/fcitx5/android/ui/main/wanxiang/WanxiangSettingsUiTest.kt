@@ -16,12 +16,14 @@ import android.widget.ImageButton
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.EditText
+import androidx.core.view.children
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.fcitx.fcitx5.android.BuildConfig
@@ -43,7 +45,7 @@ import java.io.FileInputStream
 import java.util.UUID
 
 /** Real windows and the production native configuration path, using disposable profiles only. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class WanxiangSettingsUiTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
@@ -77,30 +79,50 @@ class WanxiangSettingsUiTest {
         } finally { FcitxDaemon.disconnect(connectionName) }
     }
 
-    @Test fun updaterShowsItsScopeAndOnlyRelevantOptionsInBothThemes() = withProfile(fixture = false) {
+    @Test fun updaterShowsItsScopeAndOnlyRelevantOptionsInBothThemes() = withProfile(fixture = true) {
         setFontScale(1f)
         for (dark in listOf(false, true)) {
             theme(dark)
             page(WanxiangUpdateActivity::class.java, "updater-${mode(dark)}", ready = { form(it).update.isEnabled }) { activity ->
+                assertAdvancedSettingsOnlyInToolbar(activity)
                 onMain {
-                    assertTrue(texts(activity).any { it.text == activity.getString(R.string.wanxiang_only_title) && it.isShown })
-                    spinner(activity, R.string.wanxiang_scope).setSelection(WanxiangSelection.Scope.ALL.ordinal)
+                    val current = form(activity).selection()
+                    assertEquals(WanxiangSelection.Scheme.EVO, current.scheme)
+                    val expected = if (dark) listOf(WanxiangPackage.Kind.MODEL)
+                        else listOf(WanxiangPackage.Kind.SCHEME, WanxiangPackage.Kind.DICTIONARY)
+                    assertEquals(expected, current.evoComponents)
+                    assertFalse(spinner(activity, R.string.wanxiang_scope).isShown)
+                    assertFalse(spinner(activity, R.string.wanxiang_channel).isShown)
+                    assertFalse(spinner(activity, R.string.wanxiang_source).isShown)
+                    assertVisibleAction(activity, form(activity).update)
+                    checkbox(activity, R.string.wanxiang_scope_scheme).isChecked = true
+                    checkbox(activity, R.string.wanxiang_scope_dictionary).isChecked = true
+                    checkbox(activity, R.string.wanxiang_evo_component_model).isChecked = true
+                    assertEquals(WanxiangSelection.EVO_COMPONENTS, form(activity).selection().evoComponents)
                 }
-                await("Full update choices should be visible") {
-                    spinner(activity, R.string.wanxiang_scheme).isShown && spinner(activity, R.string.wanxiang_channel).isShown
+                captureUpdater("updater-${mode(dark)}-all")
+                onMain {
+                    spinner(activity, R.string.wanxiang_scheme).setSelection(WanxiangSelection.Scheme.PRO.ordinal)
                 }
-                onMain { assertVisibleAction(activity, form(activity).update) }
-                capture("updater-${mode(dark)}-all")
-                onMain { spinner(activity, R.string.wanxiang_scope).setSelection(WanxiangSelection.Scope.MODEL.ordinal) }
-                await("Model updates must hide irrelevant scheme and release controls") {
-                    !spinner(activity, R.string.wanxiang_scheme).isShown && !spinner(activity, R.string.wanxiang_channel).isShown
+                await("Pro edition must expose the applicable controls") {
+                    spinner(activity, R.string.wanxiang_scope).isShown && spinner(activity, R.string.wanxiang_auxiliary).isShown
                 }
                 onMain {
-                    assertEquals(WanxiangSelection.Scope.MODEL, form(activity).selection().scope)
+                    assertFalse(checkbox(activity, R.string.wanxiang_evo_component_model).isShown)
+                    spinner(activity, R.string.wanxiang_scheme).setSelection(WanxiangSelection.Scheme.EVO.ordinal)
+                }
+                await("EVO edition must show the component choices again") {
+                    checkbox(activity, R.string.wanxiang_evo_component_model).isShown
+                }
+                onMain {
+                    assertFalse(spinner(activity, R.string.wanxiang_auxiliary).isShown)
+                    checkbox(activity, R.string.wanxiang_scope_scheme).performClick()
+                    checkbox(activity, R.string.wanxiang_scope_dictionary).performClick()
+                    assertEquals(WanxiangSelection.EVO_MODEL_NAME, form(activity).selection().packages().single().name)
                     assertVisibleAction(activity, form(activity).update)
                     assertFalse(ancestors(form(activity).update).any { it is ScrollView })
                 }
-                capture("updater-${mode(dark)}-model")
+                captureUpdater("updater-${mode(dark)}-model")
                 onMain { back(activity).performClick() }
                 await("Toolbar back should close the update page") { activity.isFinishing }
             }
@@ -114,11 +136,14 @@ class WanxiangSettingsUiTest {
             theme(dark)
             page(WanxiangUpdateActivity::class.java, "updater-narrow-${mode(dark)}", narrow = true,
                 ready = { form(it).update.isEnabled }) { activity ->
+                assertAdvancedSettingsOnlyInToolbar(activity)
                 onMain {
                     assertTrue("The Activity must use the actual large font setting", activity.resources.configuration.fontScale >= 1.5f)
-                    spinner(activity, R.string.wanxiang_scope).setSelection(WanxiangSelection.Scope.MODEL.ordinal)
+                    checkbox(activity, R.string.wanxiang_evo_component_model).isChecked = true
+                    checkbox(activity, R.string.wanxiang_scope_dictionary).isChecked = false
+                    checkbox(activity, R.string.wanxiang_scope_scheme).isChecked = false
                 }
-                await("Model choices should settle") { !spinner(activity, R.string.wanxiang_scheme).isShown }
+                await("Model choices should settle") { form(activity).selection().evoComponents == listOf(WanxiangPackage.Kind.MODEL) }
                 onMain { assertVisibleAction(activity, form(activity).update) }
             }
             page(WanxiangAdvancedActivity::class.java, "advanced-narrow-${mode(dark)}", narrow = true,
@@ -360,11 +385,25 @@ class WanxiangSettingsUiTest {
     private fun texts(activity: Activity) = descendants(activity.window.decorView).filterIsInstance<TextView>()
     private fun spinner(activity: Activity, label: Int) = descendants(activity.window.decorView).filterIsInstance<MaterialSpinner>()
         .single { it.contentDescription == activity.getString(label) }
+    private fun checkbox(activity: Activity, label: Int) = descendants(activity.window.decorView).filterIsInstance<MaterialCheckBox>()
+        .single { it.text.toString() == activity.getString(label) }
     private fun button(activity: Activity, label: Int) = descendants(activity.window.decorView).filterIsInstance<MaterialButton>()
         .single { it.text == activity.getString(label) }
     private fun back(activity: Activity): ImageButton {
         val toolbar = descendants(activity.window.decorView).filterIsInstance<MaterialToolbar>().single()
         return (0 until toolbar.childCount).map(toolbar::getChildAt).filterIsInstance<ImageButton>().first()
+    }
+
+    private fun assertAdvancedSettingsOnlyInToolbar(activity: Activity) {
+        val title = activity.getString(R.string.wanxiang_advanced_open)
+        await("Advanced settings must be accessible in the toolbar or its overflow menu") {
+            val toolbar = descendants(activity.window.decorView).filterIsInstance<MaterialToolbar>().single()
+            val action = toolbar.menu.children.singleOrNull { it.title == title }
+            toolbar.isShown && action != null && action.isVisible && action.isEnabled
+        }
+        onMain {
+            assertFalse(descendants(form(activity)).filterIsInstance<TextView>().any { it.text.toString() == title })
+        }
     }
 
     private fun assertVisibleAction(activity: Activity, action: View) {
@@ -396,6 +435,12 @@ class WanxiangSettingsUiTest {
             try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
         }
         instrumentation.waitForIdleSync()
+    }
+
+    // The connected test runner can remove the app's external files before CI pulls reports.
+    private fun captureUpdater(name: String) {
+        instrumentation.waitForIdleSync()
+        shell("screencap -p /data/local/tmp/direct-frontend-$name.png")
     }
 
     private fun capture(name: String) {

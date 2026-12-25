@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 该不该发布。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class IconThemeManagerCacheSelectionTest {
     private val svgText =
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" d="M0 0h24v24H0z"/></svg>"""
@@ -123,6 +123,20 @@ class IconThemeManagerCacheSelectionTest {
     private fun themesOnDisk(): List<IconTheme> =
         IconThemeManager.scanThemeDirectory()?.themes ?: error("icon theme directory unavailable")
 
+    @Test fun forestThemeLoadsWithItsUpstreamSlotAndFallsBackForLocalOnlySlots() {
+        val source = File("src/main/assets/bundled/icon_themes/松影线稿·文楷版.json")
+        val stock = testJson.decodeFromString<IconTheme>(source.readText())
+        val expected = stock.copy(name = "forest scan test")
+        FileUtil.writeAtomically(themeFile(expected.name), testJson.encodeToString(expected))
+        val loaded = themesOnDisk().single { it.name == expected.name }
+        assertEquals(expected, loaded)
+        IconThemeManager.selectTheme(loaded)
+        assertNotNull(IconThemeManager.resolveIcon("toolbar.rime_sync"))
+        assertNotNull(IconThemeManager.resolveIconDrawableInfo("toolbar.theme_toggle"))
+        assertNull(IconThemeManager.resolveIconDrawableInfo("toolbar.js_app.today"))
+        assertNull(IconThemeManager.resolveIcon("keys.language_ascii"))
+    }
+
     private fun savedName(): String? =
         FcitxApplication.getInstance().directBootAwareContext
             .getSharedPreferences("icon_theme", 0)
@@ -138,6 +152,17 @@ class IconThemeManagerCacheSelectionTest {
         savedNames.clear()
         manualNames.clear()
         manualFiles.clear()
+    }
+
+    @Test
+    fun iconRevisionTracksSameNameEditsButNotRepeatedSelection() {
+        val original = IconTheme(name = "keyboard revision", icons = mapOf("keys.backspace" to svgText))
+        IconThemeManager.selectTheme(original)
+        val revision = IconThemeManager.iconRevision
+        IconThemeManager.selectTheme(original.copy())
+        assertEquals(revision, IconThemeManager.iconRevision)
+        IconThemeManager.selectTheme(original.copy(icons = mapOf("keys.backspace" to otherSvgText)))
+        assertTrue(IconThemeManager.iconRevision != revision)
     }
 
     /** 旧代次的解析结果即使晚到，也不能写进新主题的缓存键。 */

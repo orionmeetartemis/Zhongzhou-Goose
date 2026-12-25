@@ -288,10 +288,20 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
+        // 光标模式关掉时空格划动根本不接管手势，这条设置再保留可点状态只会让人以为它还在生效。
+        val spaceSwipeEditorCaret = switch(
+            R.string.space_swipe_editor_caret,
+            "space_swipe_editor_caret",
+            true,
+            enableUiOn = { spaceSwipeMoveCursor.getValue() }
+        )
         val textKeyboardLayoutProfile = ManagedPreference.PString(
             sharedPreferences,
             "text_keyboard_layout_profile",
             "default"
+        ).apply { register() }
+        val schemaKeyboardBindings = ManagedPreference.PString(
+            sharedPreferences, "schema_keyboard_bindings", ""
         ).apply { register() }
         /**
          * 数字输入框使用的键盘布局。
@@ -600,6 +610,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     }
 
     inner class Candidates : ManagedPreferenceCategory(R.string.candidates_window, sharedPreferences) {
+        val codeChoiceReadable = switch(R.string.code_choice_readable, "code_choice_readable", true)
+
         val mode = enumList(
             R.string.show_candidates_window,
             "show_candidates_window",
@@ -847,6 +859,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             SymbolPanelStyle.Sidebar,
         )
 
+        val rankRecentSymbols = switch(R.string.rank_recent_symbols, "rank_recent_symbols", true)
+
         /**
          * 三份符号 catalog 当前选中的文件；[UserConfigFiles.SYMBOL_CATALOG_BUILTIN]
          * 表示使用 APK 内置数据，否则是用户自备 catalog 的文件名。
@@ -940,7 +954,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 clipboard
             ).forEach { category ->
                 category.managedPreferences.forEach {
-                    it.value.putValueTo(this@edit)
+                    // Before unlock the IME uses only the global DirectBootLayoutSync snapshot.
+                    if (it.value !== keyboard.schemaKeyboardBindings) it.value.putValueTo(this@edit)
                 }
             }
         }

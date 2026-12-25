@@ -15,10 +15,12 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.fcitx.fcitx5.android.data.WanxiangProtection
 import org.fcitx.fcitx5.android.data.WanxiangUpdateTransaction
 import org.fcitx.fcitx5.android.ui.main.update.DownloadFiles
+import org.fcitx.fcitx5.android.ui.main.update.DownloadCheckpoint
 import org.fcitx.fcitx5.android.ui.main.update.MissingAssetDownload
 import org.junit.*
 import org.junit.Assert.*
@@ -35,7 +37,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = Application::class)
+@Config(sdk = [30, 35], application = Application::class)
 class WanxiangUpdateWorkerTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var user: File
@@ -61,7 +63,11 @@ class WanxiangUpdateWorkerTest {
 
     private val host = object : WanxiangUpdateHost {
         override fun client() = OkHttpClient()
-        override fun url(asset: WanxiangPackage) = server.url("/${asset.name}").toString()
+        override fun url(asset: WanxiangPackage) = server.url(when (asset.url) {
+            WanxiangSelection.EVO_MODEL_URL -> "/cnb/${asset.name}"
+            WanxiangSelection.EVO_MODEL_FALLBACK_URL -> "/github/${asset.name}"
+            else -> "/${asset.name}"
+        }).toString()
         override fun resolvedUrl(client: OkHttpClient, asset: WanxiangPackage): String {
             beforeResolve?.invoke(asset)
             return url(asset)
@@ -111,6 +117,130 @@ class WanxiangUpdateWorkerTest {
         UUID.nameUUIDFromBytes(WanxiangPackage.Kind.MODEL.name.toByteArray(Charsets.UTF_8)))
 
     private fun modelBytes() = "Rime::Grammar/1.0\u0000".toByteArray() + ByteArray(32 * 1024) { 65 }
+
+    private fun evoModelBytes() = "Rime::EvoGrammar/2\u0000".toByteArray() + ByteArray(32 * 1024) { 65 }
+
+    private fun evoModelSelection() = WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO,
+        evoComponents = listOf(WanxiangPackage.Kind.MODEL))
+
+    @Test fun evoModelUsesCnbWithoutContactingGithubWhenSuccessful() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(1, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+    }
+
+    @Test fun evoModelFallsBackToGithubWhenCnbReturnsAnHttpError() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(2, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        val fallback = server.takeRequest()
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", fallback.path)
+        assertNull(fallback.getHeader("Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+        assertEquals(1, installs)
+    }
+
+    @Test fun evoModelRejectsCnbErrorPageAndDownloadsBackupFromScratch() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setHeader("ETag", "\"cnb-v1\"").setBody("<html>unavailable</html>"))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(2, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        val fallback = server.takeRequest()
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", fallback.path)
+        assertNull(fallback.getHeader("Range"))
+        assertNull(fallback.getHeader("If-Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+    }
+
+    private fun sourceFiles(id: UUID, source: WanxiangPackage) =
+        DownloadFiles(File(WanxiangUpdates.directory(context, id), "downloads"),
+            UUID.nameUUIDFromBytes(source.downloadKey().toByteArray(Charsets.UTF_8)))
+
+    @Test fun cnbInterruptionResumesTheSameModelBeforeTryingTheMirror() = runBlocking {
+        val id = UUID.randomUUID()
+        val selection = evoModelSelection()
+        val bytes = evoModelBytes() + ByteArray(128 * 1024)
+        val files = sourceFiles(id, selection.packages().single().downloadSources().first())
+        server.enqueue(MockResponse().setHeader("ETag", "\"cnb-v1\"").setBody(Buffer().write(bytes))
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertTrue(worker(selection, id).doWork() is ListenableWorker.Result.Retry)
+        val offset = files.part.length()
+        assertTrue(offset in 1L until bytes.size.toLong())
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"cnb-v1\"")
+            .setHeader("Content-Range", "bytes $offset-${bytes.size - 1}/${bytes.size}")
+            .setBody(Buffer().write(bytes, offset.toInt(), bytes.size - offset.toInt())))
+        assertTrue(worker(selection, id, attempt = 1).doWork() is ListenableWorker.Result.Success)
+        val resumed = server.takeRequest()
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", resumed.path)
+        assertEquals("bytes=$offset-", resumed.getHeader("Range"))
+        assertEquals("\"cnb-v1\"", resumed.getHeader("If-Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+        assertEquals(1, installs)
+    }
+
+    @Test fun anInterruptedMirrorContinuesItsOwnCheckpointAfterWorkerRestart() = runBlocking {
+        val id = UUID.randomUUID()
+        val selection = evoModelSelection()
+        val bytes = evoModelBytes() + ByteArray(128 * 1024)
+        val files = sourceFiles(id, selection.packages().single().downloadSources().last())
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setHeader("ETag", "\"mirror-v1\"").setBody(Buffer().write(bytes))
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertTrue(worker(selection, id).doWork() is ListenableWorker.Result.Retry)
+        val offset = files.part.length()
+        assertTrue(offset in 1L until bytes.size.toLong())
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"mirror-v1\"")
+            .setHeader("Content-Range", "bytes $offset-${bytes.size - 1}/${bytes.size}")
+            .setBody(Buffer().write(bytes, offset.toInt(), bytes.size - offset.toInt())))
+        assertTrue(worker(selection, id, attempt = 1).doWork() is ListenableWorker.Result.Success)
+        val resumed = server.takeRequest()
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", resumed.path)
+        assertEquals("bytes=$offset-", resumed.getHeader("Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+    }
+
+    @Test fun aSchemeCheckpointFromFailedWorkCanBeAdoptedOnlyForTheSameTargetAndSelection() = runBlocking {
+        val oldId = UUID.randomUUID()
+        val id = UUID.randomUUID()
+        val selection = WanxiangSelection(scope = WanxiangSelection.Scope.SCHEME)
+        val target = Json.encodeToString(WanxiangTarget("rime", user.canonicalPath))
+        val schema = "input_types: []\n# updated\n"
+        val bytes = zip("wanxiang.schema.yaml" to schema).readByteArray()
+        val offset = bytes.size / 2
+        val source = selection.packages().single()
+        val old = sourceFiles(oldId, source).apply {
+            prepare()
+            part.writeBytes(bytes.copyOfRange(0, offset))
+            write(DownloadCheckpoint(etag = "\"scheme-v1\"", total = bytes.size.toLong()))
+        }
+        val directory = WanxiangUpdates.directory(context, oldId)
+        File(directory, "selection.json").writeText(Json.encodeToString(selection))
+        WanxiangUpdateResult(target = target, error = "Network interrupted").save(directory, completed = false)
+        val next = sourceFiles(id, source)
+        next.directory.parentFile!!.parentFile!!.mkdirs()
+        val destination = next.directory.parentFile!!
+        assertNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection, "different", destination))
+        assertNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection.copy(protection = ".*"), target, destination))
+        assertTrue(old.part.exists())
+        assertNotNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection, target, destination))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"scheme-v1\"")
+            .setHeader("Content-Range", "bytes $offset-${bytes.size - 1}/${bytes.size}")
+            .setBody(Buffer().write(bytes, offset, bytes.size - offset)))
+        assertTrue(worker(selection, id).doWork() is ListenableWorker.Result.Success)
+        assertEquals("bytes=$offset-", server.takeRequest().getHeader("Range"))
+        assertEquals(schema, File(user, "wanxiang.schema.yaml").readText())
+    }
 
     private suspend fun awaitPartial(files: DownloadFiles) = withTimeout(5000) {
         while (files.part.length() < 1024) delay(10)
@@ -433,6 +563,42 @@ class WanxiangUpdateWorkerTest {
         assertEquals("old", File(user, "wanxiang.schema.yaml").readText())
     }
 
+    @Test fun combinedEvoUpdateUsesOneBranchArchiveAndInstallsOnlyAfterAllComponentsAreReady() = runBlocking {
+        val prefix = "rime-wanxiang-for-librime-evo/"
+        fun branch() = zip(
+            prefix + "wanxiang.schema.yaml" to "runtime_settings:\n",
+            prefix + "wanxiang.dict.yaml" to "dictionary header",
+            prefix + "dicts/zi.dict.yaml" to "base dictionary",
+            prefix + "data/emoji.txt" to "rewrite rules",
+            prefix + "custom_phrase.dict.yaml" to "upstream template",
+        )
+        val selection = WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO,
+            evoComponents = WanxiangSelection.EVO_COMPONENTS, extraDictionaries = listOf("medical"))
+        val custom = File(user, "custom_phrase.dict.yaml").apply { writeText("personal phrases") }
+        server.enqueue(MockResponse().setBody(branch()))
+        server.enqueue(MockResponse().setBody(Buffer().write(modelBytes())))
+        server.enqueue(MockResponse().setBody(Buffer().write(modelBytes())))
+        assertTrue(worker(selection).doWork() is ListenableWorker.Result.Failure)
+        assertEquals(0, installs)
+        assertEquals("old", File(user, "wanxiang.schema.yaml").readText())
+
+        val dlm = "Rime::EvoGrammar/2\u0000".toByteArray() + ByteArray(96)
+        server.enqueue(MockResponse().setBody(branch()))
+        server.enqueue(MockResponse().setBody(Buffer().write(dlm)))
+        server.enqueue(MockResponse().setBody("---\nname: medical\nversion: '1'\n...\n医学\tyī xué\t100\n"))
+        val result = worker(selection).doWork()
+        assertTrue(result.toString(), result is ListenableWorker.Result.Success)
+        assertEquals(6, server.requestCount)
+        assertEquals(1, installs)
+        assertEquals("runtime_settings:\n", File(user, "wanxiang.schema.yaml").readText())
+        assertEquals("dictionary header", File(user, "wanxiang.dict.yaml").readText())
+        assertEquals("base dictionary", File(user, "dicts/zi.dict.yaml").readText())
+        assertEquals("rewrite rules", File(user, "data/emoji.txt").readText())
+        assertArrayEquals(dlm, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+        assertTrue(File(user, "dicts/medical.dict.yaml").readText().contains("医学"))
+        assertEquals("personal phrases", custom.readText())
+    }
+
     @Test fun twoExtraDictionariesDownloadAndStageAsIndependentFiles() = runBlocking {
         server.enqueue(MockResponse().setBody("---\nname: medical\nversion: '1'\n...\n女儿\tnǚ ér\t100\n"))
         server.enqueue(MockResponse().setBody("---\nname: computer\nversion: '1'\n...\n电脑\tdiàn nǎo\t100\n"))
@@ -462,4 +628,14 @@ class WanxiangUpdateWorkerTest {
         assertEquals(0, installs)
         assertFalse(File(user, "dicts/medical.dict.yaml").exists())
     }
+    @Test fun extraDownloadDoesNotRequireALegacyCharacterTable() = runBlocking {
+        server.enqueue(MockResponse().setBody("---\nname: medical\nversion: '1'\n...\n中\tzhong\t100\n"))
+        val result = worker(WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO, scope = WanxiangSelection.Scope.EXTRA,
+            extraDictionaries = listOf("medical"))).doWork()
+        assertTrue(result.toString(), result is ListenableWorker.Result.Success)
+        assertEquals(1, installs)
+        assertTrue(File(user, "dicts/medical.dict.yaml").readText().contains("中\tzhong\t100"))
+        assertEquals("old", File(user, "wanxiang.schema.yaml").readText())
+    }
+
 }

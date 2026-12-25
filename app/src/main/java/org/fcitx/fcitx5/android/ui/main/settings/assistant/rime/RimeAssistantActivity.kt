@@ -32,6 +32,8 @@ class RimeAssistantActivity : SettingsUiActivity() {
     private var panel: AssistantPanel? = null
     private var panelUiState: Bundle? = null
     private var loading: Job? = null
+    private var engineObservation: Job? = null
+    private var currentEngineBuiltinEvo: Boolean? = null
     private var saving = false
     private lateinit var targetLabel: MaterialTextView
     private lateinit var body: LinearLayout
@@ -94,7 +96,14 @@ class RimeAssistantActivity : SettingsUiActivity() {
                 val snapshot = withContext(Dispatchers.IO) { RimeAssistantFiles.capture(target) }
                 ensureActive()
                 targetLabel.text = getString(R.string.rime_assistant_target, target.profile, target.path, snapshot.files.size)
-                val next = RimeAssistantWorkspace(this@RimeAssistantActivity, target, ::currentTarget, ::save, ::undo)
+                val engine = connection.runOnReady {
+                    val flow = engineUsesBuiltinEvoFlow
+                    (flow?.value ?: engineUsesBuiltinEvo) to flow
+                }
+                val usesBuiltinEvo = engine.first
+                observeEngineSelection(usesBuiltinEvo, engine.second)
+                val skillRoot = if (usesBuiltinEvo) RimeAssistantKnowledge.EVO_ROOT else RimeAssistantKnowledge.GENERIC_ROOT
+                val next = RimeAssistantWorkspace(this@RimeAssistantActivity, target, ::currentTarget, ::save, ::undo, skillRoot)
                 workspace = next
                 (body.parent as? ViewGroup)?.removeView(body)
                 panelHost.removeAllViews()
@@ -107,6 +116,21 @@ class RimeAssistantActivity : SettingsUiActivity() {
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { targetLabel.text = getString(R.string.rime_assistant_error, error.message.orEmpty()) }
             finally { reload.isEnabled = !saving }
+        }
+    }
+
+    private fun observeEngineSelection(usesBuiltinEvo: Boolean, flow: kotlinx.coroutines.flow.StateFlow<Boolean>?) {
+        currentEngineBuiltinEvo = usesBuiltinEvo
+        engineObservation?.cancel()
+        if (flow == null) return
+        engineObservation = lifecycleScope.launch {
+            flow.collect { current ->
+                if (current == currentEngineBuiltinEvo) return@collect
+                currentEngineBuiltinEvo = current
+                panelUiState = null
+                workspace?.invalidate()
+                load()
+            }
         }
     }
 
@@ -185,6 +209,7 @@ class RimeAssistantActivity : SettingsUiActivity() {
         workspace?.invalidate()
         panel?.close()
         loading?.cancel()
+        engineObservation?.cancel()
         FcitxDaemon.disconnect(connectionName)
         super.onDestroy()
     }

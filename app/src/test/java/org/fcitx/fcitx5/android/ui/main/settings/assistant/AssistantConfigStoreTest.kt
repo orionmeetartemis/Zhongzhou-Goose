@@ -35,7 +35,7 @@ class AssistantSecretCryptoShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, AssistantSecretCryptoShadow::class])
 class AssistantConfigStoreTest {
     private val owner = "configuration-assistants"

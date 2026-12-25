@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
  * 宿主函数被真正调用、缺桥时插件看到的仍是 undefined 而不是半个对象。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class JsAppLanBridgeTest {
     private fun parse(value: String): JsonObject = Json.parseToJsonElement(value).jsonObject
 

@@ -19,7 +19,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class UserDataRestoreStartupTest {
     private val context get() = RuntimeEnvironment.getApplication() as FcitxApplication
     private class ProcessStopped : Error()

@@ -8,18 +8,13 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.view.View
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
-import androidx.work.WorkInfo
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -34,8 +29,6 @@ import org.fcitx.fcitx5.android.data.UserDataBackupArchive
 import org.fcitx.fcitx5.android.data.UserDataBackupManager
 import org.fcitx.fcitx5.android.data.RimeProfileRestorePlan
 import org.fcitx.fcitx5.android.data.ProtectedBackup
-import org.fcitx.fcitx5.android.data.webdav.WebDavSyncScheduler
-import org.fcitx.fcitx5.android.data.webdav.WebDavSyncWorker
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.common.ProgressBarDialogIndeterminate
@@ -45,7 +38,6 @@ import org.fcitx.fcitx5.android.utils.buildDocumentsProviderIntent
 import org.fcitx.fcitx5.android.utils.buildPrimaryStorageIntent
 import org.fcitx.fcitx5.android.utils.importErrorDialog
 import org.fcitx.fcitx5.android.utils.iso8601UTCDateTime
-import org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity
 import org.fcitx.fcitx5.android.utils.toast
 import java.io.File
 import java.util.UUID
@@ -72,8 +64,6 @@ class DataBackupFragment : PaddingPreferenceFragment() {
     private var operationMessage: String? = null
     private var operationDetails: String? = null
     private var operationBusy = false
-    private var webDavOperationMessage: String? = null
-    private var webDavOperationDetails: String? = null
 
     private var exportTimestamp = System.currentTimeMillis()
 
@@ -113,32 +103,6 @@ class DataBackupFragment : PaddingPreferenceFragment() {
             pendingExportArchive = null
         }
         super.onDestroy()
-    }
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                combine(
-                    WebDavSyncScheduler.manualWorkFlow(requireContext()),
-                    WebDavSyncScheduler.periodicWorkFlow(requireContext())
-                ) { manual, periodic ->
-                    val currentManual = manual.firstOrNull {
-                        it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED ||
-                            it.state == WorkInfo.State.BLOCKED
-                    } ?: manual.lastOrNull()
-                    val currentPeriodic = periodic.firstOrNull { it.state == WorkInfo.State.RUNNING }
-                    when {
-                        currentManual?.state == WorkInfo.State.RUNNING -> currentManual to true
-                        currentPeriodic != null -> currentPeriodic to false
-                        currentManual != null -> currentManual to true
-                        else -> null to false
-                    }
-                }.collect { (info, manual) ->
-                    renderWebDavOperation(info, manual)
-                }
-            }
-        }
     }
 
     private fun beginExport() {
@@ -372,24 +336,6 @@ class DataBackupFragment : PaddingPreferenceFragment() {
             addPreference(R.string.import_user_data) {
                 if (!importInProgress && !exportInProgress && pendingExportArchive == null) importLauncher.launch("*/*")
             }
-            val webDavCategory = PreferenceCategory(ctx).apply {
-                key = "webdav_sync_category"
-                setTitle(R.string.webdav_sync_category)
-                isIconSpaceReserved = false
-            }
-            addPreference(webDavCategory)
-            webDavCategory.addPreference(Preference(ctx).apply {
-                key = "webdav_sync"
-                setTitle(R.string.webdav_sync_title)
-                setSummary(R.string.webdav_sync_summary)
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-                widgetLayoutResource = R.layout.preference_settings_navigation
-                setOnPreferenceClickListener {
-                    startActivity(android.content.Intent(ctx, WebDavSyncActivity::class.java))
-                    true
-                }
-            })
         }
         renderOperation()
     }
@@ -403,10 +349,8 @@ class DataBackupFragment : PaddingPreferenceFragment() {
 
     private fun renderOperation() {
         operationPreference?.apply {
-            val backupOwnsStatus = importInProgress || exportInProgress || pendingExportArchive != null || operationBusy
-            val webDavOwnsStatus = !backupOwnsStatus && webDavOperationMessage != null
-            val message = if (webDavOwnsStatus) webDavOperationMessage else operationMessage
-            val details = if (webDavOwnsStatus) webDavOperationDetails else operationDetails
+            val message = operationMessage
+            val details = operationDetails
             title = message ?: context.getString(R.string.ui_backup_ready)
             summary = details?.let { context.getString(R.string.ui_operation_details) }
             isSelectable = details != null
@@ -420,51 +364,4 @@ class DataBackupFragment : PaddingPreferenceFragment() {
         }
     }
 
-    private fun renderWebDavOperation(info: WorkInfo?, manual: Boolean) {
-        val context = context ?: return
-        if (info == null || (!manual && info.state != WorkInfo.State.RUNNING)) {
-            webDavOperationMessage = null
-            webDavOperationDetails = null
-            renderOperation()
-            return
-        }
-        when (info.state) {
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
-                webDavOperationMessage = context.getString(R.string.webdav_sync_syncing)
-                webDavOperationDetails = context.getString(R.string.webdav_sync_manual_queued)
-            }
-            WorkInfo.State.RUNNING -> {
-                val phase = info.progress.getString(WebDavSyncWorker.PROGRESS_PHASE).orEmpty()
-                val done = info.progress.getInt(WebDavSyncWorker.PROGRESS_DONE, 0)
-                val total = info.progress.getInt(WebDavSyncWorker.PROGRESS_TOTAL, 0)
-                val item = info.progress.getString(WebDavSyncWorker.PROGRESS_ITEM).orEmpty()
-                webDavOperationMessage = context.getString(R.string.webdav_sync_syncing)
-                webDavOperationDetails = when {
-                    phase == WebDavSyncWorker.PHASE_RIME -> context.getString(R.string.webdav_sync_rime_sync)
-                    item.isBlank() -> null
-                    else -> context.getString(R.string.webdav_sync_progress, done, total, item)
-                }
-            }
-            WorkInfo.State.SUCCEEDED -> {
-                val uploaded = info.outputData.getInt(WebDavSyncWorker.OUT_UPLOADED, 0)
-                val downloaded = info.outputData.getInt(WebDavSyncWorker.OUT_DOWNLOADED, 0)
-                val conflicts = info.outputData.getInt(WebDavSyncWorker.OUT_CONFLICTS, 0)
-                val empty = info.outputData.getBoolean(WebDavSyncWorker.OUT_EMPTY, false)
-                val unchanged = info.outputData.getInt(WebDavSyncWorker.OUT_UNCHANGED, 0)
-                webDavOperationMessage = when {
-                    empty && unchanged > 0 -> context.getString(R.string.webdav_sync_nothing_unchanged, unchanged)
-                    empty -> context.getString(R.string.webdav_sync_nothing)
-                    else -> context.getString(R.string.webdav_sync_done, uploaded, downloaded)
-                }
-                webDavOperationDetails = if (conflicts > 0) context.getString(R.string.webdav_sync_conflicts, conflicts) else null
-            }
-            WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> {
-                val error = info.outputData.getString(WebDavSyncWorker.OUT_ERROR).orEmpty()
-                webDavOperationMessage = if (error.isBlank()) context.getString(R.string.webdav_sync_failed_unknown)
-                    else context.getString(R.string.webdav_sync_failed, error)
-                webDavOperationDetails = null
-            }
-        }
-        renderOperation()
-    }
 }

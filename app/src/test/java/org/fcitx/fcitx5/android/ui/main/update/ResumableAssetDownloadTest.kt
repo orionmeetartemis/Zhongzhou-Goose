@@ -161,6 +161,40 @@ class ResumableAssetDownloadTest {
             assertNull(server.takeRequest().getHeader("Range")); assertEquals("abcdef", files.part.readText())
         }
     }
+    @Test fun anUnverifiedCompleteFileRevalidatesOnlyItsLastByte() = runBlocking {
+        MockWebServer().use { server ->
+            val files = files()
+            files.part.writeText("content")
+            files.write(DownloadCheckpoint(etag = "\"v1\"", total = 7))
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 6-6/7")
+                .setHeader("ETag", "\"v1\"").setBody("t"))
+            ResumableAssetDownload.run(OkHttpClient(), server.url("/f").toString(),
+                ReleaseAsset("f.bin", "", 7, null), files) { }
+            val request = server.takeRequest()
+            assertEquals("bytes=6-", request.getHeader("Range"))
+            assertEquals("\"v1\"", request.getHeader("If-Range"))
+            assertEquals("content", files.part.readText())
+            assertTrue(files.read().verified)
+        }
+    }
+
+    @Test fun aChangedTotalWithTheSameValidatorCannotBeAppended() = runBlocking {
+        MockWebServer().use { server ->
+            val files = files()
+            files.part.writeText("old")
+            files.write(DownloadCheckpoint(etag = "\"v1\"", total = 6))
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 3-6/7")
+                .setHeader("ETag", "\"v1\"").setBody("oops"))
+            try {
+                ResumableAssetDownload.run(OkHttpClient(), server.url("/f").toString(),
+                    ReleaseAsset("f.bin", "", 0, null), files) { }
+                fail("Must restart instead of appending")
+            } catch (_: RestartAssetDownload) { }
+            assertFalse(files.part.exists())
+            assertNull(files.read().etag)
+        }
+    }
+
     @Test fun wrongRangesAreRejectedBeforeChangingThePartial() = runBlocking {
         MockWebServer().use { server ->
             val files = files(); files.part.writeText("old")

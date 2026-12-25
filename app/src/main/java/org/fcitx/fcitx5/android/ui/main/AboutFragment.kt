@@ -32,24 +32,22 @@ class AboutFragment : PaddingPreferenceFragment() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
-            addPreference(R.string.direct_rime_app_name, R.string.direct_rime_about_description,
-                R.drawable.ic_brand_goose)
-            addPreference(R.string.direct_rime_about_engine, R.string.direct_rime_about_engine_summary) {
-                open(Const.directRimeMaintainerUrl)
-            }
-            addPreference(R.string.direct_rime_about_guide, R.string.direct_rime_about_guide_summary) {
-                open(Const.directRimeGuideUrl)
-            }
-            addPreference(R.string.faq) {
-                open(Const.faqUrl)
-            }
-            addPreference(R.string.direct_rime_about_builds, R.string.direct_rime_about_builds_summary) {
-                openUpdater()
+            addCategory(R.string.direct_rime_app_name) {
+                addPreference(R.string.direct_rime_app_name, R.string.direct_rime_about_description,
+                    R.drawable.ic_brand_goose)
+                addPreference(R.string.direct_rime_about_builds, R.string.direct_rime_about_builds_summary,
+                    R.drawable.ic_baseline_update_24) {
+                    openUpdater()
+                }
+                addPreference(R.string.direct_rime_about_engine, R.string.direct_rime_about_engine_summary,
+                    R.drawable.ic_baseline_tune_24) {
+                    open(Const.directRimeMaintainerUrl)
+                }
             }
             addCategory(R.string.version) {
                 addPreference(Preference(context).apply {
                     key = "current_version"
-                    setup(getString(R.string.current_version), Const.versionName) { openUpdater() }
+                    setup(getString(R.string.current_version), Const.versionName, R.drawable.ic_baseline_download_24) { openUpdater() }
                 })
                 addPreference(R.string.direct_rime_about_package, BuildConfig.APPLICATION_ID)
                 addPreference(R.string.build_git_hash, BuildConfig.BUILD_GIT_HASH) {
@@ -58,17 +56,27 @@ class AboutFragment : PaddingPreferenceFragment() {
                 addPreference(R.string.build_time, formatDateTime(BuildConfig.BUILD_TIME))
             }
             addCategory(R.string.source_code) {
-                addPreference(R.string.source_code, R.string.github_repo) {
+                addPreference(R.string.direct_rime_about_guide, R.string.direct_rime_about_guide_summary,
+                    R.drawable.ic_baseline_library_books_24) {
+                    open(Const.directRimeGuideUrl)
+                }
+                addPreference(R.string.faq, null, R.drawable.ic_baseline_help_outline_24) {
+                    open(Const.faqUrl)
+                }
+                addPreference(R.string.source_code, R.string.github_repo, R.drawable.ic_baseline_code_24) {
                     open(Const.sourceUrl)
                 }
-                addPreference(R.string.privacy_policy, R.string.direct_rime_about_privacy_summary) {
+                addPreference(R.string.privacy_policy, R.string.direct_rime_about_privacy_summary,
+                    R.drawable.ic_baseline_privacy_tip_24) {
                     open(Const.privacyPolicyUrl)
                 }
-                addPreference(R.string.license, Const.licenseSpdxId) { open(Const.licenseUrl) }
-                addPreference(R.string.open_source_licenses, R.string.licenses_of_third_party_libraries) {
+                addPreference(R.string.license, Const.licenseSpdxId, R.drawable.ic_baseline_info_24) { open(Const.licenseUrl) }
+                addPreference(R.string.open_source_licenses, R.string.licenses_of_third_party_libraries,
+                    R.drawable.ic_baseline_list_alt_24) {
                     navigateWithAnim(SettingsRoute.License)
                 }
-                addPreference(R.string.direct_rime_about_credits, R.string.direct_rime_about_credits_summary) {
+                addPreference(R.string.direct_rime_about_credits, R.string.direct_rime_about_credits_summary,
+                    R.drawable.ic_baseline_emoji_people_24) {
                     open(Const.githubRepo)
                 }
             }

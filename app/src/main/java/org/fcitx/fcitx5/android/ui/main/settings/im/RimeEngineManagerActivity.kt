@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import org.fcitx.directrime.Native
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.engine.*
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
@@ -144,7 +145,10 @@ class RimeEngineManagerActivity : SettingsUiActivity() {
                         assets.open("bundled/rime-sdk-manifest.json").bufferedReader().use {
                             BundledRimeSdkMetadata.parse(it.readText())
                         }
-                    }.getOrDefault(BundledRimeSdkMetadata())
+                    }.getOrDefault(BundledRimeSdkMetadata()).copy(
+                        librimeVersion = runCatching { Native.builtinVersion() }.getOrNull()
+                            ?.trim()?.takeIf { it.isNotEmpty() }
+                    )
                     Screen(repository.state(), directories,
                         RimeEnginePlugins.discover(this@RimeEngineManagerActivity), metadata)
                 }
@@ -763,6 +767,7 @@ class RimeEngineManagerActivity : SettingsUiActivity() {
 /** Provenance of the SDK packaged in this APK, independent of the selected runtime engine. */
 internal data class BundledRimeSdkMetadata(
     val commit: String? = null,
+    val librimeVersion: String? = null,
     val development: Boolean = false,
     val sourceTree: String? = null
 ) {
@@ -770,6 +775,9 @@ internal data class BundledRimeSdkMetadata(
 
     fun description(context: Context): String = buildString {
         val unknown = context.getString(R.string.rime_engine_metadata_unknown)
+        librimeVersion?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            append(context.getString(R.string.rime_engine_version_value, it)).append('\n')
+        }
         append(context.getString(
             if (development) R.string.rime_engine_sdk_base_commit else R.string.rime_engine_sdk_commit,
             commit?.take(12) ?: unknown

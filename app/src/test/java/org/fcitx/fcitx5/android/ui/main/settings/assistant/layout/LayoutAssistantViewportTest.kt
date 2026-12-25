@@ -52,7 +52,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w1000dp-h1000dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "w1000dp-h1000dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, AssistantSecretCryptoShadow::class, AssistantPanelClientShadow::class,
         AssistantPanelPendingStoreShadow::class])
 class LayoutAssistantViewportTest {

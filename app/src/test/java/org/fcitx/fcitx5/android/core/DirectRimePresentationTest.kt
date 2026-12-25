@@ -25,6 +25,8 @@ class DirectRimePresentationTest {
         highlighted: Int = 1,
         preview: String = "预览",
         tabsRevision: Long = 30,
+        selStartBytes: Int = 0,
+        selEndBytes: Int = 0,
     ) = Snapshot(
         generation,
         11,
@@ -46,6 +48,8 @@ class DirectRimePresentationTest {
         preview,
         labels,
         tabsRevision = tabsRevision,
+        selStartBytes = selStartBytes,
+        selEndBytes = selEndBytes,
     )
 
     @Test fun wanxiangSymbolModeSurvivesReuseAndInvalidatesIdenticalDisplay() {
@@ -117,6 +121,46 @@ class DirectRimePresentationTest {
         assertSame(FormattedText.Empty, newer.preedit)
         assertEquals(31, newer.tabs[0].tabTarget!!.context.version)
         assertFalse(panel.tabs.contentEquals(newer.tabs))
+    }
+
+    @Test fun separatesConfirmedActiveAndRemainingPreedit() {
+        val value = snapshot(preedit = "你😀nihao", cursorBytes = 12, selStartBytes = 7, selEndBytes = 9)
+        val panel = DirectRimePresentation.inputPanel(value, "No", false, true, "", "", 0).preedit
+        assertArrayEquals(arrayOf("你😀", "ni", "hao"), panel.strings)
+        assertArrayEquals(intArrayOf(TextFormatFlag.PreeditConfirmed.flag, TextFormatFlag.Underline.flag, TextFormatFlag.PreeditRemainder.flag), panel.flags)
+        assertEquals("你😀nihao", panel.toString())
+        assertEquals(8, panel.cursor)
+        assertArrayEquals(intArrayOf(TextFormatFlag.Underline.flag), DirectRimePresentation.clientPreedit(value, "ComposingText").flags)
+    }
+
+    @Test fun confirmedRegionGrowsOnlyWhenSelectionMovesForward() {
+        fun panel(text: String, start: Int, end: Int) = DirectRimePresentation.inputPanel(
+            snapshot(preedit = text, cursorBytes = text.toByteArray().size, selStartBytes = start, selEndBytes = end),
+            "No", false, true, "", "", 0,
+        ).preedit
+        val active = TextFormatFlag.Underline.flag
+        val confirmed = TextFormatFlag.PreeditConfirmed.flag
+        val remainder = TextFormatFlag.PreeditRemainder.flag
+        val initial = panel("nihaow", 0, 2)
+        assertArrayEquals(arrayOf("ni", "haow"), initial.strings)
+        assertArrayEquals(intArrayOf(active, remainder), initial.flags)
+        val partial = panel("你haow", 3, 6)
+        assertArrayEquals(arrayOf("你", "hao", "w"), partial.strings)
+        assertArrayEquals(intArrayOf(confirmed, active, remainder), partial.flags)
+        val next = panel("你好w", 6, 7)
+        assertArrayEquals(arrayOf("你好", "w"), next.strings)
+        assertArrayEquals(intArrayOf(confirmed, active), next.flags)
+        assertEquals(3, next.cursor)
+    }
+
+    @Test fun invalidOrEmptyPreeditSelectionsStayUnformatted() {
+        for ((start, end) in listOf(0 to 0, 2 to 5, 1 to 3, 1 to 99, -1 to 5, 5 to 1)) {
+            val value = snapshot(selStartBytes = start, selEndBytes = end)
+            val panel = DirectRimePresentation.inputPanel(value, "No", false, true, "", "", 0).preedit
+            // 2 to 5 starts inside the emoji; 1 to 3 ends inside it.
+            assertArrayEquals(arrayOf("a😀b"), panel.strings)
+            assertArrayEquals(intArrayOf(0), panel.flags)
+        }
     }
 
     @Test fun appliesDirectInputAndUnavailableAuxiliaryPolicies() {

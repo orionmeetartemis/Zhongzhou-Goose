@@ -7,9 +7,7 @@ import java.io.FileOutputStream
 /**
  * 软链接探测：崩溃报告只能写进应用私有目录，指向别处的链接会把堆栈写到外部存储。
  *
- * 不能直接 `import java.nio.file.Files`：minSdk 是 23，`java.nio.file` 要到 API 26，
- * 且 core library desugaring 用的 `desugar_jdk_libs` 不覆盖它（同 AtomicFileMove 的说明），
- * 低版本设备执行到这儿会 NoClassDefFoundError。因此反射取用；取不到就当不可用——
+ * 反射取用可避免加载类时绑定特定的 NIO 实现；取不到就当不可用——
  * Android/Linux 上 canonical 路径换算本来就会跟随链接，退回只比较 canonical 已经够拦。
  */
 private object SymbolicLinkProbe {

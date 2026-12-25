@@ -4,10 +4,12 @@ package org.fcitx.fcitx5.android.data.webdav
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
+import org.fcitx.fcitx5.android.utils.FilePathGuard
 import java.io.File
 
 /**
- * Mirrors the Rime `sync` directory against a WebDAV collection.
+ * Mirrors user dictionary snapshots under the Rime `sync` directory against a WebDAV collection.
  *
  * Both directions are supported: files that only exist on one side are copied over, files that
  * changed on one side since the last sync are copied over, and files that changed on both sides
@@ -15,7 +17,7 @@ import java.io.File
  * the user knows it happened.
  *
  * Deletions are never propagated: a file missing on one side is treated as "copy it back", which
- * matches how Rime's per-schema `.userdb.txt` snapshots are meant to accumulate.
+ * matches how Rime's per-dictionary `.userdb.tsv` snapshots are meant to accumulate.
  */
 class WebDavSyncEngine(
     private val config: WebDavConfig,
@@ -38,8 +40,7 @@ class WebDavSyncEngine(
     ): Outcome = withContext(Dispatchers.IO) {
         check(localDir.isDirectory) { "local sync directory does not exist" }
 
-        val local = localDir.walkTopDown()
-            .filter { it.isFile }
+        val local = RimeUserDictionaryFiles.syncSnapshots(localDir)
             .associate { file ->
                 file.relativeTo(localDir).invariantSeparatorsPath to LocalSnapshot(
                     file.length(),
@@ -47,10 +48,12 @@ class WebDavSyncEngine(
                     sha256Of(file)
                 )
             }
-        val remote = client.listFiles()
+        val remote = client.listSnapshots()
             .associate { entry -> entry.path to RemoteSnapshot(entry.size, entry.lastModified, entry.etag) }
 
-        val records = stateStore.load().toMutableMap()
+        val previousState = stateStore.load()
+        val records = previousState.files.filterKeys(RimeUserDictionaryFiles::isSyncSnapshotPath).toMutableMap()
+        var pendingMerge = previousState.pendingMerge
         // Rime rewrites the same snapshots with a fresh mtime on every dictionary sync; keep the
         // recorded metadata current for files whose content is unchanged so the fallback path
         // stays accurate, and report how many files were skipped for that reason.
@@ -116,10 +119,11 @@ class WebDavSyncEngine(
                             localSha256 = sha256Of(target)
                         )
                         downloaded++
+                        pendingMerge = true
                     }
                 }
             } catch (e: CancellationException) {
-                stateStore.save(records)
+                stateStore.save(WebDavSyncState(files = records, pendingMerge = pendingMerge))
                 throw e
             } catch (e: Exception) {
                 failures.add("$path: ${e.message ?: e.javaClass.simpleName}")
@@ -127,18 +131,14 @@ class WebDavSyncEngine(
             onProgress(index + 1, plan.size, path)
         }
 
-        stateStore.save(records)
+        stateStore.save(WebDavSyncState(files = records, pendingMerge = pendingMerge))
         Outcome(uploaded, downloaded, conflicts, failures, unchanged)
     }
 
     /** Resolve an item beneath the mirror root, rejecting traversal and symlink escapes. */
     private fun resolveLocalPath(path: String): File {
-        require(path.isNotBlank()) { "Empty sync path" }
-        val root = localDir.canonicalFile
-        val target = File(localDir, path).canonicalFile
-        val rootPrefix = root.path.trimEnd(File.separatorChar) + File.separator
-        require(target.path.startsWith(rootPrefix)) { "Unsafe sync path: $path" }
-        return target
+        require(RimeUserDictionaryFiles.isSyncSnapshotPath(path)) { "Invalid user dictionary snapshot path" }
+        return FilePathGuard.resolveWritePath(File(localDir, path), localDir)
     }
 
     private fun sha256Of(file: File): String? = runCatching {

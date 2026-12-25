@@ -65,6 +65,7 @@ class DirectRimeMaintenanceCoordinatorTest {
         var onPrepare: () -> Unit = {}
         var onRefresh: () -> Unit = {}
         var onComplete: () -> Unit = {}
+        var onLeave: () -> Unit = {}
         var onFailure: (Exception) -> Boolean = { false }
         val coordinator = DirectRimeMaintenanceCoordinator(this)
 
@@ -89,6 +90,11 @@ class DirectRimeMaintenanceCoordinatorTest {
             }
         }
         override fun leaveMaintenance() {
+            checkOwner()
+            assertTrue(checkNotNull(ownerJob).isActive)
+            assertTrue(maintenance)
+            assertFalse(gate.canProcess())
+            onLeave()
             leaves.incrementAndGet()
             maintenance = false
             gate.running(started)
@@ -211,6 +217,23 @@ class DirectRimeMaintenanceCoordinatorTest {
         fail("Original Throwable was not retained in the cause chain")
     }
 
+    @Test fun controlPlaneLeaseCoversOwnerRecoveryAndClosesAfterMaintenance() = exercise { fixture ->
+        val events = CopyOnWriteArrayList<String>()
+        fixture.onLeave = { events += "leave" }
+        val result = fixture.coordinator.run(
+            checkAdmission = { events += "admission" },
+            controlPlaneLease = {
+                events += "acquire"
+                AutoCloseable { events += "release" }
+            }
+        ) {
+            events += "operation"
+            42
+        }
+        assertEquals(42, result)
+        assertEquals(listOf("admission", "acquire", "operation", "leave", "release"), events)
+    }
+
     @Test fun ownerBarrierRejectsOldTicketsBeforeDispatchAndRestoresTheOpaqueBinding() = exercise { fixture ->
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -300,8 +323,12 @@ class DirectRimeMaintenanceCoordinatorTest {
             withTimeout(5_000) { checkNotNull(maintenance).join() }
             assertTrue(checkNotNull(maintenance).isCancelled)
             assertTrue(fixture.failures.single() is CancellationException)
-            assertEquals(listOf(true), fixture.ownerContextsActive.toList())
+            // The cancelled operation never runs. Both binding recovery and final
+            // deployment snapshot publication must run on an active native owner.
+            assertEquals(listOf(true, true), fixture.ownerContextsActive.toList())
+            assertEquals(1, fixture.leaves.get())
             assertEquals(1, fixture.begun.size)
+            assertEquals("leave:2", fixture.calls.last())
             assertTrue(fixture.messages.isEmpty())
             assertFalse(fixture.maintenance)
             assertTrue(fixture.gate.canProcess())
@@ -354,6 +381,37 @@ class DirectRimeMaintenanceCoordinatorTest {
             assertTrue(fixture.calls.indexOf("leave:2") < fixture.calls.indexOf("enter:3"))
             assertFalse(fixture.maintenance)
         } finally { release.countDown(); first.cancelAndJoin(); waiting?.cancelAndJoin() }
+    }
+
+    @Test fun maintenanceMutexAndInputGateStayClosedUntilOwnerPublicationFinishes() = exercise { fixture ->
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture.onLeave = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val first = async(Dispatchers.Default) { fixture.coordinator.run {} }
+        var second: Deferred<Unit>? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(fixture.maintenance)
+            assertFalse(fixture.gate.canProcess())
+            assertEquals(0, fixture.leaves.get())
+            second = async(start = CoroutineStart.UNDISPATCHED) { fixture.coordinator.run {} }
+            assertEquals(1, fixture.enters.get())
+            assertFalse(checkNotNull(second).isCompleted)
+            // Even cancellation of the caller during publication must not reopen
+            // the input gate or release the maintenance mutex prematurely.
+            first.cancel()
+            assertFalse(fixture.gate.canProcess())
+            assertEquals(1, fixture.enters.get())
+            release.countDown()
+            withTimeout(5_000) { first.join(); checkNotNull(second).await() }
+            assertTrue(first.isCancelled)
+            assertEquals(2, fixture.leaves.get())
+            assertTrue(fixture.calls.indexOf("leave:2") < fixture.calls.indexOf("enter:3"))
+            assertTrue(fixture.gate.canProcess())
+        } finally { release.countDown(); first.cancelAndJoin(); second?.cancelAndJoin() }
     }
 
     @Test fun currentInactiveMetadataWinsOverThePreviousActiveEditor() = exercise { fixture ->

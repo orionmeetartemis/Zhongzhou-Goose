@@ -39,7 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyEditorFormTest {
     private fun page(block: (Activity) -> Unit) {
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -65,6 +65,13 @@ class KeyEditorFormTest {
         return (form.view as ViewGroup).descendants.filterIsInstance<Spinner>().single {
             it.adapter?.count == StickyModifier.entries.size && it.adapter.getItem(0) is StickyModifier
         }
+    }
+
+    @Test fun mainLetterAloneCanBeSavedFromTheKeyEditor() = page { activity ->
+        val form = KeyEditorForm(activity, options(mapOf("type" to "AlphabetKey", "main" to "q")))
+        val saved = requireNotNull(form.validatedDraft(false))
+        assertEquals("q", saved["main"])
+        assertFalse(saved.containsKey("alt"))
     }
 
     @Test fun fullFormShowsAllSectionsAndEveryEventHasItsOwnInlineEditButton() = page { activity ->

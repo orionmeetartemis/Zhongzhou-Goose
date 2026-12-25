@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class InputViewTaskDispatcherTest {
     private class Service : LifecycleOwner {

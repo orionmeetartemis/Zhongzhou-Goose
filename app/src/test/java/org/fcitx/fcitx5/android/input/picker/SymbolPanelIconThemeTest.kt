@@ -21,7 +21,6 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyView
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyView
-import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
@@ -33,7 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SymbolPanelIconThemeTest {
     private val icons = IconTheme(
         name = "Symbol panel test",
@@ -104,7 +103,7 @@ class SymbolPanelIconThemeTest {
             backspace.onRepeatListener!!.invoke(backspace)
             val source = KeyActionListener.Source.Keyboard
             val delete = KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_BackSpace))
-            assertEquals(listOf(KeyAction.LayoutSwitchAction(TextKeyboard.Name) to source,
+            assertEquals(listOf(KeyAction.ClosePickerAction to source,
                 delete to source, delete to source), actions)
         }
     }

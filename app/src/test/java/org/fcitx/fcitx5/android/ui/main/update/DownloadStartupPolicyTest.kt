@@ -14,11 +14,13 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class DownloadStartupPolicyTest {
-    @Test fun legacyPlatformsLoadTheWorkerButUseTheirExistingDownloadManagerRoute() = runBlocking {
+    @Test fun invalidModernRequestsFailWithAUserReadableError() = runBlocking {
         val worker = TestListenableWorkerBuilder.from(RuntimeEnvironment.getApplication(), HostsDownloadWorker::class.java).build()
-        assertEquals(ListenableWorker.Result.failure(), worker.doWork())
+        val result = worker.doWork()
+        assertTrue(result is ListenableWorker.Result.Failure)
+        assertFalse(result.outputData.getString(HostsDownloadWorker.ERROR).isNullOrBlank())
     }
     @Test fun theMergedManifestDoesNotInitializeWorkManagerOnImeStartup() {
         val document = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()

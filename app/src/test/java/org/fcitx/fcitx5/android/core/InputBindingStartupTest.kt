@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** Real owner queue, binding, ticket and delivery code; only the JNI boundary is simulated. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class InputBindingStartupTest {
     private lateinit var backend: DirectRimeBackend

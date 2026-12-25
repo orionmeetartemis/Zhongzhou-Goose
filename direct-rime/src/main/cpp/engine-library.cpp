@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "engine-library.h"
+#include "rime-extensions.h"
 
 #include <android/dlext.h>
 #include <dlfcn.h>
@@ -229,8 +230,11 @@ EngineLibraryInfo validate(RimeApi* api) {
     capability(RIME_API_AVAILABLE(api, user_config_open) && RIME_API_AVAILABLE(api, config_set_bool),
                "user-config");
     capability(RIME_API_AVAILABLE(api, find_module), "modules");
-    capability(RIME_API_AVAILABLE(api, get_input_tabs) && RIME_API_AVAILABLE(api, free_input_tabs) &&
-                   RIME_API_AVAILABLE(api, select_tab) && RIME_API_AVAILABLE(api, clear_tabs), "input-tabs");
+    const auto tabs = legacyTabs(api);
+    capability(tabs.read && tabs.free && tabs.select && tabs.clear, "input-tabs");
+#ifdef RIME_EVO_CODE_CHOICES
+    capability(evoExtensions(api), "evo-extensions");
+#endif
     return result;
 }
 

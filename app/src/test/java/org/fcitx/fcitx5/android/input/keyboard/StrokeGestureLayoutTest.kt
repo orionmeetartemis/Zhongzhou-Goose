@@ -34,7 +34,7 @@ import splitties.dimensions.dp
 
 /** Real BaseKeyboard binding/dispatch; no manually granted strokeStartEnabled flag. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class StrokeGestureLayoutTest {
     private fun tap(code: String) = MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx(code)))))
     private fun digit(code: String, letters: String = code) = MacroKey(

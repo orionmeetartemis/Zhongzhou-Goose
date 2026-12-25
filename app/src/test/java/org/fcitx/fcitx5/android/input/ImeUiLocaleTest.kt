@@ -24,7 +24,7 @@ import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [23, 35],
+    sdk = [30, 35],
     qualifiers = "en-rUS-w393dp-h851dp-xhdpi",
     application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class]

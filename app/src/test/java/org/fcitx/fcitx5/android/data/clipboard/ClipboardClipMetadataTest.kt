@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * 丢了标记，原本被系统隐藏的验证码/密码会对所有剪贴板监听应用可见。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class ClipboardClipMetadataTest {
 
     @Test

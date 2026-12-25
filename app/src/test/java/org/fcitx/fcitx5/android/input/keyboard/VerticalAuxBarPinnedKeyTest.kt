@@ -36,7 +36,7 @@ import org.robolectric.util.ReflectionHelpers
 import splitties.dimensions.dp
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class VerticalAuxBarPinnedKeyTest {
     private fun withKeyboard(
         position: AuxBarPosition = AuxBarPosition.Left,
@@ -137,6 +137,37 @@ class VerticalAuxBarPinnedKeyTest {
             val rect = Rect(0, 0, item.width, item.height)
             keyboard.offsetDescendantRectToMyCoords(item, rect)
             assertTrue(rect.top >= rv.top && rect.bottom <= fixed.top)
+        }
+    }
+
+    @Test fun codeChoiceSidebarScrollsIdleSymbolsAndLeavesTheBottomRowFullWidth() {
+        val symbols = "，。？！、；：…（）「」".map { SymbolKey(it.toString()) }
+        withKeyboard(
+            keys = { symbols },
+            config = { AuxBarConfig(AuxBarPosition.Left, 15f, codeChoiceFullWidthBottomRow = true) }
+        ) { keyboard ->
+            layout(keyboard, 400)
+            val rows = ReflectionHelpers.getField<List<View>>(keyboard, "keyRows")
+            val rv = recycler(keyboard)
+            assertTrue(rv.adapter is AuxBarKeyAdapter)
+            assertEquals(symbols.size, rv.adapter?.itemCount)
+            assertTrue(rv.canScrollVertically(1))
+            assertEquals(75, rows.first().left)
+            assertEquals(0, rows.last().left)
+            assertEquals(500, rows.last().width)
+            val sidebar = ReflectionHelpers.getField<View>(keyboard, "auxBarInnerContainer")
+            assertEquals(rows.last().top, sidebar.bottom)
+
+            keyboard.updateStrokeFilter(StrokeFilterState(), hasPreedit = true)
+            keyboard.updateAuxBarActions(listOf(AuxBarAction(0, "mang")))
+            layout(keyboard, 400)
+            assertTrue(rv.adapter is AuxBarAdapter)
+            assertEquals(1, rv.adapter?.itemCount)
+
+            keyboard.updateStrokeFilter(StrokeFilterState(), hasPreedit = false)
+            layout(keyboard, 400)
+            assertTrue(rv.adapter is AuxBarKeyAdapter)
+            assertEquals(symbols.size, rv.adapter?.itemCount)
         }
     }
 

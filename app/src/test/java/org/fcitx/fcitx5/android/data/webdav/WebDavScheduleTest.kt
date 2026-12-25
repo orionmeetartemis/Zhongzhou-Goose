@@ -4,6 +4,7 @@ package org.fcitx.fcitx5.android.data.webdav
 import java.util.Calendar
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WebDavScheduleTest {
@@ -43,5 +44,23 @@ class WebDavScheduleTest {
         assertEquals(false, schedule.enabled)
         assertEquals(WebDavSchedule.Mode.INTERVAL, schedule.mode)
         assertEquals(WebDavSchedule.DEFAULT_INTERVAL_MINUTES, schedule.normalizedIntervalMinutes)
+    }
+
+    @Test
+    fun changingAUsableTargetDoesNotRecreateThePeriodicRequest() {
+        val schedule = WebDavSchedule(enabled = true, intervalMinutes = 90)
+        val previous = WebDavConfig("https://old.example/dav/", "rime", "a", "secret")
+        val updated = WebDavConfig("https://new.example/dav/", "rime", "b", "secret")
+        assertNull(scheduleAfterConfigChange(schedule, previous, updated))
+    }
+
+    @Test
+    fun addingOrRemovingAUsableTargetOnlyTogglesAnExistingSchedule() {
+        val schedule = WebDavSchedule(enabled = true, intervalMinutes = 90)
+        val valid = WebDavConfig("https://example.com/dav/", "rime", "", "")
+        val invalid = WebDavConfig("", "rime", "", "")
+        assertEquals(schedule.copy(enabled = true), scheduleAfterConfigChange(schedule, null, valid))
+        assertEquals(schedule.copy(enabled = false), scheduleAfterConfigChange(schedule, valid, invalid))
+        assertNull(scheduleAfterConfigChange(schedule.copy(enabled = false), null, valid))
     }
 }

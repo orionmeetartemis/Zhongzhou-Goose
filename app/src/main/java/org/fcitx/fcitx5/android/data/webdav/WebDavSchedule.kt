@@ -42,3 +42,15 @@ data class WebDavSchedule(
         }
     }
 }
+
+/** Keep an existing periodic request and next-run time when editing a usable destination. */
+internal fun scheduleAfterConfigChange(
+    schedule: WebDavSchedule,
+    previous: WebDavConfig?,
+    updated: WebDavConfig
+): WebDavSchedule? {
+    if (!schedule.enabled) return null
+    val wasUsable = previous?.isValid() == true
+    val isUsable = updated.isValid()
+    return if (wasUsable == isUsable) null else schedule.copy(enabled = isUsable)
+}

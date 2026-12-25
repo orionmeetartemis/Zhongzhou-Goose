@@ -325,7 +325,7 @@ class MacroAndPipelinePerfTest {
                     }
                     TextKeyboard.clearCachedKeyDefLayouts()
                     descendants(checkNotNull(inputView)).filterIsInstance<TextKeyboard>().forEach { it.refreshStyle() }
-                    TextKeyboard.clearCapsStateOnAll()
+                    TextKeyboard.syncCapsStateOnAll(TextKeyboard.CapsState.None)
                     field.setText("")
                     imm.restartInput(field)
                 }
@@ -459,7 +459,7 @@ class MacroAndPipelinePerfTest {
         onMain {
             TextKeyboard.clearCachedKeyDefLayouts()
             descendants(checkNotNull(inputView)).filterIsInstance<TextKeyboard>().forEach { it.refreshStyle() }
-            TextKeyboard.clearCapsStateOnAll()
+            TextKeyboard.syncCapsStateOnAll(TextKeyboard.CapsState.None)
             field.setText("")
             imm.restartInput(field)
         }

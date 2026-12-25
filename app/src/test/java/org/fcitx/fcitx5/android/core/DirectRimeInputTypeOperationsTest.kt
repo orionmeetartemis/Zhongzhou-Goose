@@ -17,6 +17,7 @@ class DirectRimeInputTypeOperationsTest {
         override var maintenance = false
         override var evo = true
         override var generation = 7L
+        override var configurationRevision = 1L
         override var profile = "default"
         override var engineIdentity = "evo"
         var refreshed = 0
@@ -95,8 +96,11 @@ class DirectRimeInputTypeOperationsTest {
         owner.engineIdentity = "other"
         assertTrue(runCatching { operations.select(request) { } }.isFailure)
         owner.engineIdentity = "evo"
-        owner.maintenance = true
+        owner.configurationRevision++
         assertTrue(runCatching { operations.select(request) { } }.isFailure)
+        owner.maintenance = true
+        val maintenanceRequest = command(RawConfig(arrayOf(operations.workspaceTarget())))
+        assertTrue(runCatching { operations.select(maintenanceRequest) { } }.isFailure)
         owner.maintenance = false
         assertEquals(0, selections)
         assertTrue(!File(owner.user, "test.custom.yaml").exists())

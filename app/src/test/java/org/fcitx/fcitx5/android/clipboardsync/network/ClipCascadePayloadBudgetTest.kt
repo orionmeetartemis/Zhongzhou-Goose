@@ -18,7 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class ClipCascadePayloadBudgetTest {
     private val budget = ClipCascadePayloadBudget(1024, 256, 128, 4096)
     private val key = ByteArray(32) { it.toByte() }

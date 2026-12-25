@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "rime-extensions.h"
 #include "io-trace.h"
 #include <cstring>
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <rime_levers_api.h>
 #include <stdexcept>
@@ -577,7 +579,8 @@ bool Snapshot::canReusePresentation(const Snapshot& previous) const {
         strokeSequence == previous.strokeSequence && strokeAvailable == previous.strokeAvailable &&
         strokeTruncated == previous.strokeTruncated && strokeEpoch == previous.strokeEpoch &&
         ascii == previous.ascii && page == previous.page && lastPage == previous.lastPage &&
-        cursor == previous.cursor && highlighted == previous.highlighted &&
+        cursor == previous.cursor && selStart == previous.selStart && selEnd == previous.selEnd &&
+        highlighted == previous.highlighted &&
         preedit == previous.preedit && schema == previous.schema && schemaName == previous.schemaName &&
         preview == previous.preview && candidates == previous.candidates && comments == previous.comments &&
         tabs == previous.tabs && labels == previous.labels;
@@ -628,7 +631,8 @@ void Engine::owner() const {
 void Engine::notification(void* context, RimeSessionId, const char* type, const char* value) {
     // librime can call this from its maintenance thread. Do not touch JNI/session state.
     auto* engine = static_cast<Engine*>(context);
-    if (std::strcmp(type, "schema") == 0 || std::strcmp(type, "option") == 0)
+    if (std::strcmp(type, "schema") == 0 || std::strcmp(type, "option") == 0 ||
+        std::strcmp(type, "setting") == 0)
         ++engine->optionsRevision_;
     if (std::strcmp(type, "option") == 0) {
         // The notification is emitted before Switcher writes the shared user ConfigData.
@@ -650,19 +654,13 @@ void Engine::notification(void* context, RimeSessionId, const char* type, const 
         const bool failure = std::strcmp(value, "failure") == 0;
         const bool success = std::strcmp(value, "success") == 0;
         const bool start = std::strcmp(value, "start") == 0;
-        if (failure || success || start) engine->deployFailed_.store(failure);
-        if (engine->syncResult_.load() != SyncResult::Idle) {
-            if (failure) {
-                engine->syncResult_.store(SyncResult::Failed);
-            } else if (success) {
-                auto expected = SyncResult::Waiting;
-                engine->syncResult_.compare_exchange_strong(expected, SyncResult::Succeeded);
-            } else if (start) {
-                // A subsequent batch needs its own terminal notification, but
-                // an earlier failure remains sticky for this whole operation.
-                auto expected = SyncResult::Succeeded;
-                engine->syncResult_.compare_exchange_strong(expected, SyncResult::Waiting);
-            }
+        if (failure || success || start) {
+            auto current = engine->maintenanceResult_.load();
+            const auto next = failure ? MaintenanceResult::Failed
+                : success ? MaintenanceResult::Succeeded : MaintenanceResult::Running;
+            while (current != MaintenanceResult::Idle && current != MaintenanceResult::Failed &&
+                !engine->maintenanceResult_.compare_exchange_weak(current, next)) {}
+            if (current == MaintenanceResult::Idle) engine->deployFailed_.store(failure);
         }
     }
 }
@@ -681,28 +679,16 @@ void Engine::start(const std::string& shared, const std::string& user,
     }
 }
 void Engine::initialize(bool fullCheck) {
+    deployedSchemaEntries_.reset();
     clearStroke();
     strokeSuppressedReleases_.clear();
     strokeDictionary_.load((std::filesystem::path(shared_) / "stroke-filter.tsv").string());
     inputTypePreferences_.clear(); // Deployment/profile changes invalidate compiled selections.
     clearSaveOptionTracking();
+    clearCodeChoices();
     invalidateStatusCache();
     deployFailed_.store(false);
     deployDegraded_.store(false);
-    if (fullCheck) {
-        // Rime's compiler compares source mtimes with one-second resolution.
-        // Explicit redeploy must also rebuild edits copied with unchanged times.
-        // Invalidate only generated YAML with a corresponding source; retain
-        // compiled-only schemes, dictionary/model binaries and all user DBs.
-        namespace fs = std::filesystem;
-        const auto build = fs::path(user_) / "build";
-        if (fs::is_directory(build)) for (const auto& entry : fs::directory_iterator(build)) {
-            if (entry.path().extension() != ".yaml" || !entry.is_regular_file()) continue;
-            const auto name = entry.path().filename();
-            if (fs::is_regular_file(fs::path(user_) / name) || fs::is_regular_file(fs::path(shared_) / name))
-                fs::remove(entry.path()); // Unlink a symlink, never follow it to delete its target.
-        }
-    }
     RimeTraits traits{}; RIME_STRUCT_INIT(RimeTraits, traits);
     traits.shared_data_dir = shared_.c_str(); traits.user_data_dir = user_.c_str();
     traits.app_name = "rime.direct-android"; traits.distribution_name = "中州鹅";
@@ -723,18 +709,69 @@ void Engine::initialize(bool fullCheck) {
     saveOptionsLoaded_ = false; // a deployment can change switcher/save_options
     api_->set_notification_handler(notification, this);
     { Trace maintenance("rime.direct.startup_maintenance");
+      maintenanceResult_.store(MaintenanceResult::Requested);
+      ScopeExit reset([&] { maintenanceResult_.store(MaintenanceResult::Idle); });
       const bool launched = api_->start_maintenance(fullCheck);
       api_->join_maintenance_thread();
-      // A forced check returning false failed before the deploy thread started
-      // (e.g. installation_update), so no failure notification will arrive.
-      if (fullCheck && !launched) deployFailed_.store(true); }
+      const auto result = maintenanceResult_.load();
+      bool failed = result == MaintenanceResult::Failed || (fullCheck && !launched);
+#ifdef RIME_EVO_CODE_CHOICES
+      if (evoExtensions(api_) && launched) failed = result != MaintenanceResult::Succeeded;
+#endif
+      deployFailed_.store(failed);
+    // A workspace deployment compiles the enabled schemas. The resource manager also
+    // needs the real, reconciled declarations of inactive schemas sharing a build
+    // resource name. Compile their configurations with Rime's own compiler, without
+    // selecting those schemas or building their dictionaries. Never do this on a
+    // no-work startup, a settings page visit or a user dictionary sync.
+    if (result == MaintenanceResult::Succeeded && RIME_API_AVAILABLE(api_, deploy_config_file)) {
+        Trace supplementary("rime.direct.inactive_schema_configs");
+        namespace fs = std::filesystem;
+        std::set<std::string> files;
+        for (const auto& directory : {shared_, user_}) {
+            std::error_code ec;
+            for (fs::directory_iterator it(fs::path(directory), ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                std::error_code typeError;
+                if (!it->is_regular_file(typeError)) continue;
+                const auto name = it->path().filename().string();
+                constexpr std::string_view suffix = ".schema.yaml";
+                if (name.size() > suffix.size() &&
+                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+                    files.insert(name);
+            }
+        }
+        // The joined workspace deployment has already checked these configs.
+        // Only its actual successful schema IDs are authoritative; never guess
+        // from enabled IDs, output mtimes or existing compiled files.
+#ifdef RIME_SCHEMA_PREWARM
+        if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
+            RIME_API_AVAILABLE(api_, free_deployment_result)) {
+            RimeDeploymentResult deployment{};
+            if (api_->get_deployment_result(&deployment)) {
+                ScopeExit cleanup([&] { api_->free_deployment_result(&deployment); });
+                if (deployment.success) {
+                    for (size_t i = 0; i < deployment.successful_schemas.size; ++i)
+                        files.erase(safe(deployment.successful_schemas.list[i]) + ".schema.yaml");
+                }
+            }
+        }
+#endif
+        // Older engines without a deployment result retain the previous
+        // incremental configuration-check path for all candidates.
+        for (const auto& name : files)
+            api_->deploy_config_file(name.c_str(), "schema/version");
+    }
+    }
 }
 void Engine::stop() {
     owner();
+    deployedSchemaEntries_.reset();
     clearStroke();
     strokeSuppressedReleases_.clear();
     inputTypePreferences_.clear();
     clearSaveOptionTracking();
+    clearCodeChoices();
     invalidateStatusCache();
     if (!started_) return;
     api_->join_maintenance_thread();
@@ -763,7 +800,8 @@ void Engine::clearSession() {
     if (!alreadyPrivate) api_->set_option(session_, "private_mode", true);
     api_->set_option(session_, "_no_learning", true);
     api_->clear_composition(session_);
-    if (RIME_API_AVAILABLE(api_, clear_tabs)) api_->clear_tabs(session_);
+    if (auto clear = legacyTabs(api_).clear) clear(session_);
+    clearCodeChoices();
     RimeCommit commit{}; RIME_STRUCT_INIT(RimeCommit, commit);
     if (api_->get_commit(session_, &commit)) {
         ScopeExit cleanup([&] { api_->free_commit(&commit); });
@@ -794,6 +832,7 @@ void Engine::bindSession(bool noLearning, bool reuse, bool resetAscii) {
     api_->set_option(session_, "_no_learning", noLearning);
     sessionNoLearning_ = noLearning;
     api_->set_property(session_, "client_app", sessionProgram_.c_str());
+    prepareCodeChoices();
     applyInputTypePreference();
     if (resetAscii && api_->get_option(session_, "ascii_mode")) {
         // Sensitive sessions keep their reset session-local; never persist their options.
@@ -913,23 +952,25 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         return snapshot(generation);
     }
     const auto inputStatistics = captureInputStatistics(statistics);
+    const bool editAction = action == 14 || action == 15;
     if (!strokeSequence_.empty() && !strokeRootMatches()) {
         clearStroke();
-        return snapshot(generation, true, inputStatistics);
+        return snapshot(generation, !editAction, inputStatistics);
     }
     const bool filtered = !strokeSequence_.empty();
-    const bool candidateAction = action == 1 || action == 5 || action == 11 || action == 12 || action == 14 || action == 15;
+    const bool candidateAction = action == 1 || action == 5 || action == 11 || action == 12 || editAction;
     std::optional<size_t> mapped;
     if (filtered && candidateAction) {
         mapped = strokeTarget(index, action == 1 || action == 5 || action == 14);
-        if (!mapped) return snapshot(generation, true, inputStatistics);
+        if (!mapped) return snapshot(generation, !editAction, inputStatistics);
     }
     // Read/expand, page navigation and stroke edits keep the same root composition.
     if (!candidateAction && action != 2 && action != 13 && action != 16 && action != 17 && !(filtered && action == 10))
         clearStroke();
+    bool handled = true;
     { CoreTrace core("rime.direct.action_core", timing_);
       switch (action) {
-    case 0: api_->clear_composition(session_); break;
+    case 0: api_->clear_composition(session_); clearCodeChoices(); break;
     case 1: case 11:
         if (filtered) {
             if (RIME_API_AVAILABLE(api_, select_candidate)) {
@@ -948,12 +989,16 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         else if (RIME_API_AVAILABLE(api_, change_page)) api_->change_page(session_, index < 0);
         break;
     case 3:
-        api_->set_option(session_, "ascii_mode", false);
-        if (api_->select_schema(session_, value.c_str())) applyInputTypePreference();
+        handled = api_->select_schema(session_, value.c_str());
+        if (handled) {
+            api_->set_option(session_, "ascii_mode", false);
+            clearCodeChoices();
+            prepareCodeChoices();
+            applyInputTypePreference();
+        }
         break;
     case 4:
-        if (index >= 0 && static_cast<size_t>(index) < tabs_.size() && RIME_API_AVAILABLE(api_, select_tab))
-            api_->select_tab(session_, 0, tabs_[index].label.c_str(), tabs_[index].span);
+        handled = selectCodeChoice(index);
         break;
     case 5: case 12:
         if (filtered) {
@@ -969,7 +1014,10 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         }
         break;
     case 6: setOption("ascii_mode", !api_->get_option(session_, "ascii_mode")); break;
-    case 7: if (RIME_API_AVAILABLE(api_, clear_tabs)) api_->clear_tabs(session_); break;
+    case 7:
+        if (auto clear = legacyTabs(api_).clear) handled = clear(session_);
+        else handled = false;
+        break;
     case 8:
         if (value != "_no_learning" && (value != "private_mode" || !sessionNoLearning_)) {
             setOption(value, index != 0);
@@ -982,12 +1030,21 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         break;
     case 13: break; // Read current output without moving the caret or recomposing.
     case 14: case 15: {
-        // Always map BEFORE highlighting; the public menu has its own page/highlight afterwards.
-        std::istringstream parsed(value);
-        int sym = 0, mask = 0;
-        if (index < 0 || !(parsed >> sym >> mask) || sym <= 0) break;
+        if (index < 0) { handled = false; break; }
+        // A filtered index refers to the frontend's page. Resolve it to a global Rime index.
         const auto target = filtered ? *mapped : static_cast<size_t>(index);
         const bool pageLocal = !filtered && action == 14;
+#ifdef RIME_CANDIDATE_EDIT_ACTIONS
+        if (evoExtensions(api_)) {
+            handled = candidateEditAvailable() && api_->edit_candidate(session_, target, pageLocal, value.c_str());
+            if (handled) clearStroke();
+            break;
+        }
+#endif
+        // Legacy schema bindings act on the highlighted candidate.
+        std::istringstream parsed(value);
+        int sym = 0, mask = 0;
+        if (!(parsed >> sym >> mask) || sym <= 0) break;
         if (pageLocal) {
             if (!RIME_API_AVAILABLE(api_, highlight_candidate_on_current_page)) break;
             clearStroke();
@@ -1024,7 +1081,9 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
     default: throw std::invalid_argument("unknown direct Rime action");
       } }
     flushNotifiedSaveOptions();
-    return snapshot(generation, action != 13, inputStatistics);
+    const auto refresh = action == 13 ? ChoiceRefresh::Display
+        : action == 4 && handled ? ChoiceRefresh::Replacement : ChoiceRefresh::Context;
+    return snapshot(generation, action != 13 && handled, inputStatistics, refresh);
 }
 int64_t Engine::captureInputStatistics(bool requested) const {
     if (!requested || sessionNoLearning_ || !RIME_API_AVAILABLE(api_, get_input)) return -1;
@@ -1124,12 +1183,13 @@ void Engine::readStatus(Snapshot& result) {
         }
     }
 }
-Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatistics) {
+Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatistics, ChoiceRefresh refresh) {
     Trace trace("rime.direct.snapshot");
     Snapshot s; s.generation = generation; s.revision = revision_; s.handled = handled; s.gate = gate(generation);
     if (s.gate == Stale) return s;
     s.revision = ++revision_;
     if (s.gate != Ready) {
+        clearCodeChoices();
         invalidateStatusCache();
         if (strokeRoot_ || !strokeSequence_.empty() || strokeAvailable_) clearStroke();
         s.strokeEpoch = strokeEpoch_;
@@ -1159,6 +1219,8 @@ Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatist
         menuSelectKeys = safe(context.menu.select_keys);
         ScopeExit cleanup([&] { api_->free_context(&context); });
         s.preedit = safe(context.composition.preedit); s.cursor = context.composition.cursor_pos;
+        s.selStart = context.composition.sel_start;
+        s.selEnd = context.composition.sel_end;
         s.highlighted = context.menu.highlighted_candidate_index;
         s.preview = safe(context.commit_text_preview);
         s.page = context.menu.page_no; s.lastPage = context.menu.is_last_page;
@@ -1176,15 +1238,18 @@ Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatist
       } }
     std::vector<Tab> nextTabs;
     { TimedTrace tabsTrace("rime.direct.read_input_tabs", timing_[4]);
-      if (RIME_API_AVAILABLE(api_, get_input_tabs) && RIME_API_AVAILABLE(api_, free_input_tabs)) {
+      if (readCodeChoices(s, nextTabs, refresh)) {
+          for (const auto& tab : nextTabs)
+              s.tabs.push_back(codeChoiceReadable_ && !tab.alias.empty() ? tab.alias : tab.label);
+      } else if (const auto legacy = legacyTabs(api_); legacy.read && legacy.free) {
           char** labels = nullptr; size_t* spans = nullptr; int* sources = nullptr; size_t count = 0;
-          if (api_->get_input_tabs(session_, 0, &labels, &spans, &sources, &count)) {
-              ScopeExit cleanup([&] { api_->free_input_tabs(labels, spans, sources, count); });
+          if (legacy.read(session_, 0, &labels, &spans, &sources, &count)) {
+              ScopeExit cleanup([&] { legacy.free(labels, spans, sources, count); });
               std::u16string decoded;
               for (size_t i = 0; i < count; ++i) {
                   auto label = safe(labels[i]);
                   if (label.empty() || !utf16(label, decoded)) continue;
-                  nextTabs.push_back({label, spans[i]}); s.tabs.push_back(label);
+                  nextTabs.push_back({label, spans[i], 0, 0, {}}); s.tabs.push_back(label);
               }
             }
       } }
@@ -1340,40 +1405,91 @@ bool Engine::deploymentUsable() {
     return nonEmptyResource(compiledPrism);
 }
 void Engine::acceptUsableDeployment() {
-    if (!deployFailed_.load() || !deploymentUsable()) return;
+    if (!deployFailed_.load()) return;
+#if defined(RIME_SCHEMA_PREWARM) && defined(RIME_DEPLOYMENT_FAILURE_SCOPE)
+    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
+        RIME_API_AVAILABLE(api_, free_deployment_result) &&
+        RIME_API_AVAILABLE(api_, deployment_has_other_failure) &&
+        RIME_API_AVAILABLE(api_, get_initial_schema)) {
+        if (api_->deployment_has_other_failure()) return;
+        RimeDeploymentResult result{};
+        if (!api_->get_deployment_result(&result)) return;
+        ScopeExit cleanup([&] { api_->free_deployment_result(&result); });
+        char schema[1024]{};
+        if (result.success || !result.failed_schemas.size ||
+            !api_->get_initial_schema(schema, sizeof(schema))) return;
+        const auto contains = [&](const RimeStringList& list) {
+            for (size_t i = 0; i < list.size; ++i)
+                if (safe(list.list[i]) == schema) return true;
+            return false;
+        };
+        if (!contains(result.schema_ids) || !contains(result.successful_schemas) ||
+            contains(result.failed_schemas)) return;
+        deployFailed_.store(false);
+        deployDegraded_.store(true);
+        return;
+    }
+#endif
+    if (!deploymentUsable()) return;
     // Keep the engine: a single failed dictionary unit must not make an otherwise usable
     // plan unusable. The warning state is queryable by the frontend for its UI.
     deployFailed_.store(false);
     deployDegraded_.store(true);
 }
 std::vector<std::string> Engine::schemas() {
-    owner();
+    const auto entries = schemaEntries();
     std::vector<std::string> result;
-    if (!started_ || api_->is_maintenance_mode()) return result;
-    RimeSchemaList list{};
-    if (api_->get_schema_list(&list)) {
-        ScopeExit cleanup([&] { api_->free_schema_list(&list); });
-        for (size_t i = 0; i < list.size; ++i) result.push_back(safe(list.list[i].schema_id));
-    }
+    result.reserve(entries.size() / 2);
+    for (size_t i = 0; i < entries.size(); i += 2) result.push_back(entries[i]);
     return result;
 }
 
 std::vector<std::string> Engine::schemaEntries() {
     owner();
-    std::vector<std::string> result;
-    if (!started_ || api_->is_maintenance_mode()) return result;
+    if (!started_ || api_->is_maintenance_mode()) return {};
+    if (deployedSchemaEntries_) return *deployedSchemaEntries_;
     RimeSchemaList list{};
-    if (api_->get_schema_list(&list)) {
-        ScopeExit cleanup([&] { api_->free_schema_list(&list); });
-        for (size_t i = 0; i < list.size; ++i) {
-            result.push_back(safe(list.list[i].schema_id));
-            result.push_back(safe(list.list[i].name));
-        }
+    if (!api_->get_schema_list(&list)) return {};  // failed reads are retryable
+    ScopeExit cleanup([&] { api_->free_schema_list(&list); });
+    std::vector<std::string> result;
+    result.reserve(list.size * 2);
+    for (size_t i = 0; i < list.size; ++i) {
+        result.push_back(safe(list.list[i].schema_id));
+        result.push_back(safe(list.list[i].name));
     }
+    deployedSchemaEntries_ = result;
     return result;
 }
-std::vector<std::string> Engine::prewarmAssets() {
+
+bool Engine::hasDeployedSchema(const std::string& schema) {
+    // The Kotlin backend already called schemaEntries() at the end of deployment.
+    // Also support standalone callers that haven't enumerated the list yet.
+    if (!deployedSchemaEntries_) schemaEntries();
+    if (!deployedSchemaEntries_) return false;
+    const auto& entries = *deployedSchemaEntries_;
+    for (size_t i = 0; i < entries.size(); i += 2)
+        if (entries[i] == schema) return true;
+    return false;
+}
+std::vector<std::string> Engine::prewarmAssets(Bool (*cancelled)(void*), void* userdata) {
     owner();
+    if (cancelled && cancelled(userdata)) return {};
+#ifdef RIME_EVO_INTERRUPTIBLE_PREWARM
+    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, prewarm_schema_interruptible) &&
+        RIME_API_AVAILABLE(api_, free_string_list)) {
+        if (!started_ || api_->is_maintenance_mode() || deployFailed_.load()) return {};
+        RimeStringList paths{};
+        const auto schema = currentSchema();
+        if (!api_->prewarm_schema_interruptible(schema.empty() ? nullptr : schema.c_str(),
+                                                &paths, True, cancelled, userdata)) return {};
+        ScopeExit cleanup([&] { api_->free_string_list(&paths); });
+        std::vector<std::string> result;
+        for (size_t i = 0; i < paths.size; ++i) result.push_back(safe(paths.list[i]));
+        return result;
+    }
+#endif
+    (void)userdata;
+
     std::vector<std::string> result;
     if (gate(generation_) != Ready) return result;
     char schema[1024]{};
@@ -1525,6 +1641,13 @@ std::vector<std::string> Engine::options() {
     return result;
 }
 void Engine::setOption(const std::string& option, bool value) {
+#ifdef RIME_SCHEMA_SWITCH_SELECTION
+    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, select_switch)) {
+        if (!api_->select_switch(session_, option.c_str(), value))
+            api_->set_option(session_, option.c_str(), value);
+        return;
+    }
+#endif
     api_->set_option(session_, option.c_str(), value);
     if (saveableOption(option)) rememberOption(option, value);
 }
@@ -1707,6 +1830,19 @@ std::string Engine::schemaSelection() {
         ScopeExit selectedCleanup([&] { api->schema_list_destroy(&selected); });
         for (size_t i = 0; i < selected.size; ++i) selectedIds.push_back(safe(selected.list[i].schema_id));
     }
+    // Only report failures attributed to specific schemas by this EVO deployment.
+    std::set<std::string> failed;
+#if defined(RIME_SCHEMA_PREWARM) && defined(RIME_DEPLOYMENT_FAILURE_SCOPE)
+    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
+        RIME_API_AVAILABLE(api_, free_deployment_result)) {
+        RimeDeploymentResult deployment{};
+        if (api_->get_deployment_result(&deployment)) {
+            ScopeExit cleanup([&] { api_->free_deployment_result(&deployment); });
+            const auto& ids = deployment.failed_schemas;
+            for (size_t i = 0; ids.list && i < ids.size; ++i) failed.insert(safe(ids.list[i]));
+        }
+    }
+#endif
     std::ostringstream result;
     if (api->get_available_schema_list(settings, &available)) {
         ScopeExit availableCleanup([&] { api->schema_list_destroy(&available); });
@@ -1714,7 +1850,9 @@ std::string Engine::schemaSelection() {
             auto id = safe(available.list[i].schema_id);
             auto enabled = std::find(selectedIds.begin(), selectedIds.end(), id) != selectedIds.end();
             if (i) result << '\n';
-            result << (enabled ? '1' : '0') << '\t' << id << '\t' << safe(available.list[i].name);
+            // 0/1 are the existing disabled/enabled rows. 2/3 mark a failed enabled/disabled row.
+            const char state = failed.count(id) ? (enabled ? '2' : '3') : (enabled ? '1' : '0');
+            result << state << '\t' << id << '\t' << safe(available.list[i].name);
         }
     }
     return result.str();
@@ -1740,6 +1878,12 @@ std::string Engine::currentSchema() {
     // var/previously_selected_schema from user.yaml; only when that is absent does it activate
     // the first schema of schema_list.
     if (!started_ || api_->is_maintenance_mode()) return {};
+#ifdef RIME_SCHEMA_PREWARM
+    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_initial_schema)) {
+        char schema[1024]{};
+        return api_->get_initial_schema(schema, sizeof(schema)) ? safe(schema) : std::string{};
+    }
+#endif
     RimeSchemaList list{};
     if (!api_->get_schema_list(&list)) return {};
     ScopeExit cleanup([&] { api_->free_schema_list(&list); });
@@ -1906,36 +2050,101 @@ bool Engine::selectSchemas(const std::vector<std::string>& ids) {
     std::vector<const char*> values;
     for (const auto& id : ids) values.push_back(id.c_str());
     const bool ok = api->select_schemas(settings, values.data(), values.size()) && api->save_settings(custom);
-    if (ok) clearStroke();
+    if (ok) {
+        clearStroke();
+        deployedSchemaEntries_.reset();
+    }
     return ok;
 }
-bool Engine::sync() {
-    owner();
+bool Engine::resetForUserData() {
     if (!started_ || api_->is_maintenance_mode()) return false;
-    Trace trace("rime.direct.sync");
     try {
-        // Session cleanup alone leaves Lua-owned Memory/LevelDB objects alive
-        // until GC. Finalize releases plugin resources and flushes databases
-        // before the maintenance worker opens them for backup/merge. Reuse the
-        // process-wide setup and avoid a forced schema rebuild on every sync.
+        // Finalize releases Lua/LevelDB resources before user dictionary operations.
         stop();
         initialize(false);
-        if (deployFailed_.load()) return false;
-        syncResult_.store(SyncResult::Waiting);
-        const bool launched = api_->sync_user_data();
-        // RimeSyncUserData cleans up every native session before launching work.
-        session_ = 0; active_ = false; sessionProgram_.clear(); tabs_.clear();
-        api_->join_maintenance_thread();
-        const bool succeeded = launched && syncResult_.load() == SyncResult::Succeeded;
-        syncResult_.store(SyncResult::Idle);
-        deployFailed_.store(!succeeded);
-        return succeeded;
     } catch (...) {
-        syncResult_.store(SyncResult::Idle);
         deployFailed_.store(true);
         active_ = false;
         throw;
     }
+    return !deployFailed_.load();
+}
+
+bool Engine::sync() {
+    owner();
+    if (!resetForUserData()) return false;
+    Trace trace("rime.direct.sync");
+    try {
+        maintenanceResult_.store(MaintenanceResult::Requested);
+        const bool launched = api_->sync_user_data();
+        // RimeSyncUserData cleans up every native session before launching work.
+        session_ = 0; active_ = false; sessionProgram_.clear(); tabs_.clear();
+        api_->join_maintenance_thread();
+        const bool succeeded = launched && maintenanceResult_.load() == MaintenanceResult::Succeeded;
+        maintenanceResult_.store(MaintenanceResult::Idle);
+        deployFailed_.store(!succeeded);
+        return succeeded;
+    } catch (...) {
+        maintenanceResult_.store(MaintenanceResult::Idle);
+        deployFailed_.store(true);
+        active_ = false;
+        throw;
+    }
+}
+
+std::string Engine::syncId() const {
+    owner();
+    return started_ && RIME_API_AVAILABLE(api_, get_user_id) ? safe(api_->get_user_id()) : std::string{};
+}
+
+bool Engine::changeSyncId(const std::string& expected, const std::string& replacement) {
+    owner();
+    if (expected.empty() || replacement.empty() || replacement.find('\0') != std::string::npos ||
+        syncId() != expected) return false;
+    if (expected == replacement) return true;
+    if (!RIME_API_AVAILABLE(api_, user_config_open) ||
+        !RIME_API_AVAILABLE(api_, config_get_cstring) ||
+        !RIME_API_AVAILABLE(api_, config_set_string) ||
+        !RIME_API_AVAILABLE(api_, config_close) ||
+        !RIME_API_AVAILABLE(api_, run_task) || !resetForUserData()) return false;
+    const auto writeId = [&](const std::string& oldId, const std::string& newId) {
+        RimeConfig config{};
+        if (!api_->user_config_open("installation", &config)) return false;
+        const bool written = oldId == safe(api_->config_get_cstring(&config, "installation_id")) &&
+            api_->config_set_string(&config, "installation_id", newId.c_str());
+        const bool closed = api_->config_close(&config);
+        return written && closed;
+    };
+    if (!writeId(expected, replacement)) return false;
+    if (api_->run_task("installation_update")) {
+        const auto current = syncId();
+        if (current == replacement) return true;
+    }
+    if (!writeId(replacement, expected) || !api_->run_task("installation_update") ||
+        syncId() != expected) {
+        throw std::runtime_error("Could not roll back the Rime sync ID");
+    }
+    return false;
+}
+
+int Engine::userDictionaryOperation(UserDictionaryOperation operation, const std::string& dictionary,
+                                    const std::string& snapshot) {
+    owner();
+    if (!RIME_API_AVAILABLE(api_, run_task) || !resetForUserData() ||
+        !api_->run_task("installation_update")) return -1;
+    auto* api = levers(api_);
+    if (!api) return -1;
+    switch (operation) {
+      case UserDictionaryOperation::Backup:
+        return RIME_PROVIDED(api, backup_user_dict) && api->backup_user_dict(dictionary.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Restore:
+        return RIME_PROVIDED(api, restore_user_dict) && api->restore_user_dict(snapshot.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Export:
+        return RIME_PROVIDED(api, export_user_dict) ? api->export_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+      case UserDictionaryOperation::Import:
+        return RIME_PROVIDED(api, import_user_dict) ? api->import_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+    }
+    return -1;
 }
 
 std::string Engine::syncDir() const {

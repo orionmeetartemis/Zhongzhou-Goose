@@ -18,7 +18,8 @@ open class KeyDef(
      * it replaces the built-in drawable resource.
      */
     val iconSlot: String? = null,
-    private val letterIconSlots: List<String>? = null
+    private val letterIconSlots: List<String>? = null,
+    val sharedLetters: List<String> = emptyList(),
 ) {
     var popupKey: String? = null
 
@@ -416,7 +417,9 @@ open class KeyDef(
             data class Preset(val label: String, val transformPunctuation: Boolean = true, val reference: String? = null) :
                 Keyboard()
 
-            class Explicit(val items: Array<String>) : Keyboard()
+            class Explicit(
+                val items: Array<String>, val sharedLetters: Boolean = false, val digitPreset: String? = null
+            ) : Keyboard()
         }
 
         class Menu(val items: Array<Item>) : Popup() {
@@ -435,10 +438,11 @@ open class KeyDef(
          * @param action The KeyAction to execute when selected
          * @param baseLabel The base label to lookup remaining candidates from PopupPreset
          */
-        class LongPressKeyboard(
+        data class LongPressKeyboard(
             val displayLabel: String,
             val action: KeyAction,
-            val baseLabel: String
+            val baseLabel: String,
+            val sharedLetters: List<String> = emptyList()
         ) : Popup()
     }
 }

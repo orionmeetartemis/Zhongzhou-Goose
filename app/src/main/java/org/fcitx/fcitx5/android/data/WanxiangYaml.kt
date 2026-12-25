@@ -9,6 +9,7 @@ import org.yaml.snakeyaml.comments.CommentLine
 import org.yaml.snakeyaml.comments.CommentType
 import org.yaml.snakeyaml.nodes.*
 import org.yaml.snakeyaml.representer.Representer
+import org.yaml.snakeyaml.resolver.Resolver
 import java.io.StringReader
 import java.io.StringWriter
 import java.io.Writer
@@ -115,6 +116,29 @@ internal class WanxiangYaml {
         return node
     }
 
+    /** Deployed/source resource catalogs follow Rime's last-key-wins mapping semantics.
+     * User patches still go through the strict editor parser. */
+    fun rimeDocument(text: String): MappingNode {
+        require(text.length <= MAX_TEXT) { "YAML exceeds the editing limit" }
+        val root = yaml.compose(StringReader(text)) ?: mapping()
+        validateGraph(root)
+        require(root is MappingNode) { "Configuration root must be a mapping" }
+        val visited = IdentityHashMap<Node, Boolean>()
+        fun normalize(at: Node) {
+            if (visited.put(at, true) != null) return
+            when (at) {
+                is MappingNode -> {
+                    val entries = at.value.asReversed().distinctBy { key(it.keyNode) }.asReversed()
+                    if (entries.size != at.value.size) { at.value.clear(); at.value.addAll(entries) }
+                    at.value.forEach { normalize(it.valueNode) }
+                }
+                is SequenceNode -> at.value.forEach(::normalize)
+            }
+        }
+        normalize(root)
+        return root
+    }
+
     fun document(text: String) = parse(text).also { require(it is MappingNode) { "Configuration root must be a mapping" } } as MappingNode
     private fun wrapped(node: Node): String {
         validateGraph(node) // Editor-created nodes must obey the same limits as parsed input.
@@ -207,6 +231,24 @@ internal class WanxiangYaml {
         }
         val pair = NodeTuple(previous?.keyNode ?: string(name), value)
         if (index < 0) map.value.add(pair) else map.value[index] = pair
+    }
+
+    private val resolver = Resolver()
+
+    /** Only normalize keys written by the advanced settings patch editor. */
+    fun preferPlainPatchKey(map: MappingNode, name: String) {
+        val index = map.value.indexOfFirst { key(it.keyNode) == name }
+        if (index < 0) return
+        val entry = map.value[index]
+        val old = entry.keyNode as ScalarNode
+        if (old.tag != Tag.STR || old.anchor != null ||
+            old.scalarStyle !in setOf(DumperOptions.ScalarStyle.SINGLE_QUOTED, DumperOptions.ScalarStyle.DOUBLE_QUOTED) ||
+            resolver.resolve(NodeId.scalar, name, true) != Tag.STR) return
+        val next = ScalarNode(Tag.STR, name, null, null, DumperOptions.ScalarStyle.PLAIN)
+        next.blockComments = old.blockComments
+        next.inLineComments = old.inLineComments
+        next.endComments = old.endComments
+        map.value[index] = NodeTuple(next, entry.valueNode)
     }
 
     fun path(value: String): List<String> {

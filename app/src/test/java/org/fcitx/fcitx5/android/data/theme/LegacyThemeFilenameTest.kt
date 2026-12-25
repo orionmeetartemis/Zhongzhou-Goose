@@ -17,7 +17,7 @@ import java.io.File
 import java.util.zip.ZipFile
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LegacyThemeFilenameTest {
     private val root: File get() = ReflectionHelpers.callInstanceMethod(ThemeFilesManager, "themeDir")
     private fun write(name: String, theme: Theme.Custom) = File(root, name).apply {

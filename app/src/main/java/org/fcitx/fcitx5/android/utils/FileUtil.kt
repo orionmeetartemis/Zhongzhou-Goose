@@ -101,7 +101,7 @@ object FileUtil {
         }
     }
 
-    /** API 23–25 use Android's atomic rename; newer Android and host JVMs can also replace files. */
+    /** Move a completed temporary file with NIO atomic replacement on the supported API range. */
     fun replaceAtomically(source: File, destination: File) {
         AtomicFileMove.replace(source, destination)
     }

@@ -11,9 +11,6 @@ import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
-import androidx.work.WorkInfo
-import androidx.work.Data
-import androidx.work.workDataOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.fcitx.fcitx5.android.FcitxApplication
@@ -26,7 +23,6 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.DataBackupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsFragment
-import org.fcitx.fcitx5.android.data.webdav.WebDavSyncWorker
 import org.fcitx.fcitx5.android.utils.settingsColor
 import org.junit.After
 import org.junit.Assert.*
@@ -39,7 +35,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
-import java.util.UUID
 
 internal class UiPolishHostActivity : SettingsUiActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -138,8 +133,7 @@ class PluginSettingsUiTest {
         assertEquals(
             listOf(
                 activity.getString(R.string.ui_operation_status),
-                activity.getString(R.string.data_backup_user_data_category),
-                activity.getString(R.string.webdav_sync_category)
+                activity.getString(R.string.data_backup_user_data_category)
             ),
             groups.filterIsInstance<PreferenceCategory>().map { it.title }
         )
@@ -159,37 +153,4 @@ class PluginSettingsUiTest {
         assertEquals(activity.getString(R.string.ui_operation_details), result.summary)
     }
 
-    @Test fun webDavWorkUsesSharedStatusAndBackupWorkTakesPriority() {
-        val fragment = DataBackupFragment()
-        show(fragment)
-        val screen = fragment.preferenceScreen
-        val webDav = screen.findPreference<Preference>("webdav_sync")!!
-        assertEquals(activity.getString(R.string.webdav_sync_title), webDav.title)
-        assertEquals(activity.getString(R.string.webdav_sync_summary), webDav.summary)
-        assertEquals("webdav_sync_category", (webDav.parent as PreferenceCategory).key)
-
-        val running = WorkInfo(
-            UUID.randomUUID(),
-            WorkInfo.State.RUNNING,
-            emptySet(),
-            Data.EMPTY,
-            workDataOf(WebDavSyncWorker.PROGRESS_PHASE to WebDavSyncWorker.PHASE_RIME)
-        )
-        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "renderWebDavOperation",
-            ReflectionHelpers.ClassParameter.from(WorkInfo::class.java, running),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
-        val status = screen.getPreference(1)
-        assertEquals(activity.getString(R.string.webdav_sync_syncing), status.title)
-
-        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "showOperation",
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, R.string.ui_backup_preparing),
-            ReflectionHelpers.ClassParameter.from(String::class.java, null),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
-        assertEquals(activity.getString(R.string.ui_backup_preparing), status.title)
-        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "showOperation",
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, R.string.user_data_exported),
-            ReflectionHelpers.ClassParameter.from(String::class.java, null),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false))
-        assertEquals(activity.getString(R.string.webdav_sync_syncing), status.title)
-    }
 }

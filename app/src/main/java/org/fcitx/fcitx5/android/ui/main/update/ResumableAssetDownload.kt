@@ -12,6 +12,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal open class InvalidAssetDownload(message: String) : IOException(message)
+internal class DownloadSpaceException(message: String) : InvalidAssetDownload(message)
+internal class RestartAssetDownload(message: String) : IOException(message)
 /** Once the local 404 retry budget is exhausted, callers must not retry the whole worker. */
 internal class MissingAssetDownload(message: String) : InvalidAssetDownload(message)
 internal data class AssetDownloadProgress(val bytes: Long, val total: Long, val speed: Long)
@@ -22,6 +24,14 @@ internal object ResumableAssetDownload {
         it.length in 2..1024 && it.first() == '"' && it.last() == '"' &&
             it.substring(1, it.lastIndex).all { c -> c.code in 0x21..0x7e && c != '"' }
     }
+    /** A source-specific checkpoint may be preferred to a new mirror request. */
+    fun hasResume(files: DownloadFiles): Boolean = runCatching {
+        val state = files.read()
+        val bytes = files.part.takeIf { it.isFile }?.length() ?: 0L
+        bytes in 1..DownloadFiles.MAX_BYTES &&
+            (state.total == null || bytes <= state.total) &&
+            (state.verified && bytes == state.total || strongEtag(state.etag) != null)
+    }.getOrDefault(false)
     /** A missing asset is retried a few times: a stale mirror can recover, a deleted one cannot. */
     const val MISSING_RETRIES = 3
     suspend fun run(client: OkHttpClient, url: String, asset: ReleaseAsset, files: DownloadFiles,
@@ -65,8 +75,12 @@ internal object ResumableAssetDownload {
             return
         }
         val validator = strongEtag(state.etag)
-        val offset = if (validator != null && files.part.isFile && files.part.length() <= DownloadFiles.MAX_BYTES)
-            files.part.length() else 0L
+        val offset = if (validator != null && savedBytes in 1..DownloadFiles.MAX_BYTES &&
+            (state.total?.let { savedBytes <= it } != false)) {
+            // An interrupted final verification may leave a complete, unverified file.
+            // Revalidate the last byte instead of asking for an unsatisfiable range.
+            if (savedBytes == state.total) savedBytes - 1 else savedBytes
+        } else 0L
         val request = Request.Builder().url(url).header("User-Agent", UpdateRepository.USER_AGENT)
             .header("Accept-Encoding", "identity").apply {
                 if (offset > 0) { header("Range", "bytes=$offset-"); header("If-Range", validator!!) }
@@ -90,7 +104,7 @@ internal object ResumableAssetDownload {
                                 active()
                                 if (reply.code == 416) {
                                     files.part.delete(); files.write(state.copy(etag = null, verified = false, actualSha256 = null))
-                                    throw IOException("Server rejected the saved download range; restarting")
+                                    throw RestartAssetDownload("Server rejected the saved download range; restarting")
                                 }
                                 if (!reply.isSuccessful) {
                                     if (reply.code in listOf(408, 429) || reply.code >= 500) throw IOException("Download HTTP ${reply.code}")
@@ -113,9 +127,10 @@ internal object ResumableAssetDownload {
                                     if (offset == 0L || first != offset || last < first || last != total - 1 ||
                                         (body.contentLength() >= 0 && body.contentLength() != last - first + 1))
                                         throw InvalidAssetDownload("Unexpected download range")
-                                    if (rawEtag != null && rawEtag != validator) {
+                                    if ((rawEtag != null && rawEtag != validator) ||
+                                        (state.total != null && total != state.total)) {
                                         files.part.delete(); files.write(state.copy(etag = null, verified = false, actualSha256 = null))
-                                        throw IOException("Download version changed; restarting")
+                                        throw RestartAssetDownload("Download version changed; restarting")
                                     }
                                     start = offset
                                 } else {
@@ -126,26 +141,30 @@ internal object ResumableAssetDownload {
                                 if (total > DownloadFiles.MAX_BYTES || total < start ||
                                     (asset.sizeBytes > 0 && total > 0 && total != asset.sizeBytes))
                                     throw InvalidAssetDownload("Download size differs from release metadata")
-                                files.requireSpace((total - start).coerceAtLeast(0) + total)
-                                if (start == 0L) {
-                                    // Invalidate the old prefix before the first destructive write.
-                                    // A crash must never bind old bytes to the new response's ETag.
-                                    state = state.copy(etag = null, total = null, verified = false, actualSha256 = null)
-                                    files.write(state)
-                                }
-                                val responseState = state.copy(etag = etag ?: if (start > 0) validator else null,
-                                    total = total.takeIf { it > 0 }, verified = false, actualSha256 = null)
                                 var downloaded = start
                                 var sampledBytes = start
                                 var sampledAt = System.nanoTime()
                                 var spaceCheckedAt = start
+                                files.requireSpace((total - start).coerceAtLeast(0) + total)
+                                if (start == 0L) {
+                                    // Never publish the new validator while the old prefix is
+                                    // still on disk: a process stop between those operations
+                                    // would let the next worker append a different version.
+                                    state = state.copy(etag = null, total = null,
+                                        verified = false, actualSha256 = null)
+                                    files.write(state)
+                                }
                                 progress(AssetDownloadProgress(start, total, 0))
                                 RandomAccessFile(files.part, "rw").use { destination ->
                                     if (start == 0L) {
                                         destination.setLength(0)
                                         destination.fd.sync()
+                                    } else if (destination.length() != start) {
+                                        destination.setLength(start)
+                                        destination.fd.sync()
                                     }
-                                    state = responseState
+                                    state = state.copy(etag = etag ?: if (start > 0) validator else null,
+                                        total = total.takeIf { it > 0 }, verified = false, actualSha256 = null)
                                     files.write(state)
                                     destination.seek(start)
                                     body.byteStream().use { input ->

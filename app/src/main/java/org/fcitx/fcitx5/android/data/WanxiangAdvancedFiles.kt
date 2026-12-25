@@ -36,11 +36,17 @@ internal object WanxiangAdvancedFiles {
     fun needsDeploymentRepair(user: File): Boolean = File(user, "installation.yaml").isFile &&
         File(user, "build").isDirectory && !File(user, "build/default.yaml").isFile &&
         user.listFiles().orEmpty().any { it.isFile && schema.matches(it.name) }
-    fun hash(file: File): String = file.inputStream().use { input ->
+    fun hash(file: File, limit: Long = WanxiangYaml.MAX_TEXT.toLong()): String = file.inputStream().use { input ->
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(32 * 1024)
         var count = 0L
-        while (true) { val n = input.read(buffer); if (n < 0) break; count += n; require(count <= WanxiangYaml.MAX_TEXT); digest.update(buffer, 0, n) }
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            count += read
+            require(count <= limit)
+            digest.update(buffer, 0, read)
+        }
         digest.digest().joinToString("") { "%02x".format(it) }
     }
     fun read(file: File): String {

@@ -25,6 +25,14 @@
 | [剪贴板](https://sandyyur.github.io/Zhongzhou-Goose/features/clipboard-sync) | 分组历史、搜索与编辑，可选远端同步 |
 | [数据](https://sandyyur.github.io/Zhongzhou-Goose/features/backup-restore) | 完整备份与恢复（默认加密）；[Rime 方案更新](https://sandyyur.github.io/Zhongzhou-Goose/features/rime-enhancements#万象方案更新与高级设置)；可选的[输入统计](https://sandyyur.github.io/Zhongzhou-Goose/features/input-statistics)（默认关闭） |
 
+### 万象 EVO 输入与更新
+
+在「万象更新」选择 EVO 后，可组合勾选方案与资源、主词库和 DLM 模型，也可单独添加扩展词库。方案包包含 Lua 和 `data/` 下的转换数据。一次任务暂存所有选中资源，再按当前工作目录的保护规则安装和部署。
+
+使用万象九键或 14 键方案时，在布局管理中启用「万象EVO九键与14键」。左侧空闲时显示布局中的符号，组字时点拼音可继续筛选剩余编码。候选窗口设置可以切换可读标签和二次筛选。编辑共键时按顺序填入字母，两个成员可分别左划、右划，长按可滑选成员。
+
+在「启用的输入方案」点开方案行可读取该方案的选项。引擎暂不可用时可在列表重试；设置读取失败时可点该行重试。若提示「输入方案配置已改变」，重新打开列表后再修改。键盘上发起切换时，空格键显示「方案切换中」，完成后显示当前键面标签。
+
 ## 安装须知
 
 - 正式版包名为 `io.github.sandyyur.zhongzhougoose`；Debug 版带 `.debug` 后缀，可与正式版共存，数据互相独立。
@@ -41,7 +49,7 @@
 
 代码 PR 和堆叠 PR 由 **PR CI** 按改动选择检查。应用 JVM 测试改动运行单测，界面改动增加 ARM64 Debug、lint 和前端设备回归，共享引擎或构建输入改动运行全套。`Select checks and test tools` 的日志列出本轮选择。提交 PR 前可在 Actions 手动运行 **PR CI**，引擎专项可在 **Direct Rime CI** 选择 `all` 或 `engine-smoke`。具体路径见[检查选择规则](tools/ci_pr_checks.py)。
 
-默认分支的 Commit CI 验证代码并保留构建产物，不创建标签或 Release。维护者要发布时，在 [Actions → Commit CI](https://github.com/SandyYuR/Zhongzhou-Goose/actions/workflows/ci.yml) 选择 **Run workflow**，选默认分支并勾选 `publish_release`；四个 ABI 的签名构建和 JVM 测试全部通过后才创建 Nightly 预发布版。
+默认分支的 Commit CI 验证代码并保留构建产物，不创建标签或 Release。维护者要发布时，在 [Actions → Commit CI](https://github.com/SandyYuR/Zhongzhou-Goose/actions/workflows/ci.yml) 选择 **Run workflow**，选默认分支并勾选 `publish_release`；`arm64-v8a`、`x86_64` 两个签名构建和 JVM 测试全部通过后才创建 Nightly 预发布版。
 
 工具链为 Java 17、Android SDK 36、NDK `28.0.13004108`、CMake `3.31.6`，以 [Versions.kt](build-logic/convention/src/main/kotlin/Versions.kt) 为准。在仓库根目录构建 ARM64 Debug：
 
@@ -53,9 +61,10 @@ python3 tools/audit-direct-rime-link.py app/build/outputs/apk/fx/debug/*.apk
 ```
 
 - JVM 测试：`:app:testFxDebugUnitTest`。非空的 `BUILD_ABI` 环境变量优先于 `-PbuildABI`，可用逗号分隔多个 ABI。
-- Windows：用 `gradlew.bat`；没有 Bash 时先执行 `git submodule update --init --depth 1 native/rime-prelude` 和 `gradlew.bat prepareRimeSdk`。
+- Windows 使用 `gradlew.bat`。先执行 `git submodule update --init --depth 1 native/rime-prelude`，再用 `-PreleaseEvoSdkDir=<目录>` 指向在 Linux 上按当前锁构建的 EVO SDK。构建步骤和来源校验见 [native/README.md](native/README.md)。
 - 在线开发：GitHub **Code → Codespaces**（建议 4 核 8 GB），首次启动会装好工具链并下载锁定的 Rime SDK；构建和测试分别对应 `bash .devcontainer/verify-build.sh` 与 `bash .devcontainer/test.sh`。
-- 内置引擎来自 [SandyYuR/librime 的 zhongzhou 分支](https://github.com/SandyYuR/librime/tree/zhongzhou)，版本由 [native/rime-sdk.lock.json](native/rime-sdk.lock.json) 固定，详见[原生依赖说明](native/README.md)。
+- 内置引擎为 [librime-evo](https://github.com/amzxyz/librime-evo)。在线源码构建自动获取 EVO 核心、Lua 和 Octagram 的最新 `main` 提交，同一轮的各 ABI 共用一份源码清单。指定版本复建与离线用法见[原生依赖说明](native/README.md)。
+- 使用万象 EVO 时，在「方案更新 → 万象更新」选择「万象 EVO」。已部署方案的输入方式、辅助码和模糊音等选项位于「启用的输入方案」的对应方案行。候选长按可前移、后移或分别重置手动排序和自动调频。
 - 维护者选项：`-PinputDiagnostics=true` 生成逐键性能诊断包，`-PdirectRimePrototype=true` 额外构建 `.lab` 引擎诊断包（`io.github.sandyyur.zhongzhougoose.lab`）；日常构建不需要。
 
 ## 致谢与许可

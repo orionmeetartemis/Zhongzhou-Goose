@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class NullBindingUnbindTest {
     @Test fun nullBindingStillInvalidatesBothEditorAndEngineAndClearsPendingKeyEvents() {
         val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()

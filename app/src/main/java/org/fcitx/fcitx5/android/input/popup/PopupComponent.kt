@@ -147,7 +147,13 @@ class PopupComponent :
         val items = when (val keyboard = request.keyboard) {
             is KeyDef.Popup.Keyboard.Preset -> candidates(keyboard.reference ?: keyboard.label,
                 keyboard.label, request.schema, request.shifted)
-            is KeyDef.Popup.Keyboard.Explicit -> keyboard.items.map { PopupCandidate(it) }
+            is KeyDef.Popup.Keyboard.Explicit -> {
+                val explicit = keyboard.items.map { PopupCandidate(it) }
+                // 万象数字盘：显式字母在前，数字盘预设在末尾补充。
+                val digits = keyboard.digitPreset?.takeUnless { it in keyboard.items }
+                    ?.let { candidates(it, it, request.schema, request.shifted) }.orEmpty()
+                (explicit + digits).distinctBy { it.label }
+            }
         }
         showCandidates(request.viewId, request.bounds, items)
     }
@@ -155,8 +161,10 @@ class PopupComponent :
     private fun showLongPressKeyboard(request: PopupAction.ShowLongPressKeyboardAction) {
         val keyboard = request.keyboard
         val first = PopupCandidate(keyboard.displayLabel, keyboard.action)
+        // 共键：displayLabel 之后的真实字母按顺序排列，再接基础预设。
+        val shared = keyboard.sharedLetters.map { PopupCandidate(it) }
         val others = candidates(keyboard.baseLabel, keyboard.baseLabel, request.schema, request.shifted)
-        showCandidates(request.viewId, request.bounds, listOf(first) + others)
+        showCandidates(request.viewId, request.bounds, (listOf(first) + shared + others).distinctBy { it.label })
     }
 
     private fun showCandidates(viewId: Int, bounds: Rect, items: List<PopupCandidate>) {
@@ -265,10 +273,8 @@ class PopupComponent :
         dismissJobs.keys.filterTo(mutableListOf()) { it != exceptViewId }.forEach { viewId ->
             dismissJobs.remove(viewId)?.cancel()
         }
-        showingContainerUi.keys.filterTo(mutableListOf()) { it != exceptViewId }.forEach { viewId ->
-            showingContainerUi.remove(viewId)?.let { root.removeView(it.root) }
-            onTouchableRegionChanged?.invoke()
-        }
+        showingContainerUi.keys.filterTo(mutableListOf()) { it != exceptViewId }
+            .forEach(::dismissPopupContainer)
         showingEntryUi.keys.filterTo(mutableListOf()) { it != exceptViewId }.forEach { viewId ->
             showingEntryUi[viewId]?.let { dismissPopupEntry(viewId, it) }
         }

@@ -114,8 +114,21 @@ sealed class KeyAction {
     data object ShowRimeSchemaMenuAction : KeyAction()
 
     data class LayoutSwitchAction(val act: String = "") : KeyAction()
+    data object ClosePickerAction : KeyAction()
 
     data class MoveSelectionAction(val start: Int = 0, val end: Int = 0) : KeyAction()
+
+    /**
+     * 直接移动编辑器内的文字光标，不经过 Rime。
+     *
+     * 与 [MoveSelectionAction] 的区别：后者按「编码区是否有内容」决定目标，编码区为空时
+     * 会把按键交回 Rime；本动作明确只作用于编辑器，供「预测候选仍在、编码区已空」的
+     * 空格划动使用。
+     *
+     * 两轴分开计数：空格划动可能同时带横向与纵向位移，交给服务后横向按字素边界逐格移动、
+     * 纵向按 DPAD 走行，混成单个步长会丢掉其中一个方向。负数表示向左/向上。
+     */
+    data class MoveEditorCaretAction(val stepsX: Int = 0, val stepsY: Int = 0) : KeyAction()
 
     data class DeleteSelectionAction(val totalCnt: Int = 0) : KeyAction()
 

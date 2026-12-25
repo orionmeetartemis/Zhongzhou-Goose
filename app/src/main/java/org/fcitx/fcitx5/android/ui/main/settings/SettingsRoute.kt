@@ -5,6 +5,7 @@
 
 package org.fcitx.fcitx5.android.ui.main.settings
 
+import android.content.Context
 import android.net.Uri
 import android.os.Parcelable
 import androidx.navigation.NavController
@@ -29,6 +30,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardModesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeDataUpdatesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.TextEditingSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupFragment
@@ -60,7 +62,12 @@ sealed class SettingsRoute : Parcelable {
     data object InputMethodList : SettingsRoute()
 
     @Serializable
-    data class InputMethodConfig(val name: String, val uniqueName: String) : SettingsRoute()
+    data class InputMethodConfig(
+        val name: String,
+        val uniqueName: String,
+        // Existing shortcuts and saved routes open the full engine settings page.
+        val dataOnly: Boolean = false,
+    ) : SettingsRoute()
 
     @Serializable
     data object AddonList : SettingsRoute()
@@ -112,9 +119,13 @@ sealed class SettingsRoute : Parcelable {
     @Serializable
     data object DataBackup : SettingsRoute()
 
-    /** 中州韵方案更新：原先挂在「数据与备份」里的两个入口，现由设置首页直接进入。 */
+    /** 中州韵方案更新：与 Rime 数据与部署共用设置首页的合并入口。 */
     @Serializable
     data object RimeSchemeUpdates : SettingsRoute()
+
+    /** 方案更新、数据管理和部署的合并页，直接列出两组的子项目。 */
+    @Serializable
+    data object RimeDataUpdates : SettingsRoute()
 
     @Serializable
     data object Advanced : SettingsRoute()
@@ -187,6 +198,12 @@ sealed class SettingsRoute : Parcelable {
     ) : SettingsRoute()
 
     companion object {
+        fun rimeData(context: Context) =
+            InputMethodConfig(context.getString(R.string.settings_rime_section_data), "rime", dataOnly = true)
+
+        fun inputSchemes(context: Context) =
+            MultiSelect(context.getString(R.string.rime_schema_selector_title), "rime", "schema-selector", "Items", 1)
+
         fun createGraph(controller: NavController) = controller.createGraph(Index) {
             val ctx = controller.context
             val appLabel = AppUtil.appLabel(ctx)
@@ -245,6 +262,9 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<RimeSchemeUpdatesFragment, RimeSchemeUpdates> {
                 label = ctx.getString(R.string.wanxiang_group)
+            }
+            fragment<RimeDataUpdatesFragment, RimeDataUpdates> {
+                label = ctx.getString(R.string.settings_home_rime_data_updates)
             }
             fragment<DeveloperFragment, Developer> {
                 label = ctx.getString(R.string.developer)

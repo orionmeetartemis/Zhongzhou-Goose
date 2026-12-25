@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
  * default must be validated as a real RecognitionService rather than as "any handler".
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class RecognitionServiceRegistryTest {
 
     private val app: Application = RuntimeEnvironment.getApplication()

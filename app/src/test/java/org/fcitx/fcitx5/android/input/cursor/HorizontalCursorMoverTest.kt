@@ -16,7 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], manifest = Config.NONE)
+@Config(sdk = [30, 35], manifest = Config.NONE)
 class HorizontalCursorMoverTest {
     private class Editor(text: String, start: Int, end: Int = start) :
         BaseInputConnection(View(RuntimeEnvironment.getApplication()), true) {

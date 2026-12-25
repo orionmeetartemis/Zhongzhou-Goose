@@ -26,7 +26,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class]
+    sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class]
 )
 class BundledPresetsUpgradeTest {
     @get:Rule val temp = TemporaryFolder()
@@ -244,6 +244,42 @@ class BundledPresetsUpgradeTest {
         val destination = temp.newFile().apply { writeBytes(old) }
         install(destination)
         assertArrayEquals(current, destination.readBytes())
+    }
+
+    @Test fun forestPresetsFillMissingFilesAndPreserveSameLengthCustomizationsOnUpgrade() {
+        val directory = temp.newFolder()
+        val reads = mutableListOf<String>()
+        fun installIcons() = BundledPresets.installIconThemes(directory) { path ->
+            reads += path
+            File("src/main/assets/$path").readBytes()
+        }
+        val forestNames = listOf("松影线稿", "林间手札", "苔色漫游", "秋林拾色").flatMap {
+            listOf("$it.json", "${it}·文楷版.json")
+        }
+        val google = File(directory, "谷歌.json").apply { writeBytes(previous()) }
+        val custom = File(directory, "松影线稿.json")
+        val original = File("src/main/assets/bundled/icon_themes/${custom.name}").readText()
+        val edited = original.replaceFirst("万象", "自绘")
+        assertNotEquals(original, edited)
+        assertEquals(original.encodeToByteArray().size, edited.encodeToByteArray().size)
+        custom.writeText(edited)
+
+        installIcons()
+        assertArrayEquals(current, google.readBytes())
+        assertEquals(edited, custom.readText())
+        for (name in forestNames - custom.name) {
+            assertArrayEquals(name, File("src/main/assets/bundled/icon_themes/$name").readBytes(),
+                File(directory, name).readBytes())
+        }
+
+        reads.clear()
+        assertEquals(0, installIcons())
+        assertTrue(reads.none { it.substringAfterLast('/') in forestNames })
+        val missing = File(directory, "秋林拾色·文楷版.json")
+        assertTrue(missing.delete())
+        assertEquals(1, installIcons())
+        assertArrayEquals(File("src/main/assets/bundled/icon_themes/${missing.name}").readBytes(), missing.readBytes())
+        assertEquals(edited, custom.readText())
     }
 
     @Test fun anOldSkipMarkerDoesNotPreventTheCorrectedUpgrade() {

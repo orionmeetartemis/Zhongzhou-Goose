@@ -17,7 +17,7 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class FontSetIntegrationTest {
     @Test fun namedThemeBindingOverridesGlobalAndClearingItRestoresGlobal() = runBlocking {
         val context = RuntimeEnvironment.getApplication()

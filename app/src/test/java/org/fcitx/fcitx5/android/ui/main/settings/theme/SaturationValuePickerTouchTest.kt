@@ -11,7 +11,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [30])
 class SaturationValuePickerTouchTest {
     @Test fun pickerOwnsDragUntilUpOrCancelAndReleasesItsParent() {
         val requests = mutableListOf<Boolean>()

@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "zh-rCN-w360dp-h800dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "zh-rCN-w360dp-h800dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class JsServiceHostPermissionUiTest {
     @Test fun aFreshBundledServiceHasAnExplicitNetworkApprovalEntryWithoutAppGrants() {

@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.allViews
@@ -37,7 +38,7 @@ import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [28], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
+    sdk = [30], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class],
 )
 class SymbolSettingsFragmentTest {
@@ -182,8 +183,9 @@ class SymbolSettingsFragmentTest {
             assertEquals(activeName, SymbolCatalogs.selectedName(SymbolCatalogType.Symbols))
 
             // Now delete the currently active custom item; selection must fall back to built-in.
-            val refreshedDialog = ShadowDialog.getLatestDialog() as AlertDialog
-            val refreshedList = requireNotNull(refreshedDialog.listView)
+            val refreshedList = awaitCatalogList { names ->
+                activeName in names && otherName !in names
+            }
             val activeIndex = (0 until refreshedList.adapter.count).first { refreshedList.adapter.getItem(it) == activeName }
             val activeRow = refreshedList.adapter.getView(activeIndex, null, refreshedList)
             val activeDelete = requireNotNull(activeRow.allViews.filterIsInstance<ImageButton>().firstOrNull())
@@ -193,7 +195,10 @@ class SymbolSettingsFragmentTest {
             val confirmActive = ShadowDialog.getLatestDialog() as AlertDialog
             confirmActive.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             val deadline2 = System.currentTimeMillis() + 5_000
-            while (activeFile.exists() && System.currentTimeMillis() < deadline2) {
+            while ((activeFile.exists() ||
+                    SymbolCatalogs.selectedName(SymbolCatalogType.Symbols) != UserConfigFiles.SYMBOL_CATALOG_BUILTIN) &&
+                System.currentTimeMillis() < deadline2
+            ) {
                 Thread.sleep(20)
                 shadowOf(Looper.getMainLooper()).idle()
             }
@@ -202,5 +207,22 @@ class SymbolSettingsFragmentTest {
             assertEquals(UserConfigFiles.SYMBOL_CATALOG_BUILTIN, SymbolCatalogs.selectedName(SymbolCatalogType.Symbols))
             assertEquals(activity.getString(R.string.symbol_catalog_summary_builtin), pref.summary)
         }
+    }
+
+    private fun awaitCatalogList(matches: (List<String>) -> Boolean): ListView {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+            val listView = dialog?.takeIf { it.isShowing }?.listView
+            val names = listView?.adapter?.let { adapter ->
+                (0 until adapter.count).mapNotNull { adapter.getItem(it) as? String }
+            }
+            if (listView != null && names != null && matches(names)) {
+                return listView
+            }
+            Thread.sleep(20)
+        }
+        throw AssertionError("Timed out waiting for the refreshed catalog dialog")
     }
 }

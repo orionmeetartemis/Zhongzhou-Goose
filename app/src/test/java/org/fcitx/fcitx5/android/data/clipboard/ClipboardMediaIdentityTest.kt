@@ -30,7 +30,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, ClipboardFileProviderTestShadow::class],
     instrumentedPackages = ["androidx.core.content.FileProvider"])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)

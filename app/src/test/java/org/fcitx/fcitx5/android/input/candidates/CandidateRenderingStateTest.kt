@@ -23,7 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CandidateRenderingStateTest {
     @Test fun plainHighlightKeepsTextAndUpdatesColors() = fixture { ui, text ->
         for (comment in listOf("", " \t\n")) {

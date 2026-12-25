@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 
 /** Source-only regression tests; not executed during the upstream integration review. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LayoutCandidateFilterModeTest {
     @get:Rule val temp = TemporaryFolder()
     private val stroke = CandidateFilterMode.STROKE

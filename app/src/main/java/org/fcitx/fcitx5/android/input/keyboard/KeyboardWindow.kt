@@ -65,7 +65,14 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         InputViewTaskDispatcher(ownerService, owningInputView) { ownerService.inputView }
     }
 
+    private var appliedIconRevision = IconThemeManager.iconRevision
     private val iconThemeListener = IconThemeManager.OnIconThemeChangeListener {
+        refreshIconThemeIfNeeded()
+    }
+
+    private fun refreshIconThemeIfNeeded() {
+        val revision = IconThemeManager.iconRevision
+        if (!::keyboardView.isInitialized || revision == appliedIconRevision) return
         returnKeyDrawable.onIconThemeChanged()
         refreshCurrentKeyboard()
         // refreshCurrentKeyboard() 会复用未变的行，行里的 KeyView 仍带着上一套图标的位图；
@@ -75,6 +82,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // refreshIconTheme() 又会把回车键按构造时的默认槽位重画，覆盖掉上面刚装好的
         // 搜索／发送／完成等动作图标；最后再交还一次当前动作的覆盖图。
         reapplyReturnKeyDrawable()
+        appliedIconRevision = revision
     }
 
     init {
@@ -147,6 +155,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         (keyboards[TextKeyboard.Name] as? TextKeyboard)?.resolvedAuxBarConfig != null
 
     private var currentKeyboardName = ""
+    var keepPickerOnRestart: Boolean = false
+        private set
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
     private var preeditEmpty = true
     private var candidateEmpty = true
@@ -244,6 +254,12 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
     }
 
     private fun updateCompositionState() {
+        // 空格划动要区分「编码区有内容」与「只剩预测候选」：两者都让 composing 为真，
+        // 但只有前者会被 Rime 消费方向键。所以明细必须在合并状态未变时也照常刷新，
+        // 不能挪到下面那个提前返回之后。
+        currentKeyboard?.onSpaceCompositionChanged(
+            SpaceCompositionSnapshot(hasPreedit = !preeditEmpty, hasCandidates = !candidateEmpty)
+        )
         val composing = !preeditEmpty || !candidateEmpty
         if (composingState == composing) return
         composingState = composing
@@ -785,18 +801,31 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean) {
-        // Clear latched/one-shot layer state and the BACK layer history. The forced layout slot
-        // is updated in one pass further down, by setNumericLayoutKey when EditorInfo is applied
-        // or by clearForcedLayoutKey when a hand-picked layout is kept across a restart.
-        latchedLayerKey = null
-        oneShotLayerKey = null
-        layerHistory.clear()
-        noConfigAuxBarFallbackActive = false
+        refreshIconThemeIfNeeded()
+        val passwordLockdown = capFlags.has(CapabilityFlag.Password) &&
+            !AppPrefs.getInstance().keyboard.allowImeInPasswordFields.getValue()
+        keepPickerOnRestart = restarting && !passwordLockdown && currentKeyboardName.isNotEmpty() &&
+            (windowManager.currentWindowOrNull() as? PickerWindow)?.belongsToEditor(info.fieldName) == true
+        if (!keepPickerOnRestart) {
+            // Clear latched/one-shot layer state and the BACK layer history. The forced layout slot
+            // is updated in one pass further down, by setNumericLayoutKey when EditorInfo is applied
+            // or by clearForcedLayoutKey when a hand-picked layout is kept across a restart.
+            latchedLayerKey = null
+            oneShotLayerKey = null
+            layerHistory.clear()
+            noConfigAuxBarFallbackActive = false
+        }
         preeditEmpty = true
         candidateEmpty = true
         lastPanelData = FcitxEvent.InputPanelEvent.Data()
         clearingStrokeContext = null
         keyboards.values.forEach { it.updateStrokeFilter(StrokeFilterState(), hasPreedit = false) }
+        if (keepPickerOnRestart) {
+            lastAuxActions = emptyList()
+            applyAuxActions(lastAuxActions)
+            updateCompositionState()
+            return
+        }
         // Let updateCompositionState notify the active keyboard as well. Resetting
         // composingState directly can leave compose-aware keys in their old view.
         val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
@@ -810,8 +839,6 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // （allow_ime_in_password_fields），密码框与普通文本框一致，按键交给 Rime、可切中文。
         // 数字密码框首屏仍由下面 numericLayoutKey 的 forced 覆盖显示自定义数字盘（forced
         // 优先级高于 passwordDefaultLayout）；切到主文字键盘后 forced 释放，落到这里的布局。
-        val passwordLockdown = capFlags.has(CapabilityFlag.Password) &&
-            !AppPrefs.getInstance().keyboard.allowImeInPasswordFields.getValue()
         TextKeyboard.setPasswordDefaultLayout(passwordLockdown)
         // A genuinely different editor supersedes a pending voice layout restore; a same-editor
         // restart does not, because the restart may have preserved a corrupted numeric layout
@@ -960,6 +987,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
             }
             it.onAttach()
         }
+        // 符号盘等窗口打开期间键盘仍缓存着旧行，但图标主题监听已移除。
+        refreshIconThemeIfNeeded()
         applyPendingFontRefresh()
         viewTasks.post { applyPendingFontRefresh() }
         applyAuxActions(lastAuxActions)

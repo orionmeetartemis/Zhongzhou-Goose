@@ -23,6 +23,22 @@ internal object DirectRimeCandidateSequence {
         AutoDelete(5, 4, "重置自动调频"),
     }
 
+    fun nativeArgument(id: Int): String? = when (id) {
+        Operation.Forward.id -> "manual_up"
+        Operation.Backward.id -> "manual_down"
+        Operation.Reset.id -> "manual_delete"
+        Operation.AutoDelete.id, FORGET_ID -> "auto_delete"
+        else -> null
+    }
+
+    private val nativeOperations = listOf(Operation.AutoDelete, Operation.Forward, Operation.Backward, Operation.Reset)
+
+    fun nativeActions(mask: Int): List<CandidateAction> = nativeOperations.mapNotNull {
+        if (mask and (1 shl it.id) == 0) return@mapNotNull null
+        CandidateAction(it.id, if (it == Operation.Reset) "重置手动排序" else it.label,
+            false, "", false, false)
+    }
+
     val forgetAction = CandidateAction(FORGET_ID, "忘记此词", false, "", false, false)
 
     /** Schema ID `wanxiang` or any ID starting with it (wanxiang_t9, wanxiang_english, ...). */

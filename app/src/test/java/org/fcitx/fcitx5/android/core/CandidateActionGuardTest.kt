@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Exercise the real native-owner queue. Rejected requests must never reach JNI. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CandidateActionGuardTest {
     private lateinit var backend: DirectRimeBackend
     private lateinit var owner: ExecutorCoroutineDispatcher

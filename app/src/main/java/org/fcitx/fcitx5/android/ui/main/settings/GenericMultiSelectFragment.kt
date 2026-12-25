@@ -9,46 +9,47 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
-import androidx.fragment.app.Fragment
+import android.widget.LinearLayout
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.DirectRimeInputTypeOperations
+import org.fcitx.fcitx5.android.core.DirectRimeInputTypeOperations.RuntimeSetting
+import org.fcitx.fcitx5.android.core.DirectRimeInputTypeOperations.SettingValue
+import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.RawConfig
-import org.fcitx.fcitx5.android.core.engine.RimeInputTypes
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
+import org.fcitx.fcitx5.android.ui.common.OperationStatusView
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
+import org.fcitx.fcitx5.android.ui.main.SettingsPageFragment
 import org.fcitx.fcitx5.android.ui.main.withSettingsPage
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.toast
-import splitties.dimensions.dp
 import timber.log.Timber
 
-class GenericMultiSelectFragment : Fragment() {
-    private data class MultiItem(
-        val selected: Boolean,
-        val id: String,
-        val label: String,
-        val inputTypes: RimeInputTypes? = null,
-        val inputTypesEditable: Boolean = false,
-        val inputTypeTarget: RawConfig? = null,
-        val current: Boolean = false,
-    )
-
+class GenericMultiSelectFragment : SettingsPageFragment() {
     private val args by lazyRoute<SettingsRoute.MultiSelect>()
     private val viewModel: MainViewModel by activityViewModels()
 
     private var containerView: FrameLayout? = null
     private var ui: BaseDynamicListUi<MultiItem>? = null
+    private var listJob: Job? = null
+    private val optionLoads = mutableMapOf<String, Job>()
+    private var observedRevision: Long? = null
+    private var deploying = false
+    private var schemaListTarget: RawConfig? = null
+    private var schemes: SchemeSettingsList? = null
+    private var schemeState = SchemeSettingsList.State()
     private var dirty = false
     private var isLoading = true
 
@@ -66,43 +67,88 @@ class GenericMultiSelectFragment : Fragment() {
     ): View {
         val root = FrameLayout(requireContext())
         containerView = root
-        lifecycleScope.launch {
-            val loaded = try {
+        return withSettingsPage(root)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (savedInstanceState != null && isSchemaSelector) {
+            schemeState = SchemeSettingsList.State(
+                savedInstanceState.getStringArrayList("schemas").orEmpty().toSet(),
+                savedInstanceState.getStringArrayList("groups").orEmpty().toSet(),
+                savedInstanceState.getInt("scroll"),
+            )
+        }
+        loadList()
+        if (isSchemaSelector) viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.fcitx.runOnReady { schemeConfigurationRevision }?.collect { revision ->
+                val previous = observedRevision
+                observedRevision = revision
+                val shown = schemaListTarget?.findByName("ConfigurationRevision")?.value?.toLongOrNull()
+                val stale = if (shown != null) shown != revision else previous != null && previous != revision
+                if (!deploying && stale) loadList()
+            }
+        }
+    }
+
+    private fun showListStatus(error: String? = null) {
+        val root = containerView ?: return
+        val ctx = root.context
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(OperationStatusView(ctx).apply {
+                if (error == null) show(ctx.getString(R.string.rime_scheme_list_loading), state = OperationStatusView.State.WORKING)
+                else show(error, state = OperationStatusView.State.ERROR)
+            })
+            if (error != null) addView(EditorUi.button(ctx, R.string.ui_retry) { loadList() })
+        }
+        root.removeAllViews()
+        root.addView(panel)
+    }
+
+    private fun loadList() {
+        listJob?.cancel()
+        if (isSchemaSelector) {
+            detachSchemes()
+            showListStatus()
+        }
+        listJob = viewLifecycleOwner.lifecycleScope.launch {
+            val (loaded, target) = try {
                 viewModel.fcitx.runOnReady {
                     val raw = getAddonSubConfig(args.addon, args.path)
                     val cfg = raw.findByName("cfg") ?: raw
+                    cfg.findByName("Error")?.value?.takeIf { it.isNotBlank() }?.let { error(it) }
                     val payload = cfg.findByName(args.option)?.value.orEmpty()
-                    val items = parseItems(payload)
-                    val current = if (isSchemaSelector) readCurrentSchema() else null
-                    Timber.i(
-                        "GenericMultiSelect load addon=%s path=%s option=%s rawItems=%s payloadLen=%d",
-                        args.addon,
-                        args.path,
-                        args.option,
-                        cfg.subItems?.joinToString(",") { it.name },
-                        payload.length
-                    )
-                    if (isSchemaSelector) annotateSchemes(items, current) else items
+                    val current = cfg.findByName("Schema")?.value
+                    Timber.i("GenericMultiSelect load addon=%s path=%s option=%s payloadLen=%d",
+                        args.addon, args.path, args.option, payload.length)
+                    val entries = parseItems(payload).map { it.copy(current = isSchemaSelector && it.id == current) }
+                    val target = cfg.findByName("Target")
+                    if (isSchemaSelector && (target == null || entries.isEmpty())) {
+                        error(getString(R.string.rime_engine_preparing_or_unavailable))
+                    }
+                    entries to target
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                // Engine not ready or connection gone: an empty page plus a readable row beats
-                // letting the exception reach the uncaught handler.
-                Timber.w(error, "GenericMultiSelect load failed addon=%s path=%s", args.addon, args.path)
-                isLoading = false
-                val context = context ?: return@launch
-                val padding = context.dp(24)
-                withContext(Dispatchers.Main) {
-                    containerView?.removeAllViews()
-                    containerView?.addView(TextView(context).apply {
-                        setText(R.string.direct_rime_config_unavailable)
-                        setPadding(padding, padding, padding, padding)
-                    })
-                }
+                Timber.w(error, "Failed to load scheme list")
+                showListStatus(error.localizedMessage ?: getString(R.string.rime_engine_preparing_or_unavailable))
                 return@launch
             }
-
+            viewModel.disableToolbarEditButton()
+            dirty = false
+            if (isSchemaSelector) {
+                schemaListTarget = target
+                val list = SchemeSettingsList(requireContext(), loaded, args.min, schemeState,
+                    onSelectionChanged = ::deploySelection, onLoad = ::loadOptions, onChange = ::saveOption,
+                    onChooseKeyboard = ::chooseKeyboard)
+                schemes = list
+                containerView?.removeAllViews()
+                containerView?.addView(list.root)
+                list.loadExpanded()
+                return@launch
+            }
             var uiRef: BaseDynamicListUi<MultiItem>? = null
             val listUi = object : BaseDynamicListUi<MultiItem>(
                 requireContext(),
@@ -114,6 +160,7 @@ class GenericMultiSelectFragment : Fragment() {
                     // Do not set text, checkbox width is only dp(30), text will overflow
                     // nameText already displays the item label
                     contentDescription = item.label
+                    setOnCheckedChangeListener(null)
                     isChecked = item.selected
                     setOnCheckedChangeListener { button, checked ->
                         if (isLoading || revertingCheck) return@setOnCheckedChangeListener
@@ -133,133 +180,158 @@ class GenericMultiSelectFragment : Fragment() {
                         uiRef?.updateItem(idx, item.copy(selected = checked))
                         dirty = true
                     }
-                },
-                initActionButton = { item ->
-                    val types = item.inputTypes
-                    if (types == null) {
-                        visibility = View.GONE
-                    } else {
-                        visibility = View.VISIBLE
-                        text = types.summary()
-                        isEnabled = item.inputTypesEditable
-                        contentDescription = if (item.inputTypesEditable) {
-                            getString(R.string.rime_input_types)
-                        } else {
-                            getString(R.string.rime_input_types_evo_only)
-                        }
-                        setOnClickListener { showInputTypeDialog(item) }
-                    }
                 }
             ) {
                 override fun showEntry(x: MultiItem): String = x.label
-
-                override fun showSubEntry(x: MultiItem): CharSequence? =
-                    if (x.current) getString(R.string.rime_schema_current) else null
             }
             uiRef = listUi
             ui = listUi
-            viewModel.disableToolbarEditButton()
-            withContext(Dispatchers.Main) {
-                containerView?.removeAllViews()
-                containerView?.addView(listUi.root)
-            }
+            containerView?.removeAllViews()
+            containerView?.addView(listUi.root)
             isLoading = false
         }
-        return withSettingsPage(root)
     }
 
-    /** Load declarations and deployed choices together on the engine's existing owner. */
-    private suspend fun org.fcitx.fcitx5.android.core.FcitxAPI.annotateSchemes(
-        items: List<MultiItem>,
-        current: String?,
-    ): List<MultiItem> = items.map { item ->
-        try {
-            val raw = getAddonSubConfig(ADDON_RIME, "input-types/" + item.id)
-            item.copy(
-                inputTypes = DirectRimeInputTypeOperations.decode(raw),
-                inputTypesEditable = raw.findByName("Editable")?.value == "True",
-                inputTypeTarget = raw.findByName("Target"),
-                current = !current.isNullOrBlank() && item.id == current,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Timber.w(error, "Failed to read input types for scheme %s", item.id)
-            item.copy(current = !current.isNullOrBlank() && item.id == current)
-        }
-    }
-
-    private suspend fun org.fcitx.fcitx5.android.core.FcitxAPI.readCurrentSchema(): String? = try {
-        getAddonSubConfig(ADDON_RIME, PATH_CURRENT_SCHEMA)
-            .findByName("Schema")?.value?.takeIf { it.isNotBlank() }
-    } catch (c: CancellationException) {
-        throw c
-    } catch (e: Exception) {
-        Timber.w(e, "Failed to read the active scheme")
-        null
-    }
-
-    private fun showInputTypeDialog(item: MultiItem) {
-        val types = item.inputTypes ?: return
-        if (!item.inputTypesEditable) return
-        val choices = types.selectableTypes
-        if (choices.isEmpty()) return
-        val labels = choices.map { it.label }.toTypedArray()
-        val checked = choices.indexOfFirst { it.option == types.current?.option }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.rime_input_types_for_scheme, item.label))
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                dialog.dismiss()
-                val option = choices[which].option
-                if (option != types.current?.option) {
-                    switchInputType(item, types, option)
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    /** Persist reset and activate an already deployed input type as one owner transaction. */
-    private fun switchInputType(item: MultiItem, types: RimeInputTypes, option: String) {
+    /** A schema selection changes the deployed set. Only the next owner snapshot is authoritative. */
+    private fun deploySelection(items: List<MultiItem>) {
+        val list = schemes ?: return
+        val target = schemaListTarget ?: return
+        val config = RawConfig(arrayOf(RawConfig(args.option, encodeItems(items)), target))
         val ctx = requireContext()
-        val target = item.inputTypeTarget ?: return
-        lifecycleScope.withLoadingDialog(ctx, R.string.rime_input_types_switching) {
+        deploying = true
+        viewLifecycleOwner.lifecycleScope.withLoadingDialog(ctx, R.string.rime_scheme_deploying) {
             try {
-                val raw = withContext(Dispatchers.IO) {
-                    val name = "scheme-input-type-${System.nanoTime()}"
+                withContext(NonCancellable) {
+                    val name = "scheme-selection-${System.nanoTime()}"
                     try {
-                        FcitxDaemon.connect(name).runOnReady {
-                            setAddonSubConfig(ADDON_RIME, "input-type", RawConfig(arrayOf(
-                                RawConfig("Schema", types.schemaId), RawConfig("Option", option), target,
-                            )))
-                            getAddonSubConfig(ADDON_RIME, "input-types/" + types.schemaId)
-                        }
+                        FcitxDaemon.connect(name).runOnReady { setAddonSubConfig(ADDON_RIME, PATH_SCHEMA_SELECTOR, config) }
                     } finally {
                         FcitxDaemon.disconnect(name)
-                    }
-                }
-                val updated = DirectRimeInputTypeOperations.decode(raw)
-                withContext(Dispatchers.Main) {
-                    if (isAdded) {
-                        ctx.toast(R.string.rime_input_types_switched)
-                        val index = ui?.entries?.indexOfFirst { it.id == item.id } ?: -1
-                        if (updated != null && index >= 0) {
-                            val currentItem = ui?.entries?.getOrNull(index) ?: item
-                            ui?.updateItemSilently(index, currentItem.copy(
-                                inputTypes = updated,
-                                inputTypeTarget = raw.findByName("Target"),
-                                inputTypesEditable = raw.findByName("Editable")?.value == "True",
-                            ))
-                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Timber.w(error, "Failed to switch input type %s", option)
-                if (isAdded) ctx.toast(R.string.rime_input_types_failed)
+                Timber.w(error, "Failed to deploy selected schemes")
+                ctx.toast(error.localizedMessage ?: ctx.getString(R.string.rime_scheme_deploy_failed))
+            } finally {
+                if (schemes === list) {
+                    deploying = false
+                    loadList()
+                }
             }
         }
+    }
+
+    private fun chooseKeyboard(schema: String) {
+        val list = schemes ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val profiles = withContext(Dispatchers.IO) {
+                    UserConfigFiles.listTextKeyboardLayoutProfiles().filter {
+                        UserConfigFiles.textKeyboardLayoutJson(it)?.isFile == true
+                    }
+                }
+                if (schemes === list) list.showKeyboardChoices(schema, profiles)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                context?.toast(error)
+            }
+        }
+    }
+
+    private fun loadOptions(schema: String) {
+        val list = schemes ?: return
+        val target = schemaListTarget ?: return
+        optionLoads[schema] = viewLifecycleOwner.lifecycleScope.launch {
+            readOptions(list, schema, target)
+        }
+    }
+
+    /** Keep the two protocols distinct. Both supply the same workspace target as the selection. */
+    private suspend fun FcitxAPI.schemeOptions(schema: String, target: RawConfig): Pair<List<RuntimeSetting>, Boolean> {
+        val runtime = getAddonSubConfig(ADDON_RIME, "runtime-settings/$schema")
+        val groups = DirectRimeInputTypeOperations.decodeRuntimeSettings(runtime)
+        val runtimeTarget = runtime.findByName("Target")
+        check(runtimeTarget == target || (runtimeTarget == null && groups.isEmpty())) {
+            getString(R.string.rime_scheme_settings_changed)
+        }
+        if (groups.isNotEmpty()) return groups to false
+        val legacy = getAddonSubConfig(ADDON_RIME, "input-types/$schema")
+        val types = DirectRimeInputTypeOperations.decode(legacy) ?: return emptyList<RuntimeSetting>() to false
+        check(legacy.findByName("Target") == target && types.schemaId == schema) {
+            getString(R.string.rime_scheme_settings_changed)
+        }
+        val fixed = legacy.findByName("Editable")?.value != "True"
+        val choices = if (fixed) types.types else types.selectableTypes
+        val current = types.current?.option
+        val setting = RuntimeSetting("input_types", getString(R.string.rime_input_types), false, fixed,
+            choices.map { SettingValue(it.option, it.label, it.option == current) })
+        return listOf(setting) to true
+    }
+
+    private suspend fun readOptions(list: SchemeSettingsList, schema: String, target: RawConfig) {
+        try {
+            val (groups, legacy) = viewModel.fcitx.runOnReady { schemeOptions(schema, target) }
+            if (schemes === list) list.showOptions(schema, groups, legacy)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.w(error, "Failed to read options for scheme %s", schema)
+            if (schemes === list) {
+                list.showOptions(schema, null)
+                context?.toast(error.localizedMessage ?: getString(R.string.rime_scheme_settings_failed))
+            }
+        }
+    }
+
+    private fun saveOption(schema: String, setting: RuntimeSetting, values: List<String>, legacy: Boolean) {
+        val list = schemes ?: return
+        val target = schemaListTarget ?: return
+        val ctx = requireContext()
+        val path = if (legacy) "input-type" else "runtime-setting"
+        val command = RawConfig(arrayOf(RawConfig("Schema", schema), target) + if (legacy) {
+            arrayOf(RawConfig("Option", values.single()))
+        } else {
+            arrayOf(RawConfig("Group", setting.id), RawConfig("Values", values.map { RawConfig(it, "") }.toTypedArray()))
+        })
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                viewModel.fcitx.runOnReady { setAddonSubConfig(ADDON_RIME, path, command) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w(error, "Failed to update scheme setting %s", setting.id)
+                if (schemes === list) ctx.toast(error.localizedMessage ?: ctx.getString(R.string.rime_scheme_settings_failed))
+            }
+            // A failed write may already have changed other options in this scheme.
+            if (schemes === list) {
+                readOptions(list, schema, target)
+                if (schemes === list) list.finishSaving(schema, setting.id)
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (isSchemaSelector) {
+            val state = schemes?.state() ?: schemeState
+            outState.putStringArrayList("schemas", ArrayList(state.schemas))
+            outState.putStringArrayList("groups", ArrayList(state.groups))
+            outState.putInt("scroll", state.scroll)
+        }
+    }
+
+    private fun detachSchemes() {
+        optionLoads.values.forEach { it.cancel() }
+        optionLoads.clear()
+        schemes?.let {
+            schemeState = it.state()
+            it.close()
+        }
+        schemes = null
+        schemaListTarget = null
     }
 
     override fun onStop() {
@@ -272,8 +344,9 @@ class GenericMultiSelectFragment : Fragment() {
             return
         }
 
-        lifecycleScope.launch(NonCancellable + Dispatchers.IO) {
-            val payload = encodeItems(listUi.entries)
+        val payload = encodeItems(listUi.entries)
+        val ctx = requireContext().applicationContext
+        lifecycleScope.launch(NonCancellable) {
             Timber.i(
                 "GenericMultiSelect save addon=%s path=%s option=%s rows=%d payloadLen=%d",
                 args.addon,
@@ -283,18 +356,26 @@ class GenericMultiSelectFragment : Fragment() {
                 payload.length
             )
             val config = RawConfig(arrayOf(RawConfig(args.option, payload)))
-            viewModel.fcitx.runOnReady {
-                setAddonSubConfig(args.addon, args.path, config)
+            try {
+                viewModel.fcitx.runOnReady { setAddonSubConfig(args.addon, args.path, config) }
+                if (ui === listUi && payload == encodeItems(listUi.entries)) dirty = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w(error, "Failed to save scheme selection")
+                ctx.toast(error.localizedMessage ?: ctx.getString(R.string.rime_scheme_settings_failed))
             }
-            dirty = false
         }
     }
 
-    override fun onDestroy() {
+    override fun onDestroyView() {
+        detachSchemes()
+        observedRevision = null
+        deploying = false
         containerView = null
         ui = null
         isLoading = true
-        super.onDestroy()
+        super.onDestroyView()
     }
 
     private fun parseItems(text: String): List<MultiItem> {
@@ -304,7 +385,8 @@ class GenericMultiSelectFragment : Fragment() {
             val parts = line.split('\t', limit = 3)
             if (parts.size < 3) return@mapNotNull null
             MultiItem(
-                selected = parts[0] == "1",
+                selected = parts[0] == "1" || (isSchemaSelector && parts[0] == "2"),
+                failed = isSchemaSelector && (parts[0] == "2" || parts[0] == "3"),
                 id = parts[1],
                 label = sanitizeLabel(parts[2])
             )
@@ -322,7 +404,6 @@ class GenericMultiSelectFragment : Fragment() {
     companion object {
         private const val ADDON_RIME = "rime"
         private const val PATH_SCHEMA_SELECTOR = "schema-selector"
-        private const val PATH_CURRENT_SCHEMA = "current-schema"
         private const val OPTION_SCHEMA_ITEMS = "Items"
     }
 }

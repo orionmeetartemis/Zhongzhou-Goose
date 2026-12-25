@@ -37,7 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w600dp-h1200dp-mdpi", application = FcitxApplication::class, shadows = [EditorApplicationShadow::class,
+@Config(sdk = [30], qualifiers = "w600dp-h1200dp-mdpi", application = FcitxApplication::class, shadows = [EditorApplicationShadow::class,
     AssistantSecretCryptoShadow::class, AssistantPanelClientShadow::class, AssistantPanelPendingStoreShadow::class])
 class AssistantPanelViewportTest {
     private class Workspace : AssistantWorkspace {

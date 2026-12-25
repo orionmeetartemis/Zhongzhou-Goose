@@ -1,0 +1,5 @@
+Test fixtures from amzxyz/rime-wanxiang, revision e646dbba1d3129edb9adef514dbc5986cb79a74e.
+Trailing whitespace in wanxiang.lua was removed. The Lua logic is unchanged. They are packaged only in the instrumentation APK.
+Source: https://github.com/amzxyz/rime-wanxiang/tree/e646dbba1d3129edb9adef514dbc5986cb79a74e/lua/wanxiang
+Project license: https://github.com/amzxyz/rime-wanxiang/blob/wanxiang/LICENSE
+Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/

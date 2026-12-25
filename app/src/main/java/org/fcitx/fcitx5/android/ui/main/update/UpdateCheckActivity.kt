@@ -67,6 +67,10 @@ import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 class UpdateCheckActivity : SettingsUiActivity() {
+    private companion object {
+        const val STATE_SHOW_ALL_ASSETS = "update_show_all_assets"
+    }
+
     private lateinit var toolbar: Toolbar
     private lateinit var mirrorsGroup: ChipGroup
     private lateinit var latestVersionText: TextView
@@ -146,6 +150,7 @@ class UpdateCheckActivity : SettingsUiActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showAllAssets = savedInstanceState?.getBoolean(STATE_SHOW_ALL_ASSETS) == true
         setContentView(R.layout.activity_update_check)
         toolbar = findViewById(R.id.toolbar)
         toolbar.backgroundColor = settingsColor(com.google.android.material.R.attr.colorSurfaceContainer)
@@ -184,6 +189,11 @@ class UpdateCheckActivity : SettingsUiActivity() {
         reloadMirrors()
         if (Build.VERSION.SDK_INT >= 29) HostsDownloads.prune(applicationContext)
         refreshLatestRelease()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_SHOW_ALL_ASSETS, showAllAssets)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {

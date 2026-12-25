@@ -41,7 +41,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class MacroAppActionTest {
     @Test fun missingAppTargetDoesNotLeaveADetachedSelectionInTheEditor() {

@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * through the pure [JsClipboardSyncImageEvents] functions.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class JsClipboardSyncImageWatcherTest {
     private val context: Context
         get() = RuntimeEnvironment.getApplication()

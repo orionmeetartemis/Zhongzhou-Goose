@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LayoutAssistantTextEditingPatchTest {
     private fun key(column: Int): Map<String, Any?> = mapOf(
         "type" to "MacroKey", "label" to "copy", "column" to column,

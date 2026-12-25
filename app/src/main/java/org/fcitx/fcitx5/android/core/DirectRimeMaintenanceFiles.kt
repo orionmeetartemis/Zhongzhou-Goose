@@ -2,21 +2,58 @@
 package org.fcitx.fcitx5.android.core
 
 import android.content.Context
+import org.fcitx.fcitx5.android.utils.FilePathGuard
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.data.PreparedRimeInstall
 import org.fcitx.fcitx5.android.data.RimeInstallPolicy
 import org.fcitx.fcitx5.android.data.RimeAssistantFiles
+import org.fcitx.fcitx5.android.data.RimeResourceImports
 import org.fcitx.fcitx5.android.data.WanxiangAdvancedFiles
 import org.fcitx.fcitx5.android.data.WanxiangPayload
 import org.fcitx.fcitx5.android.data.WanxiangProtection
 import org.fcitx.fcitx5.android.data.WanxiangYaml
 import org.fcitx.fcitx5.android.ui.main.rimeupdate.RimeSchemeUpdates
+import org.fcitx.fcitx5.android.ui.main.wanxiang.WanxiangSelection
 import org.fcitx.fcitx5.android.ui.main.wanxiang.WanxiangExtraDictionaries
 import org.fcitx.fcitx5.android.ui.main.wanxiang.WanxiangUpdates
 import java.util.UUID
+import java.io.File
+import java.io.IOException
+import org.fcitx.fcitx5.android.data.RimeProfileRestorePlan
 
 /** Synchronous update preparation performed on the native owner before it is stopped. */
 internal object DirectRimeMaintenanceFiles {
+    /** The only destructive deployment path. The caller must hold maintenance and stop Rime.
+     * No user-supplied relative path and no traversal through symlinks into source/user data. */
+    fun clearCompiledResources(user: File, shared: File) {
+        val root = user.canonicalFile
+        require(root.isDirectory) { "Rime 工作目录不存在" }
+        val build = File(root, "build")
+        require(!FilePathGuard.isLeafRedirected(build)) { "编译目录已重定向，已取消清理" }
+        if (!build.exists()) {
+            require(root.list()?.contains(build.name) == false) { "无法确认编译目录，已取消清理" }
+            return
+        }
+        require(build.isDirectory && !RimeProfileRestorePlan.overlap(build, shared.canonicalFile)) {
+            "编译目录不是独立目录，已取消清理"
+        }
+        val compiledOnly = requireNotNull(build.listFiles()) { "无法读取编译目录" }.firstOrNull {
+            it.name.endsWith(".schema.yaml") && !FilePathGuard.isLeafRedirected(it) && it.isFile &&
+                !File(root, it.name).isFile && !File(shared, it.name).isFile
+        }
+        require(compiledOnly == null) { "${compiledOnly?.name} 只有编译产物，请先补齐方案源文件或使用普通部署" }
+        // FilePathGuard also recognizes directory links on Windows. On pre-O Android a
+        // dangling entry has no traversable target, and delete() unlinks the leaf itself.
+        fun remove(entry: File) {
+            if (!FilePathGuard.isLeafRedirected(entry) && entry.isDirectory) {
+                val children = requireNotNull(entry.listFiles()) { "无法读取编译目录：${entry.name}" }
+                children.forEach(::remove)
+            }
+            if (!entry.delete()) throw IOException("无法清理编译产物：${entry.name}")
+        }
+        remove(build)
+    }
+
     fun prepareSettings(
         context: Context,
         directConfig: DirectRimeConfig,
@@ -98,6 +135,7 @@ internal object DirectRimeMaintenanceFiles {
         val job = RimeSchemeUpdates.directory(context, id)
         require(WanxiangPayload.child(job, "prepared").isFile) { "更新资源尚未准备完成" }
         val payload = WanxiangPayload.child(job, "payload")
+        RimeResourceImports.protectUpdate(payload, directConfig.user)
         if (payload.walkTopDown().none { it.isFile }) return null
         return PreparedRimeInstall(directConfig.user, payload, RimeInstallPolicy.CUSTOM_UPDATE)
     }
@@ -106,6 +144,7 @@ internal object DirectRimeMaintenanceFiles {
         context: Context,
         directConfig: DirectRimeConfig,
         raw: RawConfig,
+        shared: File = directConfig.user,
     ): PreparedRimeInstall? {
         directConfig.requireUpdateTarget(
             raw.findByName("Profile")!!.value,
@@ -117,9 +156,19 @@ internal object DirectRimeMaintenanceFiles {
             "wanxiang-updates/$id/payload",
         )
         val selection = WanxiangUpdates.jobSelection(context, id)
-        WanxiangProtection(selection.protection).filter(payload, directConfig.user)
-        WanxiangExtraDictionaries.verifyAuxiliary(payload.parentFile!!, payload, directConfig.user)
+        val protection = WanxiangProtection(selection.protection)
+        protection.filter(payload, directConfig.user)
         if (payload.walkTopDown().none { it.isFile }) return null
-        return PreparedRimeInstall(directConfig.user, payload, RimeInstallPolicy.WANXIANG_UPDATE)
+        // Validate remote payload with the original narrow allowlist before adding
+        // locally generated patch/manifest data. User protection still filters downloads.
+        payload.walkTopDown().filter(File::isFile).forEach {
+            require(WanxiangPayload.resource(it.relativeTo(payload).invariantSeparatorsPath, allowOverrides = true))
+        }
+        if (selection.scheme == WanxiangSelection.Scheme.PRO)
+            WanxiangExtraDictionaries.verifyAuxiliary(payload.parentFile!!, payload, directConfig.user)
+        val mount = if (selection.scheme == WanxiangSelection.Scheme.EVO && selection.autoMountExtras == true)
+            RimeResourceImports.prepareWanxiangExtras(directConfig.user, shared, payload, selection.extraDictionaries, protection)
+            else null
+        return PreparedRimeInstall(directConfig.user, payload, RimeInstallPolicy.WANXIANG_UPDATE, extraMount = mount)
     }
 }

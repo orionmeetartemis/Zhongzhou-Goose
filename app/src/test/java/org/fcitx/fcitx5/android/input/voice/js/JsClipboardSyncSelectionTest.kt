@@ -17,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class, manifest = Config.NONE)
+@Config(sdk = [30], application = Application::class, manifest = Config.NONE)
 class JsClipboardSyncSelectionTest {
     private lateinit var prefs: SharedPreferences
     private lateinit var grantPrefs: SharedPreferences

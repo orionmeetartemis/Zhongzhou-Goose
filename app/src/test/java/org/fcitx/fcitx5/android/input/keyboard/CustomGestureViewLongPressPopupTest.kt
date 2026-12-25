@@ -27,7 +27,7 @@ import java.time.Duration
  * （如 onPopupTrigger 未选中返回 false 不改变 gestureConsumed）未能抑制 click。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CustomGestureViewLongPressPopupTest {
     @Test
     fun longClickReturningFalseMustNotFireClickOnRelease() {

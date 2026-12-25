@@ -45,7 +45,7 @@ import java.time.Duration
  * 阈值按 slop 的倍数设定，避免 Robolectric 密度差异让「不到一格」变成「正好一格」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CustomGestureViewSwipeTest {
 
     private class Harness(
@@ -317,7 +317,7 @@ class CustomGestureViewSwipeTest {
     }
 
     @Test
-    @Config(sdk = [28])
+    @Config(sdk = [30])
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun clearHintFitsTheKeyboardAndOnlyRespondsInsideItsDisplayedWidth() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
@@ -395,6 +395,92 @@ class CustomGestureViewSwipeTest {
             assertEquals(0, h.clicks)
         } finally {
             h.destroy()
+        }
+    }
+
+    /**
+     * 编码区已空、预测候选还在时，空格划动要落到编辑器光标上；其余状态下方向键仍交给 Rime。
+     *
+     * 这条通道由 [BaseKeyboard.onSpaceCompositionChanged] 喂入，所以直接构造合成态，
+     * 不依赖真实输入法服务。
+     */
+    @Test fun spaceSwipeRoutesEditorCaretOnlyWhenPreeditIsEmptyAndCandidatesRemain() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val prefs = AppPrefs.getInstance().keyboard
+        val previousCursor = prefs.spaceSwipeMoveCursor.getValue()
+        val previousEditor = prefs.spaceSwipeEditorCaret.getValue()
+        val previousLongPress = prefs.spaceKeyLongPressBehavior.getValue()
+        try {
+            prefs.spaceSwipeMoveCursor.setValue(true)
+            prefs.spaceSwipeEditorCaret.setValue(true)
+            prefs.spaceKeyLongPressBehavior.setValue(SpaceLongPressBehavior.ShowPicker)
+            val activity = controller.get()
+            SplitKeyboardStateManager.init(activity)
+            val rows = listOf(listOf(SpaceKey(percentWidth = 1f)))
+            val keyboard = object : BaseKeyboard(activity, ThemePreset.PixelLight, { rows }) {
+                override fun currentLayoutSignature() = "space-editor-caret"
+            }
+            activity.setContentView(keyboard)
+            keyboard.measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY)
+            )
+            keyboard.layout(0, 0, 400, 160)
+            val actions = mutableListOf<KeyAction>()
+            keyboard.keyActionListener = KeyActionListener { action, _ -> actions += action }
+            val right = KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_Right))
+            val caretRight = KeyAction.MoveEditorCaretAction(stepsX = 1)
+
+            // 只断言按住期间的动作：抬手还会附带 VoiceInputHoldEnd。
+            fun swipeRight(expected: List<KeyAction>) {
+                val key = keyboard.allViews.filterIsInstance<KeyView>()
+                    .single { it.def.viewId == R.id.button_space }
+                val bounds = Rect(0, 0, key.width, key.height)
+                keyboard.offsetDescendantRectToMyCoords(key, bounds)
+                val x = bounds.exactCenterX()
+                val y = bounds.exactCenterY()
+                val start = SystemClock.uptimeMillis()
+                actions.clear()
+                fun touch(action: Int, elapsed: Long, dx: Float) {
+                    val event = MotionEvent.obtain(start, start + elapsed, action, x + dx, y, 0)
+                    try {
+                        assertTrue(keyboard.dispatchTouchEvent(event))
+                    } finally {
+                        event.recycle()
+                    }
+                }
+                touch(MotionEvent.ACTION_DOWN, 0, 0f)
+                touch(MotionEvent.ACTION_MOVE, 16, key.swipeThresholdX)
+                assertEquals(expected, actions)
+                touch(MotionEvent.ACTION_UP, 32, key.swipeThresholdX)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            keyboard.onSpaceCompositionChanged(
+                SpaceCompositionSnapshot(hasPreedit = false, hasCandidates = true)
+            )
+            swipeRight(listOf(caretRight))
+
+            keyboard.onSpaceCompositionChanged(
+                SpaceCompositionSnapshot(hasPreedit = true, hasCandidates = true)
+            )
+            swipeRight(listOf(right))
+
+            keyboard.onSpaceCompositionChanged(
+                SpaceCompositionSnapshot(hasPreedit = false, hasCandidates = false)
+            )
+            swipeRight(listOf(right))
+
+            prefs.spaceSwipeEditorCaret.setValue(false)
+            keyboard.onSpaceCompositionChanged(
+                SpaceCompositionSnapshot(hasPreedit = false, hasCandidates = true)
+            )
+            swipeRight(listOf(right))
+        } finally {
+            prefs.spaceSwipeMoveCursor.setValue(previousCursor)
+            prefs.spaceSwipeEditorCaret.setValue(previousEditor)
+            prefs.spaceKeyLongPressBehavior.setValue(previousLongPress)
+            controller.pause().stop().destroy()
         }
     }
 }

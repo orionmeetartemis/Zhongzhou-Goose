@@ -9,8 +9,8 @@ import java.nio.charset.CodingErrorAction
 
 /** Bundled reference data has a separate, exact allowlist; it never reads the profile directory. */
 internal class RimeAssistantKnowledge(private val openAsset: (String) -> ByteArray) {
-    constructor(context: Context) : this({ name ->
-        context.assets.open("assistants/rime/$name").use { it.readBytes() }
+    constructor(context: Context, root: String = "assistants/rime") : this({ name ->
+        context.assets.open("$root/$name").use { it.readBytes() }
     })
 
     private val hashes: Map<String, String> by lazy {
@@ -18,7 +18,8 @@ internal class RimeAssistantKnowledge(private val openAsset: (String) -> ByteArr
         val version = manifest["version"] as? JsonPrimitive
         require(version != null && !version.isString && version.intOrNull == 1) { "Unsupported Rime knowledge manifest" }
         manifest.getValue("files").jsonObject.mapValues { (path, value) ->
-            require(path.startsWith("foxy/") && path.split('/').all { part ->
+            require((path in ROOT_FILES || path.startsWith("foxy/") || path.startsWith("references/") ||
+                path.startsWith("assets/") || path.startsWith("agents/")) && path.split('/').all { part ->
                 part.isNotEmpty() && !part.startsWith('.') && part.all { it.isLetterOrDigit() || it in "_.-" }
             }) { "Invalid Rime knowledge manifest path" }
             val hash = (value as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
@@ -63,8 +64,11 @@ internal class RimeAssistantKnowledge(private val openAsset: (String) -> ByteArr
         (request[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("Rime knowledge $name must be a string")
 
     companion object {
+        const val GENERIC_ROOT = "assistants/rime"
+        const val EVO_ROOT = "assistants/rime-evo"
         const val MAX_REQUESTS = 4
         const val DEFAULT_PAGE_CHARACTERS = 4096
         const val MAX_PAGE_CHARACTERS = 16384
+        private val ROOT_FILES = setOf("SKILL.md", "LICENSE")
     }
 }

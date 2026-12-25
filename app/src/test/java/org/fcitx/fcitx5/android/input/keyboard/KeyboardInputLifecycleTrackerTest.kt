@@ -37,6 +37,28 @@ class KeyboardInputLifecycleTrackerTest {
     )
 
     @Test
+    fun caseResetsOnlyForActualChineseEnglishChanges() {
+        val tracker = KeyboardLanguageModeTracker()
+        val chinese = ime()
+        val eighteen = chinese.copy(
+            subMode = InputMethodSubMode("18键", "18键", "fcitx-rime:wanxiang_18key")
+        )
+        val english = eighteen.copy(
+            subMode = InputMethodSubMode("Latin Mode", "abc", "fcitx_rime_latin")
+        )
+        assertFalse(tracker.onInputMethodUpdate(ime(subMode = InputMethodSubMode()))) // placeholder
+        assertFalse(tracker.onInputMethodUpdate(chinese))
+        assertFalse(tracker.onInputMethodUpdate(eighteen)) // Chinese layout / scheme
+        assertFalse(tracker.onInputMethodUpdate(eighteen.copy(name = "refreshed")))
+        assertTrue(tracker.onInputMethodUpdate(english))
+        assertFalse(tracker.onInputMethodUpdate(english))
+        assertFalse(tracker.onInputMethodUpdate(english.copy(name = "refreshed")))
+        assertFalse(tracker.onInputMethodUpdate(ime(subMode = InputMethodSubMode()))) // deployment placeholder
+        assertTrue(tracker.onInputMethodUpdate(chinese))
+        assertFalse(tracker.onInputMethodUpdate(chinese))
+    }
+
+    @Test
     fun firstUpdateOnlyEstablishesBaseline() {
         val tracker = KeyboardInputLifecycleTracker()
 

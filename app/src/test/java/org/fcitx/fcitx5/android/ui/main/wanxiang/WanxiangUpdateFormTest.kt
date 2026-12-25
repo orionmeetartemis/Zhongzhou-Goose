@@ -9,6 +9,9 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.materialswitch.MaterialSwitch
+import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
@@ -26,6 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -55,13 +59,16 @@ class WanxiangUpdateFormTest {
                 assertEquals(direction, form.update.layoutDirection)
                 assertTrue(form.update.isEnabled)
                 assertEquals(View.GONE, form.cancel.visibility)
+                assertFalse(views(form).filterIsInstance<MaterialButton>().any {
+                    it.text.toString() == context.getString(R.string.wanxiang_advanced_open)
+                })
                 assertEquals(WanxiangSelection.Scheme.PRO, form.selection().scheme)
                 assertTrue(form.update.measuredHeight >= 48)
                 assertFixedFooter(form)
                 form.scroll.scrollTo(0, 0)
                 capture(form, name)
 
-                for (label in listOf(R.string.wanxiang_directory, R.string.wanxiang_protection, R.string.wanxiang_network_options)) {
+                for (label in listOf(R.string.wanxiang_show_directory, R.string.wanxiang_protection, R.string.wanxiang_network_options)) {
                     button(form, label).performClick()
                 }
                 layout(form, if (large) 320 else 360)
@@ -85,6 +92,82 @@ class WanxiangUpdateFormTest {
                 capture(form, "$name-error")
             }
         } finally { RuntimeEnvironment.setFontScale(1f); controller.get().finish(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun newFormsDefaultToEvoWhileStoredChoicesAndQueuedBaseJobsKeepTheirEdition() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = WanxiangUpdates.preferences(context)
+        val previous = preferences.getString("selection", null)
+        try {
+            preferences.edit().remove("selection").commit()
+            val initial = WanxiangUpdates.selection(context)
+            assertEquals(WanxiangSelection.Scheme.EVO, initial.scheme)
+            assertEquals(listOf(WanxiangPackage.Kind.SCHEME, WanxiangPackage.Kind.DICTIONARY),
+                initial.packages().map { it.kind })
+            assertEquals(true, initial.autoMountExtras)
+
+            // Kotlin serialization omits fields whose values are the model defaults.
+            preferences.edit().putString("selection", "{}").commit()
+            assertEquals(WanxiangSelection.Scheme.BASE, WanxiangUpdates.selection(context).scheme)
+            val queued = WanxiangUpdates.jobSelection(context, UUID.randomUUID(), "{}")
+            assertEquals(WanxiangSelection.Scheme.BASE, queued.scheme)
+            assertNull(queued.autoMountExtras)
+            assertEquals("rime-wanxiang-base.zip", queued.packages().first().name)
+            for (edition in WanxiangSelection.Scheme.entries) {
+                val selected = if (edition == WanxiangSelection.Scheme.EVO)
+                    initial.copy(evoComponents = listOf(WanxiangPackage.Kind.MODEL), autoMountExtras = false)
+                else WanxiangSelection(scheme = edition, auxiliary = "moqi", scope = WanxiangSelection.Scope.EXTRA,
+                    extraDictionaries = listOf("medical"))
+                preferences.edit().putString("selection", Json.encodeToString(selected)).commit()
+                assertEquals(selected, WanxiangUpdates.selection(context))
+            }
+        } finally { preferences.edit().putString("selection", previous).commit() }
+    }
+
+    @Test fun evoComponentsAreIndependentAndTheUpdateRequiresAtLeastOnePackage() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val context = SettingsUiPreferences.themedContext(activity, SettingsUiPreferences.read(activity))
+            val form = WanxiangUpdateForm(context, WanxiangUpdates.selection(context))
+            activity.setContentView(form)
+            form.setBusy(false, canUpdate = true)
+            layout(form, 360)
+            val choices = views(form).filterIsInstance<MaterialCheckBox>()
+            assertEquals(3, choices.size)
+            assertTrue(choices.all { it.isShown && it.height >= 48 })
+            assertEquals(1, views(form).filterIsInstance<MaterialSpinner>().count { it.isShown })
+            assertEquals(WanxiangSelection.DEFAULT_EVO_COMPONENTS, form.selection().evoComponents)
+            choices.forEach { it.isChecked = false }
+            assertFalse(form.update.isEnabled)
+            form.setExtras(listOf("medical"))
+            assertTrue(form.update.isEnabled)
+            assertEquals(WanxiangPackage.Kind.EXTRA, form.selection().packages().single().kind)
+            form.setExtras(emptyList())
+            choices.single { it.text.toString() == activity.getString(R.string.wanxiang_evo_component_model) }.performClick()
+            assertEquals(WanxiangSelection.EVO_MODEL_NAME, form.selection().packages().single().name)
+            assertTrue(form.update.isEnabled)
+            form.setBusy(true, canUpdate = true)
+            assertAllChangesDisabled(form)
+            assertFalse(form.update.isEnabled)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun evoMountingIsOptionalAndLegacyEditionsDoNotRequestIt() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val context = SettingsUiPreferences.themedContext(activity, SettingsUiPreferences.read(activity))
+            val evo = WanxiangUpdateForm(context, WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO))
+            val toggle = views(evo).filterIsInstance<MaterialSwitch>().single()
+            assertTrue(toggle.isChecked)
+            toggle.isChecked = false
+            assertEquals(false, evo.selection().autoMountExtras)
+            val reopened = WanxiangUpdateForm(context, evo.selection())
+            assertEquals(false, reopened.selection().autoMountExtras)
+            val pro = WanxiangUpdateForm(context, WanxiangSelection(scheme = WanxiangSelection.Scheme.PRO))
+            assertNull(pro.selection().autoMountExtras)
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun shortWindowsScrollTheActionsAndRestoreTheFixedFooterWhenExpanded() {
@@ -174,7 +257,6 @@ class WanxiangUpdateFormTest {
             form.setBusy(false, canUpdate = true)
             assertTrue(form.update.isEnabled)
             assertEquals(View.GONE, form.cancel.visibility)
-            assertTrue(form.advanced.isEnabled)
             assertTrue(button(form, R.string.wanxiang_protection_edit).isEnabled)
         } finally { controller.get().finish(); controller.pause().stop().destroy() }
     }
@@ -187,11 +269,12 @@ class WanxiangUpdateFormTest {
 
     private fun assertAllChangesDisabled(form: WanxiangUpdateForm) {
         views(form).filterIsInstance<MaterialSpinner>().forEach { assertFalse(it.contentDescription.toString(), it.isEnabled) }
+        views(form).filterIsInstance<MaterialCheckBox>().forEach { assertFalse(it.text.toString(), it.isEnabled) }
+        views(form).filterIsInstance<MaterialSwitch>().forEach { assertFalse(it.text.toString(), it.isEnabled) }
         for (label in listOf(R.string.wanxiang_protection_edit, R.string.wanxiang_token, R.string.wanxiang_github_check,
-                R.string.wanxiang_extra_choose, R.string.wanxiang_extra_refresh)) {
+                R.string.wanxiang_extra_choose)) {
             assertFalse(form.context.getString(label), button(form, label).isEnabled)
         }
-        assertFalse(form.advanced.isEnabled)
     }
 
     private fun isInside(view: View, ancestor: View): Boolean {

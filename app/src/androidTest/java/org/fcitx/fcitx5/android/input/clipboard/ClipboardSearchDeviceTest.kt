@@ -73,7 +73,7 @@ import java.util.UUID
 import splitties.dimensions.dp
 
 /** Actual attached window, soft keys and app connection; run only on a disposable Debug emulator. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class ClipboardSearchDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext

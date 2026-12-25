@@ -254,7 +254,7 @@ object ConfigProviders {
                 watchedPopupPresetFileName = popupFileName
                 watchedButtonsLayoutFileName = buttonsLayoutFileName
                 configWatcher = DirectoryObservers.shared.subscribe(configDir, FILE_EVENTS) { _, path ->
-                    if (path == null || path == watchedTextLayoutFileName) {
+                    if (path == null || path == watchedTextLayoutFileName || isBoundLayout(path)) {
                         notifyListeners(textLayoutListeners, "text-layout")
                     }
                     if (path == null || path == watchedPopupPresetFileName) {
@@ -315,6 +315,12 @@ object ConfigProviders {
             watchedFontDir = null
             watchedFontsetFileName = null
         }
+    }
+
+    private fun isBoundLayout(name: String): Boolean {
+        if (provider !== DefaultConfigProvider || !name.startsWith("TextKeyboardLayout.") ||
+            FcitxApplication.getInstance().isDirectBootMode) return false
+        return SchemaKeyboardBindings.profiles().any { UserConfigFiles.textKeyboardLayoutFileName(it) == name }
     }
 
     inline fun <reified T> readTextKeyboardLayout(): UserJsonConfigStore.JsonSnapshot<T>? {

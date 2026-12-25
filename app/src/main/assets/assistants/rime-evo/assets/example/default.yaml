@@ -1,0 +1,8 @@
+schema_list:
+  - schema: evo_example
+  - schema: evo_example_table
+menu:
+  page_size: 5
+ascii_composer:
+  switch_key:
+    Shift_L: inline_ascii

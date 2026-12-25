@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w1600dp-h1600dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "w1600dp-h1600dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class AssistantPageChromeTest {
     private data class Page(val chrome: AssistantPageChrome, val content: LinearLayout,

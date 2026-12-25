@@ -115,7 +115,7 @@ class SettingsUiPolishTest {
     }
 
     @Test
-    @Config(sdk = [28])
+    @Config(sdk = [30])
     fun staticMonetFallbackDoesNotAdvertiseDynamicColorMapping() {
         val (_, context) = host()
         val ui = ThemeThumbnailUi(context)
@@ -169,7 +169,7 @@ class SettingsUiPolishTest {
         val asset = ReleaseAsset("中州鹅 ARM64.apk", "https://example.invalid/app.apk", 24_000_000, null)
         val states = listOf(AssetStatus.IDLE, AssetStatus.DOWNLOADING, AssetStatus.FINISHED, AssetStatus.FAILED)
         adapter.submitList(states.mapIndexed { index, state -> AssetUiState(asset.copy(
-            name = "中州鹅-${listOf("arm64", "armv7", "x86_64", "x86")[index]}.apk",
+            name = "中州鹅-${listOf("arm64-v8a", "x86_64", "arm64-v8a", "x86_64")[index]}.apk",
             browserDownloadUrl = "https://example.invalid/$index/app.apk"), state, progressPercent = 42) })
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 8, 0, 8) }
         for (index in states.indices) {

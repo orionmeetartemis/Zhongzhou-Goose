@@ -1,6 +1,8 @@
 FROM mcr.microsoft.com/devcontainers/base:ubuntu-22.04
 
-ARG ANDROID_COMPILE_SDK=36
+# API 37 platforms are only published under minor-versioned package names
+# (platforms;android-37.0); AGP resolves compileSdk = 37 to the android-37.0 target hash.
+ARG ANDROID_PLATFORM_VERSION=37.0
 ARG ANDROID_BUILD_TOOLS=36.1.0
 ARG ANDROID_NDK_VERSION=28.0.13004108
 ARG ANDROID_CMAKE_VERSION=3.31.6
@@ -45,7 +47,7 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
     && bash -c 'set +o pipefail; yes | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses >/dev/null' \
     && sdkmanager --sdk_root="${ANDROID_HOME}" --install \
         "platform-tools" \
-        "platforms;android-${ANDROID_COMPILE_SDK}" \
+        "platforms;android-${ANDROID_PLATFORM_VERSION}" \
         "build-tools;${ANDROID_BUILD_TOOLS}" \
         "ndk;${ANDROID_NDK_VERSION}" \
         "cmake;${ANDROID_CMAKE_VERSION}" \

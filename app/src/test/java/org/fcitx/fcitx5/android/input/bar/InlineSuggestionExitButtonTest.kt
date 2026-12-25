@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
  * 图标换成了箭头（文字标签不再顶替图标），无障碍描述与剪贴板、状态区都不相同，退出后能恢复。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class InlineSuggestionExitButtonTest {
     private class HostActivity : SettingsUiActivity()
 

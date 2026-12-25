@@ -9,6 +9,8 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
+import org.fcitx.fcitx5.android.testing.FcitxDaemonTestDelegate
+import org.fcitx.fcitx5.android.testing.FcitxDaemonTestShadow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -30,12 +32,12 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
  * 跟着换。没有自定义标签的空格键则要回到按方案名算出的文案，不能停在空格上。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class SpaceKeyLabelTest {
     private val schemeName = "万象九键"
 
-    private fun keyboard(space: String, block: (TextKeyboard) -> Unit) {
+    private fun keyboard(space: String, preview: Boolean = true, block: (TextKeyboard) -> Unit) {
         val layout = Json.parseToJsonElement("""
             {"default":[[
               {"type":"AlphabetKey","main":"a","alt":"!"},
@@ -46,7 +48,7 @@ class SpaceKeyLabelTest {
             val context = RuntimeEnvironment.getApplication()
             SplitKeyboardStateManager.init(context)
             val ime = InputMethodEntry(schemeName)
-            val keyboard = TextKeyboard(context, ThemePreset.PixelLight, initialIme = ime, isPreview = true)
+            val keyboard = TextKeyboard(context, ThemePreset.PixelLight, initialIme = ime, isPreview = preview)
             keyboard.onInputMethodUpdate(ime)
             try {
                 block(keyboard)
@@ -99,6 +101,28 @@ class SpaceKeyLabelTest {
         assertEquals("合成", keyboard.spaceText())
         keyboard.onCompositionStateChanged(false)
         assertEquals("SPACE", keyboard.spaceText())
+    }
+
+    @Test @Config(shadows = [EditorApplicationShadow::class, FcitxDaemonTestShadow::class])
+    fun pendingSchemaSwitchShowsOnlyOnTheCurrentKeyboardAndRestoresItsCustomLabel() {
+        var session = 91L
+        FcitxDaemonTestShadow.install(object : FcitxDaemonTestDelegate {
+            override fun getCurrentInputSession() = session
+        })
+        val request = TextKeyboard.beginSchemaSwitch(session)
+        val space = """{"type":"SpaceKey","label":"SPACE"}"""
+        try {
+            keyboard(space, preview = false) { actual ->
+                assertEquals(actual.context.getString(R.string.rime_schema_switching), actual.spaceText())
+                keyboard(space) { assertEquals("SPACE", it.spaceText()) }
+                session++
+                actual.onInputMethodUpdate(InputMethodEntry(schemeName))
+                assertEquals("SPACE", actual.spaceText())
+            }
+        } finally {
+            TextKeyboard.finishSchemaSwitch(request)
+            FcitxDaemonTestShadow.reset()
+        }
     }
 
     /** 标签是单个字母时也不能被 Shift/Caps 改写：空格键不是字母键。 */

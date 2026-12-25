@@ -54,7 +54,7 @@ import splitties.dimensions.dp
  * 底栏是横向；网格 recycler 两者都是 `GridLayoutManager`，不参与判定。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SymbolPanelStyleTest {
 
     private fun panel(
@@ -340,7 +340,7 @@ class SymbolPanelStyleTest {
             clickKeys(results.view, "👍🏽")
             results.render(null)
             layout(results.view, 360)
-            clickKeys(results.view, "👍", "👍🏽")
+            clickKeys(results.view, "👍🏽", "👍")
             panel.detach()
         } finally {
             tone.setValue(previousTone)
@@ -374,6 +374,16 @@ class SymbolPanelStyleTest {
             panel.detach()
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test fun symbolCountsPersistWhileRecencyOrderingIsSelected() {
+        val history = RecentlyUsed("symbols-frequency-test", 3, trackFrequency = true)
+        listOf("，", "。", "，", "？").forEach(history::insert)
+        assertEquals(listOf("？", "，", "。"), history.items(rankByFrequency = false))
+        val reopened = RecentlyUsed("symbols-frequency-test", 3, trackFrequency = true)
+        assertEquals(listOf("，", "？", "。"), reopened.items(rankByFrequency = true))
+        reopened.insert("！")
+        assertEquals(listOf("，", "！", "？"), reopened.items(rankByFrequency = true))
     }
 
     @Test fun swanEmojiHasRecentTabSearchAndAnAdaptiveGrid() {
@@ -472,7 +482,7 @@ class SymbolPanelStyleTest {
                 }, actions)
 
                 keys.first().performClick()
-                assertEquals(KeyAction.LayoutSwitchAction(TextKeyboard.Name), actions.last())
+                assertEquals(KeyAction.ClosePickerAction, actions.last())
                 keys.last().performClick()
                 assertTrue(actions.last() is KeyAction.SymAction)
 
@@ -556,7 +566,7 @@ class SymbolPanelStyleTest {
     }
 
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [30])
     fun swanKaomojiMeasuresTextOnTheMinimumSdk() {
         val style = AppPrefs.getInstance().symbols.symbolPanelStyle
         val previousStyle = style.getValue()

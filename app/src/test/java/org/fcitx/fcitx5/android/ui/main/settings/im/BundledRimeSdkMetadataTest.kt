@@ -15,7 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = Application::class, qualifiers = "en")
+@Config(sdk = [30, 35], application = Application::class, qualifiers = "en")
 class BundledRimeSdkMetadataTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val unknown: String get() = context.getString(R.string.rime_engine_metadata_unknown)
@@ -26,6 +26,18 @@ class BundledRimeSdkMetadataTest {
         val metadata = BundledRimeSdkMetadata.parse("""{"schema_version":1,"librime_commit":"$commit"}""")
         assertEquals("内置中州韵", metadata.displayName(context))
         assertEquals("源码提交：0123456789ab", metadata.description(context))
+    }
+
+    @Test fun runtimeVersionIsShownBeforeSourceProvenance() {
+        val metadata = BundledRimeSdkMetadata.parse("""{"schema_version":1,"librime_commit":"$commit"}""")
+            .copy(librimeVersion = " 1.19.0 ")
+        assertEquals(
+            listOf(
+                context.getString(R.string.rime_engine_version_value, "1.19.0"),
+                "源码提交：0123456789ab",
+            ),
+            metadata.description(context).lines()
+        )
     }
 
     @Test fun developmentSdkShowsItsBaseAndSourceTreeSeparately() {

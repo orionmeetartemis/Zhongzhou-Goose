@@ -46,7 +46,7 @@ internal object DirectRimePresentation {
             else -> formatted(startupError.ifEmpty { snapshot.gateMessage })
         }
         return FcitxEvent.InputPanelEvent.Data(
-            if (preeditMode == "No") formatted(snapshot.preedit, snapshot.cursorUtf16) else FormattedText.Empty,
+            if (preeditMode == "No") panelPreedit(snapshot) else FormattedText.Empty,
             auxUp,
             FormattedText.Empty,
             tabs,
@@ -88,6 +88,29 @@ internal object DirectRimePresentation {
         )
     } else {
         FcitxEvent.CandidateListEvent(FcitxEvent.CandidateListEvent.Data(-1, candidates))
+    }
+
+    private fun panelPreedit(snapshot: Snapshot): FormattedText {
+        val text = snapshot.preedit
+        if (snapshot.selStartBytes >= snapshot.selEndBytes) return formatted(text, snapshot.cursorUtf16)
+        val start = snapshot.selStartUtf16
+        val end = snapshot.selEndUtf16
+        if (start < 0 || end <= start || end > text.length) return formatted(text, snapshot.cursorUtf16)
+
+        val strings = ArrayList<String>(3)
+        val flags = ArrayList<Int>(3)
+        if (start > 0) {
+            strings.add(text.substring(0, start))
+            flags.add(TextFormatFlag.PreeditConfirmed.flag)
+        }
+        strings.add(text.substring(start, end))
+        flags.add(TextFormatFlag.Underline.flag)
+        // The suffix is outside the active selection; it can also contain a schema prompt.
+        if (end < text.length) {
+            strings.add(text.substring(end))
+            flags.add(TextFormatFlag.PreeditRemainder.flag)
+        }
+        return FormattedText(strings.toTypedArray(), flags.toIntArray(), snapshot.cursorUtf16)
     }
 
     private fun formatted(

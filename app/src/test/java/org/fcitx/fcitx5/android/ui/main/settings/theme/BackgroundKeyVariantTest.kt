@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BackgroundKeyVariantTest {
     @Test fun keyColorSwitchReflectsPersistedPaletteOnReopen() {

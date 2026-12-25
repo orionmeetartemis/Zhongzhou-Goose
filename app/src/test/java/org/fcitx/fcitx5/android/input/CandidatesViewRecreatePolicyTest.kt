@@ -15,7 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CandidatesViewRecreatePolicyTest {
     @Test
     fun constructionSensitiveKeysRequireRecreation() {
@@ -44,6 +44,7 @@ class CandidatesViewRecreatePolicyTest {
     @Test
     fun dynamicallyHandledKeysDoNotRequireRecreation() {
         listOf(
+            "code_choice_readable",
             "show_candidates_window",
             "physical_keyboard_horizontal_candidate_bar"
         ).forEach { key ->

@@ -5,14 +5,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WanxiangPackagesTest {
-    @Test fun allVariantsHaveIndependentPublishedAssetNames() {
-        val names = WanxiangSelection.Scheme.entries.map { scheme ->
+    @Test fun independentEvoComponentsCanCombineModelAndDictionaryWithoutScheme() {
+        val selection = WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO, extraDictionaries = listOf("medical"),
+            evoComponents = listOf(WanxiangPackage.Kind.MODEL, WanxiangPackage.Kind.DICTIONARY))
+        assertEquals(listOf(WanxiangPackage.Kind.DICTIONARY, WanxiangPackage.Kind.MODEL, WanxiangPackage.Kind.EXTRA),
+            selection.packages().map { it.kind })
+        assertEquals(WanxiangPackage.Kind.EXTRA, selection.copy(evoComponents = emptyList()).packages().single().kind)
+    }
+
+    @Test fun legacyVariantsHaveIndependentPublishedAssetNames() {
+        val names = WanxiangSelection.Scheme.entries.filterNot { it == WanxiangSelection.Scheme.EVO }.map { scheme ->
             WanxiangSelection(scheme = scheme).packages().map { it.name }
         }
         assertEquals(4, names.map { it[0] }.distinct().size)
         assertEquals(4, names.map { it[1] }.distinct().size)
         assertEquals("rime-wanxiang-zrm-fuzhu.zip", names[1][0])
         assertEquals("pro-zrm-fuzhu-dicts.zip", names[1][1])
+    }
+
+    @Test fun evoUsesBranchArchiveAndDlmAcrossScopes() {
+        val evo = WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO)
+        val (scheme, dictionary, model) = evo.packages()
+        assertEquals(WanxiangSelection.EVO_ARCHIVE_URL, scheme.url)
+        assertEquals(scheme.url, dictionary.url)
+        assertEquals(WanxiangSelection.EVO_MODEL_URL, model.url)
+        assertEquals("wanxiang-lts-zh-hans.dlm", model.name)
+        assertEquals("https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm", model.url)
+        assertEquals(listOf(WanxiangSelection.EVO_MODEL_URL, WanxiangSelection.EVO_MODEL_FALLBACK_URL),
+            model.downloadSources().map { it.url })
+        assertEquals(listOf("MODEL:CNB", "MODEL"), model.downloadSources().map { it.downloadKey() })
+        assertTrue(scheme.fallbackUrl == null && dictionary.fallbackUrl == null)
+        assertEquals(listOf(model), evo.copy(scope = WanxiangSelection.Scope.MODEL).packages())
     }
 
     @Test fun stableAndPreviewOnlyChangeTheSchemeChannel() {

@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LegacySettingsMigrationTest {
     private val context = RuntimeEnvironment.getApplication()
     private val storage = context.getSharedPreferences("legacy-settings-test", Context.MODE_PRIVATE)

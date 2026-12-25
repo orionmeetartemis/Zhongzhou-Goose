@@ -4,10 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SnapshotStatisticsTest {
-    private fun snapshot(packed: Long = -1L, commit: String = "", tabsRevision: Long = 0L) = Snapshot(
+    private fun snapshot(packed: Long = -1L, commit: String = "", tabsRevision: Long = 0L,
+                         selStartBytes: Int = 0, selEndBytes: Int = 0) = Snapshot(
         1, 10, 0, false, 0, commit, "ni", "test", false, 0, true, 2,
-        arrayOf("你"), arrayOf(""), emptyArray(), "Test", 0, "你", arrayOf("1"), packed, tabsRevision
+        arrayOf("你"), arrayOf(""), emptyArray(), "Test", 0, "你", arrayOf("1"), packed, tabsRevision,
+        selStartBytes = selStartBytes, selEndBytes = selEndBytes
     )
+
+    @Test fun selectionChangesInvalidatePresentationReuse() {
+        val previous = snapshot(selStartBytes = 0, selEndBytes = 2)
+        val reused = Snapshot.reusePresentation(previous, 11)
+        assertEquals(0, reused.selStartUtf16)
+        assertEquals(2, reused.selEndUtf16)
+        assertTrue(reused.isUnchangedRelease(previous))
+        assertFalse(snapshot(selStartBytes = 1, selEndBytes = 2).isUnchangedRelease(previous))
+        assertFalse(snapshot(selEndBytes = 1).isUnchangedRelease(previous))
+    }
 
     @Test fun packedStatisticsDecodeWithoutKeepingTheRawText() {
         assertEquals(-1, snapshot().rawInputLength)

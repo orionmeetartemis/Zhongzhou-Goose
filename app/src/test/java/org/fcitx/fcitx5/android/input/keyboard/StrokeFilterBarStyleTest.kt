@@ -38,7 +38,7 @@ import splitties.dimensions.dp
 
 /** Focused widget/source regressions; no native engine or keyboard construction is needed. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class StrokeFilterBarStyleTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val theme = ThemePreset.MaterialLight

@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -14,7 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class WrappingActionRowTest {
     private fun row(rtl: Boolean = false, alignment: Int = Gravity.END): WrappingActionRow {
         val context = RuntimeEnvironment.getApplication()
@@ -50,5 +51,21 @@ class WrappingActionRowTest {
         val actions = row(rtl = true)
         assertEquals(0, actions.getChildAt(1).left)
         assertEquals(0, actions.getChildAt(2).left)
+    }
+
+    @Test fun equalWidthActionsWrapIntoReachableColumns() {
+        val context = RuntimeEnvironment.getApplication()
+        val row = WrappingActionRow(context).apply {
+            equalWidth = true
+            repeat(4) { addView(View(context), ViewGroup.MarginLayoutParams(80, 48)) }
+            measure(View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.AT_MOST))
+            layout(0, 0, measuredWidth, measuredHeight)
+        }
+        assertEquals(96, row.getChildAt(0).width)
+        assertEquals(row.getChildAt(0).width, row.getChildAt(1).width)
+        assertEquals(row.getChildAt(0).top, row.getChildAt(1).top)
+        assertTrue(row.getChildAt(2).top > row.getChildAt(0).top)
+        assertEquals(row.getChildAt(2).width, row.getChildAt(3).width)
     }
 }

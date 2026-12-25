@@ -154,7 +154,7 @@ abstract class BaseInputView(
      * 按住（判定阈值同长按）后：
      * - 向上滑 → 弹出单字窗，滑到哪个字就高亮哪个，抬手提交该字；弹窗外抬手取消；
      * - 向下滑 → 呼出候选操作菜单（忘记词汇等）。
-     * 按住不动直接抬手 → 回落到原有的长按菜单，行为与改动前一致。
+     * 达到长按阈值时显示候选操作菜单。向上滑时关闭菜单并进入单字选择。
      *
      * 之所以用按住后滑动而不是直接滑动：直接滑动要在按下时就夺走父容器的触摸拦截，
      * 展开候选列表就没法上下滚动翻页了。按住后才接管，未按住时的滑动完全留给父容器。
@@ -168,13 +168,14 @@ abstract class BaseInputView(
         global: Boolean = false,
         resolveIndex: () -> Int
     ) {
-        candidateAnchorOwners[view] = Any()
+        registerCandidateActionAnchor(view)
         var gestureCancelled = false
         var popup: CandidateCharacterPopup? = null
         // 本次按住是否已经选定方向（上滑弹字窗 / 下滑弹菜单）；选定后不再改向。
         var directionLocked = false
 
         view.holdSwipeEnabled = true
+        view.openLongPressOnHold = true
         view.swipeThresholdY = resources.displayMetrics.density * 20f
         // 仅用于感知 ACTION_CANCEL（手势被 RecyclerView 滚动等打断时关闭弹窗）；
         // 返回 false，不消费点击/长按事件。无障碍点击委托给 CustomGestureView 自身。
@@ -217,6 +218,7 @@ abstract class BaseInputView(
                             // the character picker; subsequent moves reuse the popup below.
                             val characters = text.candidateCharacters()
                             if (characters.isEmpty()) return@OnGestureListener false
+                            invalidateCandidateActionMenu()
                             directionLocked = true
                             popup = CandidateCharacterPopup(view, characters, theme).also {
                                 candidateCharacterPopup = it
@@ -230,7 +232,8 @@ abstract class BaseInputView(
                         // 向下滑：呼出候选操作菜单（忘记词汇等）
                         event.totalY > 0 -> {
                             directionLocked = true
-                            showCandidateActionMenu(resolveIndex(), text, view, global)
+                            if (candidateActionAnchor !== view)
+                                showCandidateActionMenu(resolveIndex(), text, view, global)
                             true
                         }
 
@@ -258,13 +261,23 @@ abstract class BaseInputView(
         }
     }
 
-    fun unbindCandidateGesture(view: CustomGestureView) {
+    fun registerCandidateActionAnchor(view: View) {
+        if (candidateActionAnchor === view) invalidateCandidateActionMenu()
+        candidateAnchorOwners[view] = Any()
+    }
+
+    fun unregisterCandidateActionAnchor(view: View) {
         candidateAnchorOwners.remove(view)
         if (candidateActionAnchor === view) invalidateCandidateActionMenu()
+    }
+
+    fun unbindCandidateGesture(view: CustomGestureView) {
+        unregisterCandidateActionAnchor(view)
         dismissCandidateCharacterPopup()
         view.setOnTouchListener(null)
         view.onGestureListener = null
         view.holdSwipeEnabled = false
+        view.openLongPressOnHold = false
         view.parent?.requestDisallowInterceptTouchEvent(false)
     }
 
@@ -318,7 +331,9 @@ abstract class BaseInputView(
         candidateActionAnchor = view
         candidateActionJob = service.lifecycleScope.launch {
             val actions = try {
-                candidateMenuRequests.loadIfCurrent(request) { fcitx.runOnReady { getCandidateActions(idx) } }
+                candidateMenuRequests.loadIfCurrent(request) {
+                    fcitx.runOnReady { getCandidateActions(idx, global, context) }
+                }
             } catch (_: FcitxDisconnectedException) { null } ?: return@launch
             if (actions.isEmpty()) return@launch
             InputFeedbacks.hapticFeedback(view, longPress = true)

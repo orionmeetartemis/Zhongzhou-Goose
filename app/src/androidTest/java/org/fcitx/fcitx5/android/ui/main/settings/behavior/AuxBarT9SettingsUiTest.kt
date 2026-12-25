@@ -38,7 +38,7 @@ import splitties.dimensions.dp
 import java.util.UUID
 
 /** Device regression tests for the auxiliary bar editor. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class AuxBarT9SettingsUiTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private fun onMain(block: () -> Unit) = instrumentation.runOnMainSync(block)

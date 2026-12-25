@@ -65,7 +65,7 @@ internal class DownloadMediaFixture : ContentProvider() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class DownloadPublisherTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var media: DownloadMediaFixture

@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ComposeKeyFaceGeometryTest {
     private fun faceWidths(keys: List<AltTextKeyView>) = keys.map { key ->
         key.measure(View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),

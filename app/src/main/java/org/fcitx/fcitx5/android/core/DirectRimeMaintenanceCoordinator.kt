@@ -34,13 +34,35 @@ internal class DirectRimeMaintenanceCoordinator<B>(private val owner: Owner<B>) 
 
     private val mutex = Mutex()
 
-    suspend fun run(refreshAfterOperation: Boolean = true, operation: () -> Unit) = mutex.withLock {
-        // Keep the original barrier outside try: entering can fail before recovery is active.
-        val (token, previousBinding) = owner.enterMaintenance()
+    suspend fun <T> run(
+        refreshAfterOperation: Boolean = true,
+        checkAdmission: () -> Unit = {},
+        controlPlaneLease: () -> AutoCloseable = { AutoCloseable {} },
+        operation: () -> T
+    ): T = mutex.withLock {
+        checkAdmission()
+        val lease = controlPlaneLease()
+        var primaryFailure: Throwable? = null
         try {
-            runOwnerCriticalSection(token, previousBinding, refreshAfterOperation, operation)
+            // Keep the original barrier outside its recovery try: entering can fail before
+            // maintenance recovery is active, but the control-plane lease must still be closed.
+            val (token, previousBinding) = owner.enterMaintenance()
+            try {
+                runOwnerCriticalSection(token, previousBinding, refreshAfterOperation, operation)
+            } finally {
+                leaveMaintenanceOnOwner()
+            }
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
         } finally {
-            owner.leaveMaintenance()
+            try {
+                lease.close()
+            } catch (close: Throwable) {
+                val primary = primaryFailure
+                if (primary == null) throw close
+                if (close !== primary) primary.addSuppressed(close)
+            }
         }
     }
 
@@ -109,7 +131,7 @@ internal class DirectRimeMaintenanceCoordinator<B>(private val owner: Owner<B>) 
                     failure = error
                 }
             } finally {
-                owner.leaveMaintenance()
+                leaveMaintenanceOnOwner()
             }
             failure?.let { error ->
                 if (!commitStarted) abandonPreparation(error)
@@ -129,21 +151,22 @@ internal class DirectRimeMaintenanceCoordinator<B>(private val owner: Owner<B>) 
         }
     }
 
-    private suspend fun runOwnerCriticalSection(
+    private suspend fun <T> runOwnerCriticalSection(
         token: Long,
         previousBinding: B?,
         refreshAfterOperation: Boolean,
-        operation: () -> Unit,
-    ) {
-        try {
+        operation: () -> T,
+    ): T {
+        return try {
             owner.onOwner {
                 owner.clearBinding(token)
                 owner.publishMaintenanceStatus(token)
                 owner.showUnavailable("正在部署，请稍候…")
-                operation()
+                val result = operation()
                 if (refreshAfterOperation) owner.refreshSchemas()
                 owner.completeActivation()
                 restoreBinding(token, previousBinding)
+                result
             }
         } catch (error: Exception) {
             try {
@@ -164,6 +187,12 @@ internal class DirectRimeMaintenanceCoordinator<B>(private val owner: Owner<B>) 
             }
             throw error
         }
+    }
+
+    // Both paths reopen input and publish the new deployment generation on the native owner,
+    // even when the caller was cancelled while waiting for maintenance.
+    private suspend fun leaveMaintenanceOnOwner() = withContext(NonCancellable) {
+        owner.onOwner { owner.leaveMaintenance() }
     }
 
     private class Box<T>(val value: T)

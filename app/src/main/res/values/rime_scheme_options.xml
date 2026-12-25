@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rime_scheme_deploying">正在部署输入方案…</string>
+    <string name="rime_scheme_deploy_failed">部署失败</string>
+    <string name="rime_scheme_expanded">已展开</string>
+    <string name="rime_scheme_collapsed">已收起</string>
+    <string name="rime_setting_fixed_value">%1$s · 固定</string>
+    <string name="rime_settings_selected_count">已选 %1$d 项</string>
+    <string name="rime_schema_keyboard">键盘套装</string>
+    <string name="rime_keyboard_follow_global">跟随全局</string>
+</resources>

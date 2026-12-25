@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsTextProcessingProjectionTest {
     private val services = mutableListOf<FcitxInputMethodService>()
     private fun service() = Robolectric.buildService(FcitxInputMethodService::class.java).get().also(services::add)

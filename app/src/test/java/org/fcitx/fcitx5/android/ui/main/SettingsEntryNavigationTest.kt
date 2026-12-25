@@ -13,6 +13,7 @@ import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.fragment.findNavController
 import androidx.preference.ListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceManager
@@ -33,13 +34,18 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.StrokeGestureSensitivityLevel
 import org.fcitx.fcitx5.android.ui.main.modified.MyListPreferenceDialogFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.AdvancedSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.DataBackupFragment
-import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.PopupEditorActivity
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeDataUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.TextKeyboardLayoutEditorActivity
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.TextKeyboardLayoutProfileManagerActivity
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeEngineManagerActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
@@ -59,7 +65,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FcitxDaemonTestShadow::class])
 class SettingsEntryNavigationTest {
     private var originalAppPrefs: AppPrefs? = null
@@ -96,16 +102,18 @@ class SettingsEntryNavigationTest {
 
     private fun page(block: (MainActivity, () -> PreferenceFragmentCompat) -> Unit) {
         // STARTED is enough to navigate; About's foreground release check is outside this test.
-        val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).create().start().visible()
+        val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).create().start().resume().visible()
         try {
             val activity = controller.get()
             val nav = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
             fun current(): PreferenceFragmentCompat {
+                shadowOf(Looper.getMainLooper()).idle()
                 nav.childFragmentManager.executePendingTransactions()
+                shadowOf(Looper.getMainLooper()).idle()
                 return nav.childFragmentManager.primaryNavigationFragment as PreferenceFragmentCompat
             }
             block(activity, ::current)
-        } finally { controller.stop().destroy() }
+        } finally { controller.pause().stop().destroy() }
     }
 
     private fun PreferenceGroup.entries(): List<Preference> = (0 until preferenceCount).map(::getPreference)
@@ -276,9 +284,18 @@ class SettingsEntryNavigationTest {
         val home = current()
         home.preferenceScreen.find(activity.getString(R.string.about)).performClick()
         val about = current() as AboutFragment
-        val entries = about.preferenceScreen.entries()
-        val guide = entries.indexOfFirst { it.title == activity.getString(R.string.direct_rime_about_guide) }
-        val faq = entries[guide + 1]
+        val groups = about.preferenceScreen.entries().filterIsInstance<PreferenceCategory>()
+        assertEquals(
+            listOf(
+                activity.getString(R.string.direct_rime_app_name),
+                activity.getString(R.string.version),
+                activity.getString(R.string.source_code)
+            ),
+            groups.map { it.title.toString() }
+        )
+        val entries = groups.flatMap { it.entries() }.filterNot { it is PreferenceCategory }
+        val guide = entries.single { it.title == activity.getString(R.string.direct_rime_about_guide) }
+        val faq = entries[entries.indexOf(guide) + 1]
         assertEquals(activity.getString(R.string.faq), faq.title)
         faq.performClick()
         val intent = shadowOf(activity).nextStartedActivity
@@ -313,21 +330,48 @@ class SettingsEntryNavigationTest {
         assertTrue(current() is DeveloperFragment)
     }
 
-    @Test fun customSchemeUpdateImmediatelyFollowsWanxiangInTheSameGroup() = page { activity, current ->
+    @Test fun engineEntriesFollowTheConfiguredInputWorkflow() = page { activity, current ->
         val rimeEngine = current().preferenceScreen.find(activity.getString(R.string.settings_home_category_rime_engine)) as PreferenceGroup
         assertEquals(
             listOf(
-                activity.getString(R.string.rime_settings),
-                activity.getString(R.string.wanxiang_group)
+                activity.getString(R.string.rime_schema_selector_title),
+                activity.getString(R.string.rime_resource_imports),
+                activity.getString(R.string.user_dictionaries),
+                activity.getString(R.string.settings_home_rime_data_updates),
+                activity.getString(R.string.rime_engine_variants_title)
             ),
             rimeEngine.entries().map { it.title }
         )
-        rimeEngine.find(activity.getString(R.string.wanxiang_group)).performClick()
-        val group = current() as RimeSchemeUpdatesFragment
-        assertEquals(listOf(activity.getString(R.string.wanxiang_update), activity.getString(R.string.scheme_update_title)), group.preferenceScreen.entries().map { it.title })
-        group.preferenceScreen.entries()[1].performClick()
-        assertEquals(org.fcitx.fcitx5.android.ui.main.rimeupdate.RimeSchemeUpdateActivity::class.java.name,
+        rimeEngine.find(activity.getString(R.string.rime_engine_variants_title)).performClick()
+        assertEquals(RimeEngineManagerActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+        rimeEngine.find(activity.getString(R.string.rime_resource_imports)).performClick()
+        assertEquals(org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity::class.java.name,
             shadowOf(activity).nextStartedActivity.component?.className)
+        rimeEngine.find(activity.getString(R.string.user_dictionaries)).performClick()
+        assertEquals(RimeUserDictionariesActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
+        rimeEngine.find(activity.getString(R.string.settings_home_rime_data_updates)).performClick()
+        val dataAndUpdates = current() as RimeDataUpdatesFragment
+        val sections = dataAndUpdates.preferenceScreen.entries().filterIsInstance<PreferenceCategory>()
+        assertEquals(
+            listOf(
+                activity.getString(R.string.wanxiang_group),
+                activity.getString(R.string.settings_rime_section_data)
+            ),
+            sections.map { it.title.toString() }
+        )
+        assertEquals(
+            listOf("wanxiang_update", "scheme_update"),
+            sections[0].entries().map { it.key }
+        )
+        assertEquals(
+            listOf("UserDataDir", "DataDirManager", "ImportProfile", "rime_configuration_assistant",
+                "DeployAction", "SynchronizeAction", "rime_clean_deploy"),
+            sections[1].entries().map { it.key }
+        )
+        val indexedWanxiang = SettingsSearchIndex.entries(activity).single { it.titleRes == R.string.wanxiang_update }
+        assertEquals(org.fcitx.fcitx5.android.ui.main.wanxiang.WanxiangUpdateActivity::class.java,
+            indexedWanxiang.activityClass)
         val indexed = SettingsSearchIndex.entries(activity).single { it.titleRes == R.string.scheme_update_title }
         assertEquals(org.fcitx.fcitx5.android.ui.main.rimeupdate.RimeSchemeUpdateActivity::class.java, indexed.activityClass)
     }
@@ -336,6 +380,49 @@ class SettingsEntryNavigationTest {
         val categories = current().preferenceScreen.entries().filterIsInstance<PreferenceGroup>()
         assertEquals(activity.getString(R.string.settings_home_category_rime_engine), categories.first().title)
         assertEquals(activity.getString(R.string.settings_home_category_daily), categories[1].title)
+    }
+
+    @Test fun keyboardSettingsPromoteLayoutToolsIntoTheParentPage() = page { activity, current ->
+        current().preferenceScreen.find(activity.getString(R.string.settings_group_keyboard)).performClick()
+        val page = current() as KeyboardSettingsFragment
+        val section = requireNotNull(page.preferenceScreen.findPreference<PreferenceCategory>("keyboard_editors"))
+        assertEquals(activity.getString(R.string.keyboard_category_editors), section.title.toString())
+        assertEquals(
+            listOf(
+                "tool_text_layout_manager",
+                "tool_text_layout_editor",
+                "tool_numeric_layout_override",
+                "tool_popup_editor",
+                "tool_web_editor_bridge",
+            ),
+            section.entries().map { it.key },
+        )
+
+        section.find(activity.getString(R.string.text_keyboard_layout_manage_title)).performClick()
+        assertEquals(TextKeyboardLayoutProfileManagerActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
+        section.find(activity.getString(R.string.edit_text_keyboard_layout)).performClick()
+        assertEquals(TextKeyboardLayoutEditorActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
+
+        val search = SettingsSearchIndex.entries(activity)
+        val sectionEntry = search.single { it.titleRes == R.string.keyboard_category_editors }
+        assertEquals(SettingsRoute.VirtualKeyboard, sectionEntry.route)
+        assertEquals("keyboard_editors", sectionEntry.preferenceKey)
+        assertEquals(TextKeyboardLayoutProfileManagerActivity::class.java,
+            search.single { it.titleRes == R.string.text_keyboard_layout_manage_title }.activityClass)
+        assertEquals(TextKeyboardLayoutEditorActivity::class.java,
+            search.single { it.titleRes == R.string.edit_text_keyboard_layout }.activityClass)
+        assertEquals(PopupEditorActivity::class.java,
+            search.single { it.titleRes == R.string.edit_popup_preset }.activityClass)
+        for ((title, key) in listOf(
+            R.string.numeric_layout_override_title to "tool_numeric_layout_override",
+            R.string.web_editor_bridge_title to "tool_web_editor_bridge",
+        )) {
+            val entry = search.single { it.titleRes == title }
+            assertEquals(SettingsRoute.VirtualKeyboard, entry.route)
+            assertEquals(key, entry.preferenceKey)
+        }
     }
 
     private fun rimePage(raw: RawConfig, block: (MainActivity, InputMethodConfigFragment) -> Unit) {
@@ -350,16 +437,82 @@ class SettingsEntryNavigationTest {
         } as FcitxAPI
         FcitxDaemonTestShadow.install(SettingsNavigationDaemonDelegate(api))
         page { activity, current ->
-            current().preferenceScreen.find(activity.getString(R.string.rime_settings)).performClick()
+            val home = current()
+            home.findNavController().navigate(SettingsRoute.InputMethodConfig(activity.getString(R.string.rime_settings), "rime"))
             val rime = current() as InputMethodConfigFragment
             shadowOf(Looper.getMainLooper()).idle()
             block(activity, rime)
         }
     }
 
+    @Test fun mergedRimePageOffersDirectUpdateAndDataEntries() = page { activity, current ->
+        current().preferenceScreen.find(activity.getString(R.string.settings_home_rime_data_updates)).performClick()
+        val page = current() as RimeDataUpdatesFragment
+        val sections = page.preferenceScreen.entries().filterIsInstance<PreferenceCategory>()
+        assertEquals(
+            listOf(activity.getString(R.string.wanxiang_group), activity.getString(R.string.settings_rime_section_data)),
+            sections.map { it.title.toString() },
+        )
+        val data = sections[1]
+        assertEquals(
+            listOf("UserDataDir", "DataDirManager", "ImportProfile", "rime_configuration_assistant",
+                "DeployAction", "SynchronizeAction", "rime_clean_deploy"),
+            data.entries().map { it.key },
+        )
+        assertTrue(data.entries().all { it.icon != null })
+        assertEquals(activity.getString(R.string.direct_rime_user_data_dir),
+            data.find(activity.getString(R.string.direct_rime_user_data_dir)).title.toString())
+
+        val search = SettingsSearchIndex.entries(activity)
+        assertEquals(SettingsRoute.RimeDataUpdates,
+            search.single { it.titleRes == R.string.settings_home_rime_data_updates }.route)
+        assertEquals("UserDataDir",
+            search.single { it.titleRes == R.string.settings_rime_section_data }.preferenceKey)
+        for (title in listOf(R.string.direct_rime_redeploy, R.string.direct_rime_sync_user_dictionary, R.string.rime_clean_deploy)) {
+            val result = search.single { it.titleRes == title }
+            assertEquals(SettingsRoute.RimeDataUpdates, result.route)
+            assertEquals(data.find(activity.getString(title)).key, result.preferenceKey)
+        }
+    }
+
+    @Test fun preeditAndInputSwitchesUseTheInputGroupAndReadBackTheEngineValue() {
+        val config = DirectRimeConfig(RuntimeEnvironment.getApplication())
+        val raw = config.describe()
+        val api = Proxy.newProxyInstance(FcitxAPI::class.java.classLoader, arrayOf(FcitxAPI::class.java)) { _, method, args ->
+            when (method.name) {
+                "getImConfig" -> raw
+                "setImConfig" -> {
+                    assertEquals("rime", args!![0])
+                    assertEquals("ComposingText", (args[1] as RawConfig)["PreeditMode"].value)
+                    raw["cfg"]["PreeditMode"].value = "CommitPreview"
+                    Unit
+                }
+                else -> error("Unexpected engine operation: "+method.name)
+            }
+        } as FcitxAPI
+        FcitxDaemonTestShadow.install(SettingsNavigationDaemonDelegate(api))
+        page { activity, current ->
+            current().preferenceScreen.find(activity.getString(R.string.settings_group_input)).performClick()
+            val input = current().preferenceScreen
+            val mode = requireNotNull(input.findPreference<ListPreference>("PreeditMode"))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("No", mode.value)
+            assertFalse(mode.callChangeListener("ComposingText"))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("CommitPreview", mode.value)
+            assertFalse(mode.isPersistent)
+            for (key in listOf("start_in_chinese_mode", "use_single_rime_session", "allow_ime_in_password_fields")) {
+                assertNotNull(input.findPreference<SwitchPreferenceCompat>(key))
+            }
+        }
+    }
+
     @Test fun engineVariantsOpensFromRimeSettingsWhenConfigurationIsUnavailable() = rimePage(RawConfig()) { activity, rime ->
         val variants = rime.preferenceScreen.findPreference<Preference>("rime_engine_variants")!!
-        assertSame(variants, rime.preferenceScreen.entries().first())
+        assertEquals(activity.getString(R.string.user_dictionaries), rime.preferenceScreen.entries().first().title)
+        rime.preferenceScreen.findPreference<Preference>("rime_user_dictionaries")!!.performClick()
+        assertEquals(RimeUserDictionariesActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
         rime.preferenceScreen.find(activity.getString(R.string.direct_rime_config_unavailable))
         variants.performClick()
         assertEquals(RimeEngineManagerActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
@@ -371,7 +524,10 @@ class SettingsEntryNavigationTest {
             RawConfig("desc", arrayOf(RawConfig("External", "fcitx://test?app_proto=999")))
         ))
         rimePage(raw) { activity, rime ->
-            assertEquals(activity.getString(R.string.rime_engine_variants_title), rime.preferenceScreen.entries().first().title)
+            assertEquals(activity.getString(R.string.user_dictionaries), rime.preferenceScreen.entries().first().title)
+            assertTrue(rime.preferenceScreen.entries().any {
+                it.title == activity.getString(R.string.rime_engine_variants_title)
+            })
             rime.preferenceScreen.find(activity.getString(R.string.config_protocol_not_supported_title))
             rime.preferenceScreen.findPreference<Preference>("rime_engine_variants")!!.performClick()
             assertEquals(RimeEngineManagerActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
@@ -386,8 +542,10 @@ class SettingsEntryNavigationTest {
             ))))))
         ))
         rimePage(raw) { activity, rime ->
-            assertEquals(listOf(activity.getString(R.string.rime_engine_variants_title),
-                activity.getString(R.string.rime_assistant_title), "Engine option",
+            assertEquals(listOf(activity.getString(R.string.user_dictionaries),
+                activity.getString(R.string.rime_engine_variants_title),
+                activity.getString(R.string.rime_assistant_title), activity.getString(R.string.rime_resource_imports),
+                activity.getString(R.string.rime_clean_deploy), "Engine option",
                 activity.getString(R.string.use_single_rime_session),
                 activity.getString(R.string.start_in_chinese_mode),
                 activity.getString(R.string.allow_ime_in_password_fields)),
@@ -403,7 +561,7 @@ class SettingsEntryNavigationTest {
         rimePage(descriptor) { _, rime ->
             val screen = rime.preferenceScreen
             assertEquals("中州韵引擎设置", rime.getPageTitle())
-            listOf("启用的输入方案", "用户数据目录", "数据目录管理", "导入中州韵方案 ZIP",
+            listOf("输入方案", "用户数据目录", "数据目录管理", "导入中州韵方案 ZIP",
                 "重新部署", "同步用户词典").forEach { screen.find(it) }
             val preedit = screen.find("编辑器内预编辑") as ListPreference
             assertEquals(listOf("不显示", "编码", "候选预览"), preedit.entries.toList())
@@ -411,31 +569,37 @@ class SettingsEntryNavigationTest {
         }
     }
 
-    @Test fun webDavSyncEntryLivesUnderDataBackupAndSearchUsesThatPath() = page { activity, current ->
-        current().preferenceScreen.find(activity.getString(R.string.settings_group_data)).performClick()
-        val backup = current() as DataBackupFragment
-        val categories = backup.preferenceScreen.entries().filterIsInstance<PreferenceGroup>()
-        assertEquals(activity.getString(R.string.webdav_sync_category), categories.last().title)
-        val webdav = backup.preferenceScreen.findPreference<Preference>("webdav_sync")!!
-        assertEquals(activity.getString(R.string.webdav_sync_title), webdav.title)
-        webdav.performClick()
-        assertEquals(WebDavSyncActivity::class.java.name,
+    @Test fun webDavSyncIsManagedFromUserDictionariesAndSearchUsesItsPage() = rimePage(RawConfig()) { activity, rime ->
+        rime.preferenceScreen.findPreference<Preference>("rime_user_dictionaries")!!.performClick()
+        assertEquals(RimeUserDictionariesActivity::class.java.name,
             shadowOf(activity).nextStartedActivity.component?.className)
-
         val indexed = SettingsSearchIndex.entries(activity).single { it.titleRes == R.string.webdav_sync_title }
         assertEquals(WebDavSyncActivity::class.java, indexed.activityClass)
         assertEquals(
-            listOf(R.string.settings_search_group_android, R.string.settings_group_data, R.string.webdav_sync_category),
+            listOf(
+                R.string.settings_search_group_android,
+                R.string.settings_home_category_rime_engine,
+                R.string.user_dictionaries
+            ),
             indexed.pathRes
         )
     }
 
-    @Test fun engineSearchKeepsDirectActivityAndUsesRimeSettingsBreadcrumb() = page { activity, _ ->
+    @Test fun engineSearchMatchesTheFiveHomeEntriesAndInputOptions() = page { activity, _ ->
         val entries = SettingsSearchIndex.entries(activity)
         val variants = entries.single { it.titleRes == R.string.rime_engine_variants_title }
-        val breadcrumb = listOf(R.string.settings_search_group_android,
-            R.string.settings_home_category_rime_engine, R.string.rime_settings)
-        assertEquals(breadcrumb, variants.pathRes)
+        val home = listOf(R.string.settings_search_group_android, R.string.settings_home_category_rime_engine)
+        val combined = home + R.string.settings_home_rime_data_updates
+        val breadcrumb = listOf(R.string.settings_search_group_android, R.string.settings_group_input)
+        assertEquals(home, variants.pathRes)
+        assertEquals(home, entries.single { it.titleRes == R.string.rime_resource_imports }.pathRes)
+        val userDictionaries = entries.single { it.titleRes == R.string.user_dictionaries }
+        assertEquals(home, userDictionaries.pathRes)
+        assertEquals(RimeUserDictionariesActivity::class.java, userDictionaries.activityClass)
+        assertEquals(SettingsRoute.inputSchemes(activity), entries.single { it.titleRes == R.string.rime_schema_selector_title }.route)
+        assertEquals(SettingsRoute.RimeDataUpdates, entries.single { it.titleRes == R.string.rime_clean_deploy }.route)
+        assertEquals(combined, entries.single { it.titleRes == R.string.settings_rime_section_data }.pathRes)
+        assertEquals(combined, entries.single { it.titleRes == R.string.wanxiang_group }.pathRes)
         assertEquals(RimeEngineManagerActivity::class.java, variants.activityClass)
         assertNull(variants.route)
         assertEquals(breadcrumb, entries.single { it.titleRes == R.string.start_in_chinese_mode }.pathRes)

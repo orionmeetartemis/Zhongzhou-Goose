@@ -33,6 +33,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.CommitAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.DeleteSelectionAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.FcitxKeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.LangSwitchAction
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction.MoveEditorCaretAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.MoveSelectionAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.PickerSwitchAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.ShowInputMethodPickerAction
@@ -44,7 +45,6 @@ import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.voice.SpeechRecognizerVoiceController
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
-import org.fcitx.fcitx5.android.ui.main.settings.behavior.manager.SubModeManager
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.mechdancer.dependency.Dependent
 import org.fcitx.fcitx5.android.input.dependency.InputUniqueComponent
@@ -81,7 +81,7 @@ class CommonKeyActionListener :
     private var voiceHoldActive = false
 
     // Store the prior non-first schema so toggling back from the first one restores it.
-    private var rimeSchemaToRestoreAfterFirst: Int? = null
+    private var rimeSchemaToRestoreAfterFirst: String? = null
 
     // there should be a new fcitx API for this
     /**
@@ -110,9 +110,7 @@ class CommonKeyActionListener :
     }
 
     /**
-     * Rime 专版：语言键或空格键长按弹出 Rime 方案切换菜单。
-     * 方案名/id 从 SubModeManager 的状态区方案菜单解析（与「不同方案不同布局」共用
-     * 同一 selector 语义），点选后走 activateAction 写回引擎。
+     * 语言键或空格键长按弹出 Rime 方案切换菜单。
      */
     private fun showRimeSchemaMenu() {
         val ownerService = service
@@ -138,44 +136,23 @@ class CommonKeyActionListener :
         }
     }
 
-    private suspend fun FcitxAPI.rimeSchemaEntries(): Pair<List<Pair<String, Int>>, String?> {
-        val ime = runCatching { currentIme() }.getOrNull()
-            ?: return emptyList<Pair<String, Int>>() to null
-        if (!ime.uniqueName.equals("rime", ignoreCase = true) &&
-            !ime.addon.equals("rime", ignoreCase = true)
-        ) {
-            return emptyList<Pair<String, Int>>() to null
-        }
-        val entries = runCatching {
-            SubModeManager.resolveSchemaMenuEntries(statusArea())
-        }.getOrDefault(emptyList())
-        val currentSchema = ime.subMode.label.ifEmpty { ime.subMode.name }.trim()
-        return entries to currentSchema
+    private suspend fun FcitxAPI.cycleRimeSchema(session: Long) {
+        val menu = rimeSchemaMenu()
+        if (menu.inputSession != session || menu.entries.isEmpty()) return
+        val currentIndex = menu.entries.indexOfFirst { it.id == menu.activeId }
+        val nextIndex = (currentIndex + 1) % menu.entries.size
+        if (nextIndex != currentIndex) selectRimeSchema(menu.entries[nextIndex].id, menu.inputSession)
     }
 
-    private suspend fun FcitxAPI.cycleRimeSchema() {
-        val (entries, currentSchema) = rimeSchemaEntries()
-        if (entries.isEmpty()) return
-        val currentIndex = entries.indexOfFirst { it.first == currentSchema }
-        val nextIndex = if (currentIndex < 0) 0 else (currentIndex + 1) % entries.size
-        if (nextIndex != currentIndex) activateAction(entries[nextIndex].second)
-    }
-
-    private suspend fun FcitxAPI.toggleRimeSchema() {
-        val (entries, currentSchema) = rimeSchemaEntries()
-        if (entries.size < 2) return
-        val currentIndex = entries.indexOfFirst { it.first == currentSchema }
-        val targetIndex = when {
-            currentIndex == 0 -> entries.indexOfFirst {
-                it.second == rimeSchemaToRestoreAfterFirst
-            }.takeIf { it > 0 } ?: 1
-            currentIndex > 0 -> {
-                rimeSchemaToRestoreAfterFirst = entries[currentIndex].second
-                0
-            }
-            else -> 0
-        }
-        if (targetIndex != currentIndex) activateAction(entries[targetIndex].second)
+    private suspend fun FcitxAPI.toggleRimeSchema(session: Long) {
+        val menu = rimeSchemaMenu()
+        if (menu.inputSession != session || menu.entries.size < 2) return
+        val currentIndex = menu.entries.indexOfFirst { it.id == menu.activeId }
+        val targetIndex = if (currentIndex == 0) menu.entries.indexOfFirst {
+            it.id == rimeSchemaToRestoreAfterFirst
+        }.takeIf { it > 0 } ?: 1 else 0
+        if (selectRimeSchema(menu.entries[targetIndex].id, menu.inputSession) && currentIndex > 0)
+            rimeSchemaToRestoreAfterFirst = menu.entries[currentIndex].id
     }
 
     private fun isPasswordField(): Boolean = service.currentInputEditorInfo?.let {
@@ -273,6 +250,8 @@ class CommonKeyActionListener :
                         Reset -> {}
                     }
                 }
+                // 只移动编辑器光标：不进入「选中」状态，按住退格的选中语义与此无关。
+                is MoveEditorCaretAction -> service.moveEditorCaret(action.stepsX, action.stepsY)
                 is DeleteSelectionAction -> {
                     when (backspaceSwipeState) {
                         Stopped -> {}
@@ -303,11 +282,11 @@ class CommonKeyActionListener :
                         // （见 BaseKeyboard.applySpaceRepeatBinding），这样重复节奏与抬手
                         // 停止都复用退格键连删那套已验证的机制。此处仅作占位，保持 when 穷尽。
                         SpaceLongPressBehavior.Repeat -> {}
-                        SpaceLongPressBehavior.Enumerate -> service.postFcitxJob {
-                            cycleRimeSchema()
+                        SpaceLongPressBehavior.Enumerate -> service.postRimeSchemaSwitch { session ->
+                            cycleRimeSchema(session)
                         }
-                        SpaceLongPressBehavior.ToggleActivate -> service.postFcitxJob {
-                            toggleRimeSchema()
+                        SpaceLongPressBehavior.ToggleActivate -> service.postRimeSchemaSwitch { session ->
+                            toggleRimeSchema(session)
                         }
                         // 与「键盘编辑器 → 动作 → 应用动作 → 语言切换」走同一条路径：直接派发
                         // 那个动作（宏的 MacroStep.AppAction 也经 executeButtonAction 到达这里），

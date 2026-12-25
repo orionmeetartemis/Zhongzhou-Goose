@@ -26,7 +26,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ClipboardUrlHistoryTest {
     private suspend fun search(query: String): List<ClipboardEntry> =
@@ -100,7 +100,7 @@ class ClipboardUrlHistoryTest {
     }
 
     @Test
-    @Config(sdk = [28])
+    @Config(sdk = [30])
     fun systemCopyStoresEnabledPartsBelowTheOriginalAndSkipsSensitiveText() = runBlocking {
         ClipboardManager.init(appContext)
         val prefs = AppPrefs.getInstance().clipboard

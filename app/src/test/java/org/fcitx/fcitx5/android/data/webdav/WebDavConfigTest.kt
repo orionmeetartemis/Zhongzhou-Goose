@@ -82,4 +82,34 @@ class WebDavConfigTest {
         assertFalse(WebDavConfig("ftp://example.com", "x", "", "").isValid())
         assertFalse(WebDavConfig("https://", "x", "", "").isValid())
     }
+
+    @Test
+    fun editableAddressKeepsServerBasePathAndEncodesTheSelectedDirectory() {
+        val address = checkNotNull(WebDavAddress.fromUrl("https://dav.example:5006/dav/"))
+            .copy(directory = "中州鹅/rime sync")
+        assertEquals("https://dav.example:5006/dav/", address.origin)
+        assertEquals("中州鹅/rime sync", address.relativeDirectory())
+        assertEquals(
+            "https://dav.example:5006/dav/%E4%B8%AD%E5%B7%9E%E9%B9%85/rime%20sync/",
+            WebDavConfig(address.origin, checkNotNull(address.relativeDirectory()), "", "").rootUrl
+        )
+    }
+
+    @Test
+    fun fullUrlCanClearPreservedServerBasePath() {
+        val simpleHost = WebDavAddress(host = "new.example", directory = "sync", basePath = "dav").resolve()
+        assertEquals("https://new.example/dav/", simpleHost?.origin)
+
+        val fullUrl = WebDavAddress(host = "https://new.example/", directory = "sync", basePath = "dav").resolve()
+        assertEquals("https://new.example/", fullUrl?.origin)
+        assertEquals("sync", fullUrl?.relativeDirectory())
+    }
+
+    @Test
+    fun editableAddressRejectsEncodedTraversalAndAuthorityCredentials() {
+        assertNull(WebDavAddress.fromUrl("https://example.com/dav/%2e%2e/private"))
+        assertNull(WebDavAddress.fromUrl("https://user:pass@example.com/dav"))
+        assertNull(WebDavAddress.fromUrl("https://example.com:99999/dav"))
+        assertNull(WebDavAddress(host = "example.com", directory = "sync/../private").relativeDirectory())
+    }
 }

@@ -57,7 +57,9 @@ class RimeShutdownPersistenceTest {
                     }
                 }
                 val schema = File(directory, "direct_smoke.schema.yaml")
-                schema.writeText(schema.readText().replace("enable_user_dict: false", "enable_user_dict: true"))
+                schema.writeText(schema.readText()
+                    .replace("enable_user_dict: false", "enable_user_dict: true")
+                    .replace("user_dict_mode: off", "user_dict_mode: auto"))
                 val before = connection.runOnReady {
                     setAddonSubConfig("rime", "profile-manager", RawConfig(arrayOf(
                         RawConfig("Action", "switch"), RawConfig("Name", profile))))

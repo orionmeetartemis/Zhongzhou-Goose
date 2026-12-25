@@ -28,7 +28,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Use the same forwarded Rime keys and selection operations emitted by keyboard gestures. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppKeyboardEditingTest {
     private fun withEditor(text: String, check: (FcitxInputMethodService, JsAppDialog, EditText) -> Unit) {
         val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
@@ -76,7 +76,7 @@ class JsAppKeyboardEditingTest {
     }
 
     // Framework caret movement needs real text shaping, which the legacy graphics shadow lacks.
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35])
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [30, 35])
     fun repeatedSpaceSwipeArrowsMoveTheLiveCaretAndTypingUsesThatPosition() = withEditor("甲乙丙丁") { service, _, edit ->
         repeat(3) { forward(service, FcitxKeyMapping.FcitxKey_Left) }
         assertEquals(1, edit.selectionStart)
@@ -90,7 +90,7 @@ class JsAppKeyboardEditingTest {
         assertTrue(edit.isFocused)
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35])
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [30, 35])
     fun verticalSpaceSwipeAndEnterStayInThePanel() = withEditor("甲行\n乙行\n丙行") { service, _, edit ->
         forward(service, FcitxKeyMapping.FcitxKey_Up)
         assertTrue(edit.selectionStart < edit.length())

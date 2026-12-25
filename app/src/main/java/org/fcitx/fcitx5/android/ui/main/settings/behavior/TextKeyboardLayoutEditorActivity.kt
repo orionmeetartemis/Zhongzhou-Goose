@@ -85,6 +85,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.ConfigProvider
+import org.fcitx.fcitx5.android.input.config.SchemaKeyboardBindings
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
@@ -3527,6 +3528,16 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 ThemeManager.activeTheme.keyBackgroundColor, layoutName, currentLayoutProfile,
                 auxBarDialogConfigDraft?.invoke())
         }
+        // 万象数字盘：左栏可改成可滚动运算符列，并可选择占满底行。
+        val codeChoiceSwitch = MaterialSwitch(this).apply {
+            text = getString(if (currentConfig?.fixedSymbols != null) R.string.wanxiang_number_sidebar
+                else R.string.code_choice_sidebar)
+            isChecked = currentConfig?.codeChoiceFullWidthBottomRow != null
+        }
+        val fullWidthSwitch = MaterialSwitch(this).apply {
+            text = getString(R.string.code_choice_full_width)
+            isChecked = currentConfig?.codeChoiceFullWidthBottomRow != false
+        }
         positionSpinner.setSelection(initialPosIdx)
 
         container.addView(positionLabel)
@@ -3540,6 +3551,18 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         container.addView(tabCountSeek)
         container.addView(tabCountValue)
         container.addView(pinLastKeySwitch)
+        container.addView(codeChoiceSwitch)
+        container.addView(fullWidthSwitch)
+        // 万象数字盘的运算符列沿用配置里的固定符号，可直接改行输入。
+        val symbolsEditor = currentConfig?.fixedSymbols?.let { symbols ->
+            EditText(this).apply {
+                hint = getString(R.string.wanxiang_number_operators)
+                setText(symbols.joinToString("\n"))
+                maxLines = 4
+                setHorizontallyScrolling(false)
+            }
+        }
+        symbolsEditor?.let { container.addView(it) }
         // Reuse per-key add/edit/delete, but select a separate backing list in T9 mode.
         val keysTitle = TextView(this).apply {
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -3579,22 +3602,25 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             }
         })
         keysRv.adapter = auxBarDialogKeysAdapter
-        container.addView(keysTitle)
-        container.addView(keysHint)
-        container.addView(
-            keysRv,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+        // 运算符列只在数字盘（固定符号）模式下替代普通辅助按键编辑区。
+        if (symbolsEditor == null) {
+            container.addView(keysTitle)
+            container.addView(keysHint)
+            container.addView(
+                keysRv,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             )
-        )
-        container.addView(
-            keysEmpty,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            container.addView(
+                keysEmpty,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             )
-        )
+        }
         val leftIdx = positions.indexOfFirst { it.second == AuxBarPosition.Left }
         val rightIdx = positions.indexOfFirst { it.second == AuxBarPosition.Right }
         fun updateVerticalOnlyControls(pos: Int, initial: Boolean = false) {
@@ -3609,6 +3635,10 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             // Disable rather than clear T9 when selecting a horizontal bar.
             pinLastKeySwitch.isEnabled = vertical
             pinLastKeySwitch.alpha = if (vertical) 1f else 0.5f
+            // 万象数字盘只作用于左栏；全宽底行仅在数字盘开启后可选。
+            codeChoiceSwitch.visibility = if (pos == leftIdx) View.VISIBLE else View.GONE
+            fullWidthSwitch.visibility =
+                if (pos == leftIdx && codeChoiceSwitch.isChecked) View.VISIBLE else View.GONE
             // Keep the side-bar preference, but edit ordinary keys at all horizontal positions.
             // With no bar selected, retain the previous disabled T9 draft until a position is chosen.
             val editT9 = pinLastKeySwitch.isChecked && (vertical || pos == 0)
@@ -3643,9 +3673,13 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         pinLastKeySwitch.setOnCheckedChangeListener { _, _ ->
             updateVerticalOnlyControls(positionSpinner.selectedItemPosition.takeIf { it >= 0 } ?: initialPosIdx)
         }
+        codeChoiceSwitch.setOnCheckedChangeListener { _, _ ->
+            updateVerticalOnlyControls(positionSpinner.selectedItemPosition.takeIf { it >= 0 } ?: initialPosIdx)
+        }
         fun currentDialogConfig(): AuxBarConfig {
             val pos = positions.getOrNull(positionSpinner.selectedItemPosition)?.second
                 ?: currentConfig?.position ?: AuxBarPosition.Left
+            val codeChoices = pos == AuxBarPosition.Left && codeChoiceSwitch.isChecked
             return AuxBarConfig(
                 position = pos,
                 sizePercent = if (pos == AuxBarPosition.AbovePreedit) currentConfig?.sizePercent ?: 15f
@@ -3657,7 +3691,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                     filterModes.getOrNull(filterModeSpinner.selectedItemPosition) ?: currentFilterMode
                     else dataManager.getLayoutCandidateFilterMode(layoutName),
                 // Read at commit time: never replace edits made by a nested symbol/key editor.
-                t9 = dataManager.getLayoutAuxBarConfig(layoutName)?.t9
+                t9 = dataManager.getLayoutAuxBarConfig(layoutName)?.t9,
+                codeChoiceFullWidthBottomRow = if (codeChoices) fullWidthSwitch.isChecked else null,
+                fixedSymbols = symbolsEditor?.text?.lines()?.filter(String::isNotEmpty)?.takeIf { codeChoices }
             )
         }
         auxBarDialogConfigDraft = ::currentDialogConfig
@@ -4000,6 +4036,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                         }
                     }
                     trashDir.delete()
+                    SchemaKeyboardBindings.replaceProfile(profile, null)
                     val fallbackProfile = UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE
                     switchToLayoutProfile(fallbackProfile, showSwitchToast = true, activate = profile == currentActiveProfile())
                     showToast(getString(R.string.text_keyboard_layout_file_deleted, label))
@@ -4103,6 +4140,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                         }
                     }
                 }.onSuccess {
+                    SchemaKeyboardBindings.replaceProfile(oldProfile, newProfile)
                     switchToLayoutProfile(newProfile, showSwitchToast = false, activate = oldProfile == currentActiveProfile())
                     showToast(
                         getString(
@@ -4321,6 +4359,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 }
             }
         }.onSuccess {
+            SchemaKeyboardBindings.replaceProfile(oldProfile, newProfile)
             switchToLayoutProfile(newProfile, showSwitchToast = false, activate = oldProfile == currentActiveProfile())
             showToast(
                 getString(

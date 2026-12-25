@@ -40,7 +40,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         val cancelled: Boolean = false,
         val clickEligible: Boolean = false,
         /** A small movement synthesized at release. */
-        val releaseStep: Boolean = false
+        val releaseStep: Boolean = false,
+        val displacementX: Float = 0f,
+        val displacementY: Float = 0f,
+        val longPressFired: Boolean = false,
     )
 
     fun interface OnGestureListener {
@@ -97,6 +100,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
      *   长按语义由抬手时的 [performLongClick] 回落承担。
      */
     var holdSwipeEnabled = false
+    var openLongPressOnHold = false
 
     @Volatile
     private var holdSwipeArmed = false
@@ -393,6 +397,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                             InputFeedbacks.hapticFeedback(this@CustomGestureView, true)
                         }
                         dispatchGestureEvent(GestureType.Down, x, y)
+                        if (openLongPressOnHold && longPressEnabled) {
+                            longPressFired = true
+                            longPressTriggered = performLongClick()
+                        }
                     }
                 } else {
                     dispatchGestureEvent(GestureType.Down, x, y)
@@ -455,7 +463,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 }
                 // 已按住但一次滑动都没被消费（原地没怎么动）：回落到长按语义，
                 // 候选词那里就是呼出操作菜单。必须在 resetState() 前取值。
-                val holdSwipeFallbackLongClick = holdSwipeWasArmed && !gestureConsumed
+                val holdSwipeFallbackLongClick = holdSwipeWasArmed && !longPressFired && !gestureConsumed
                 // Up 派发可能让 gestureConsumed 变 true（长按弹窗未选中、或手势监听
                 // 返回 true），最终判定必须兜住这种情况——否则弹窗键释放时会多触发 click。
                 val shouldPerformClick = clickEligiblePredicted && !gestureConsumed
@@ -599,7 +607,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     ) {
         val event = Event(
             type, gestureConsumed, x, y, countX, countY, swipeTotalX, swipeTotalY,
-            cancelled, clickEligible, releaseStep
+            cancelled, clickEligible, releaseStep, x - pressDownX, y - pressDownY, longPressFired
         )
         val consumed = onGestureListener?.onGesture(this, event) ?: return
         if (consumed && !gestureConsumed) {

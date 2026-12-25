@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class WanxiangUpdateTransactionTest {
     @get:Rule val temp = TemporaryFolder()
     private fun put(root: File, name: String, value: String) = File(root, name).apply {
@@ -170,5 +170,45 @@ class WanxiangUpdateTransactionTest {
             listOf(WanxiangUpdateTransaction.Entry("wanxiang.custom.yaml", true)), settings = true)))
         WanxiangUpdateTransaction.recover(user)
         assertEquals("original patch", File(user, "wanxiang.custom.yaml").readText())
+    }
+
+    @Test fun interruptedWanxiangAutoMountRecoversTemplateAbbrevPatchAndManifest() {
+        val user = temp.newFolder("interrupted-wanxiang-mount")
+        put(user, "wanxiang_abbrev.dict.yaml", "staged template")
+        put(user, "wanxiang.custom.yaml", "staged patch")
+        put(user, "resource_imports/manifest.json", "staged manifest")
+        put(user, ".wanxiang-update/old/wanxiang.custom.yaml", "original patch")
+        put(user, ".wanxiang-update/journal.json", Json.encodeToString(WanxiangUpdateTransaction.Journal(
+            listOf(
+                WanxiangUpdateTransaction.Entry("wanxiang_abbrev.dict.yaml", false),
+                WanxiangUpdateTransaction.Entry("wanxiang.custom.yaml", true),
+                WanxiangUpdateTransaction.Entry("resource_imports/manifest.json", false),
+            ),
+            overrides = true,
+            generic = true,
+        )))
+        repeat(2) { WanxiangUpdateTransaction.recover(user) }
+        assertFalse(File(user, "wanxiang_abbrev.dict.yaml").exists())
+        assertEquals("original patch", File(user, "wanxiang.custom.yaml").readText())
+        assertFalse(File(user, "resource_imports/manifest.json").exists())
+    }
+
+    @Test fun wanxiangAutoMountTransactionStillRejectsArbitraryGenericDirectoriesAndRuntimeState() {
+        for (bad in listOf("outside/extra.yaml", "user.yaml", "installation.yaml", "resource_imports/../user.yaml")) {
+            val user = temp.newFolder()
+            val payload = temp.newFolder()
+            if (!bad.contains("..")) put(payload, bad, "bad")
+            else {
+                put(user, ".wanxiang-update/journal.json", Json.encodeToString(WanxiangUpdateTransaction.Journal(
+                    listOf(WanxiangUpdateTransaction.Entry(bad, false)), overrides = true, generic = true)))
+                assertTrue(bad, runCatching { WanxiangUpdateTransaction.recover(user) }.isFailure)
+                continue
+            }
+            val result = runCatching {
+                WanxiangUpdateTransaction.install(user, payload, {}, {}, overrides = true, generic = true)
+            }
+            assertTrue(bad, result.isFailure)
+            assertTrue(bad, result.exceptionOrNull()?.message.orEmpty().contains(bad))
+        }
     }
 }

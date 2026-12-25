@@ -27,7 +27,7 @@ import org.robolectric.shadows.ShadowDialog
 import splitties.dimensions.dp
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyEditorFormColorTest {
     private val backgroundTitle = R.string.text_keyboard_layout_key_background_color
     private val textTitle = R.string.text_keyboard_layout_key_text_color

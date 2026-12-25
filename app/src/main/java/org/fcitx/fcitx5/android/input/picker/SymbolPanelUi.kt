@@ -59,7 +59,6 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
 import org.fcitx.fcitx5.android.input.keyboard.ImageKeyView
 import org.fcitx.fcitx5.android.input.keyboard.KeyView
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyView
-import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.borderedKeyBackgroundDrawable
 import org.fcitx.fcitx5.android.input.keyboard.insetRadiusDrawable
 import org.fcitx.fcitx5.android.input.keyboard.shadowedKeyBackgroundDrawable
@@ -149,7 +148,8 @@ class SymbolPanelUi(
      */
     private var catalog: SymbolCatalog = SymbolCatalog(emptyList(), multiLine = false)
 
-    private val recentlyUsed = RecentlyUsed(catalogType.recentKey, columns * RECENT_ROWS)
+    private val recentlyUsed = RecentlyUsed(catalogType.recentKey, columns * RECENT_ROWS,
+        trackFrequency = catalogType == SymbolCatalogType.Symbols)
 
     private var groups: List<SymbolGroup> = emptyList()
     private var selectedIndex = 0
@@ -701,7 +701,7 @@ class SymbolPanelUi(
         iconSlot = "toolbar.virtual_keyboard",
         fallbackIcon = R.drawable.ic_baseline_keyboard_24,
         descriptionRes = R.string.back_to_keyboard,
-        action = KeyAction.LayoutSwitchAction(TextKeyboard.Name)
+        action = KeyAction.ClosePickerAction
     )
 
     // ⌫ 删除，长按连续删除 —— 与 Foxy 的 ly.k 对应
@@ -921,11 +921,12 @@ class SymbolPanelUi(
                 if (filtered.isEmpty()) null else group.copy(symbols = filtered)
             }
         }
-        val recent = recentlyUsed.items.filter(policy::filter)
+        val recent = recentlyUsed.items(AppPrefs.getInstance().symbols.rankRecentSymbols.getValue()).filter(policy::filter)
         val nextHasRecent = recent.isNotEmpty() || showsPickerSearch
         val nextGroups = if (!nextHasRecent) filteredGroups else
             listOf(SymbolGroup(ctx.getString(R.string.symbol_panel_recent), recent)) + filteredGroups
         if (groups != nextGroups) {
+            val previousGroup = groups.getOrNull(selectedIndex)
             val wasEmpty = groups.isEmpty()
             groups = nextGroups
             // Adding/removing the recent tab must not select a different catalog group.
@@ -934,7 +935,7 @@ class SymbolPanelUi(
             hasRecent = nextHasRecent
             @Suppress("NotifyDataSetChanged")
             sidebarAdapter.notifyDataSetChanged()
-            applySelectedGroup()
+            if (previousGroup != groups.getOrNull(selectedIndex)) applySelectedGroup()
         }
         if (filterChanged) {
             @Suppress("NotifyDataSetChanged")
@@ -1034,6 +1035,7 @@ class SymbolPanelUi(
             if (code in DigitRange || code in FullWidthDigitRange) return
         }
         recentlyUsed.insert(text)
+        rebuild()
     }
 
     private fun onPopupChangeFocus(viewId: Int, x: Float, y: Float): Boolean {

@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ClipboardRemoteLifecycleTest {
     @Test fun emptyAndDestroyedRemoteServicesDoNotKeepAGlobalPluginCallback() {
         val previous = ClipboardManager.transformer

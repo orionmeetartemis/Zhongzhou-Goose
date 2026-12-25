@@ -13,6 +13,15 @@ import org.junit.Test
 
 class PopupKeyActionTest {
 
+    @Test fun sharedNineKeyLettersPrecedeTheDigitPresetAndRespectGroupOverrides() {
+        val letters = listOf("a", "b", "c")
+        val presets = mapOf("2" to arrayOf("²", "⅖", "a"))
+        assertEquals(listOf("a", "b", "c", "²", "⅖"), resolvePopupPresetKeys("2", presets, letters)!!.toList())
+        val customized = presets + ("a b c" to arrayOf("B", "!"))
+        assertEquals(listOf("A", "B", "C", "!"),
+            resolvePopupPresetKeys("2", customized, letters.map(String::uppercase))!!.toList())
+    }
+
     @Test
     fun validSingleCodePointUsesFcitxAction() {
         assertTrue(

@@ -25,7 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CandidateAdapterIdentityTest {
     @Test fun horizontalAdapterHandlesHashCollisionsAndRepeatedCandidatesWithFreshTargets() = fixture { activity ->
         val (first, second) = collidingCandidates()

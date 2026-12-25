@@ -22,7 +22,7 @@ import splitties.dimensions.dp
 import android.app.Activity
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class FloatingKeyboardChromeTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private var starts = 0

@@ -55,7 +55,7 @@ import java.time.Duration
 
 /** Real activity/ViewRoot/RecyclerView regressions; no replacement Android or adapter stubs. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class AuxiliaryT9ModeTest {
     private val sides = listOf(AuxBarPosition.Left, AuxBarPosition.Right)
     private val keyCounts = listOf(0, 1, 4, 5, 9)

@@ -12,6 +12,7 @@ import android.text.TextUtils
 import android.view.View
 import android.widget.TextView
 import androidx.fragment.app.activityViewModels
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceViewHolder
@@ -19,6 +20,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.settings.im.addRimeInputSwitches
 import org.fcitx.fcitx5.android.ui.main.settings.search.scrollToPendingPreference
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
@@ -54,6 +56,24 @@ class SettingsGroupFragment : PaddingPreferenceFragment() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
             val spec = this@SettingsGroupFragment.spec ?: return@apply
+            if (spec.id == SettingsGroupSpecs.ID_INPUT) {
+                addPreference(ListPreference(context).apply {
+                    key = "PreeditMode"
+                    isPersistent = false
+                    setTitle(R.string.direct_rime_preedit_mode)
+                    dialogTitle = title
+                    entries = resources.getStringArray(R.array.direct_rime_preedit_labels)
+                    entryValues = MainViewModel.PREEDIT_MODES.toTypedArray()
+                    isIconSpaceReserved = false
+                    isEnabled = false
+                    setOnPreferenceChangeListener { _, value ->
+                        viewModel.requestPreeditMode(value as String)
+                        false
+                    }
+                })
+                addRimeInputSwitches()
+            }
+
             var activeSection: Int? = null
             spec.entries(requireContext()).forEach { entry ->
                 if (entry.sectionTitle != null && entry.sectionTitle != activeSection) {
@@ -83,7 +103,25 @@ class SettingsGroupFragment : PaddingPreferenceFragment() {
      */
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        findPreference<ListPreference>("PreeditMode")?.let { preference ->
+            viewModel.preeditState.observe(viewLifecycleOwner) { state ->
+                state.value?.let { preference.value = it }
+                preference.isEnabled = !state.busy && (state.value != null || state.failed)
+                preference.summary = when {
+                    state.failed -> getString(R.string.rime_runtime_settings_retry)
+                    state.value == null -> getString(R.string.loading)
+                    else -> preference.entry
+                }
+            }
+            viewModel.requestPreeditMode()
+        }
         scrollToPendingPreference(viewModel)
+    }
+
+    override fun onDisplayPreferenceDialog(preference: Preference) {
+        if (preference.key == "PreeditMode" && viewModel.preeditState.value?.failed == true) {
+            viewModel.requestPreeditMode()
+        } else super.onDisplayPreferenceDialog(preference)
     }
 
     private fun launch(action: SettingsGroupAction) = when (action) {

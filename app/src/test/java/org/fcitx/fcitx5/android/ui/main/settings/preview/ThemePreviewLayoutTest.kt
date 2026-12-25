@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
  * 于是回退到内置 QWERTY，逐键颜色全部丢失，预览只剩主题统一底色。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class ThemePreviewLayoutTest {
 

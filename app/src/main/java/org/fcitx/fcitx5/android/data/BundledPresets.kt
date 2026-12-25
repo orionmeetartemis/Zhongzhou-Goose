@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
+import org.fcitx.fcitx5.android.input.config.SchemaKeyboardBindings
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.utils.appContext
 import timber.log.Timber
@@ -61,6 +63,7 @@ object BundledPresets {
     /** Android assets 无法可靠列举中文文件名，直接维护清单最可靠。 */
     private val layoutAssets = listOf(
         "TextKeyboardLayout.大同-9+18+26keys.json",
+        "TextKeyboardLayout.万象EVO九键与14键.json",
         "TextKeyboardLayout.QM-朝花.json",
         "TextKeyboardLayout.Sandy-数字行26+万象九键.json",
         "TextKeyboardLayout.Z-新万象9键+26键.json",
@@ -90,6 +93,7 @@ object BundledPresets {
         "bundled/symbols/emoji.json" to setOf(19622, 19803),
         "bundled/symbols/emoji-search.json" to setOf(340889, 365817),
         "bundled/symbols/kaomoji.json" to setOf(30323, 30411),
+        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf(47140, 49224),
         "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf(75300),
         "bundled/keyboard_layouts/TextKeyboardLayout.大同-9+18+26keys.json" to setOf(13777),
         "bundled/keyboard_layouts/TextKeyboardLayout.Sandy-数字行26+万象九键.json" to setOf(36265),
@@ -128,6 +132,7 @@ object BundledPresets {
             "4010e4b2d25f7015c5aa74ddd3c3e34e36eed90144ee91ee7bdfa86290ec80c5",
             "c825dcf1c754256da3541142970b1d4d61c66299c33aef6f65dde839f3e97018"
         ),
+        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf("2d6fdb403b5f1005b53eedc34500f23b91a40b170f1ac0e0608fc3c714c5c3b9", "b482b2c2c91466a472a06c659fc80be90a63f059fab081c65cc542eb63ceb445"),
         "bundled/themes/水彩.json" to setOf("be8b517d41aa102aa208b0e3bf584f4ed57031b1bb3e786286f3593194b25e61", "96c8650919c640a6e772a1eb1ee82f4964903a7ac82b1c907abcd453e7ef2117"),
         "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf("8f2cad4cd902de675a70f972481d7b612cb7bdeeadfc1e1180132ad29ca1f2c8"),
         "bundled/themes/普蓝.json" to setOf("cf9d28619794404226afa5e8439cca27b34c7040a62533eb00ab6762bc9a13db"),
@@ -170,7 +175,15 @@ object BundledPresets {
 
     private val iconThemeAssets = listOf(
         "谷歌.json",
-        "长日将烬.json"
+        "长日将烬.json",
+        "松影线稿.json",
+        "松影线稿·文楷版.json",
+        "林间手札.json",
+        "林间手札·文楷版.json",
+        "苔色漫游.json",
+        "苔色漫游·文楷版.json",
+        "秋林拾色.json",
+        "秋林拾色·文楷版.json"
     )
 
     /**
@@ -277,10 +290,7 @@ object BundledPresets {
         }
 
         // 图标主题：安装到 icon_themes/
-        val iconThemeDir = File(extDir, "icon_themes").apply { mkdirs() }
-        iconThemeAssets.forEach { name ->
-            installAsset("bundled/icon_themes/$name", File(iconThemeDir, name)).let { installedCount += it }
-        }
+        installedCount += installIconThemes(File(extDir, "icon_themes"))
 
         // 字体：安装到 fonts/（「字体设定」与成套主题的按键副字体都从这里取）
         val fontDir = UserConfigFiles.fontsDir() ?: File(extDir, "fonts").apply { mkdirs() }
@@ -291,6 +301,27 @@ object BundledPresets {
         if (installedCount > 0) {
             Timber.i("Bundled presets installed %d file(s)", installedCount)
         }
+    }
+
+    internal fun installIconThemes(directory: File, load: (String) -> ByteArray? = ::readAsset): Int =
+        iconThemeAssets.sumOf { name ->
+            val path = "bundled/icon_themes/$name"
+            val file = File(directory, name)
+            // 没有登记过可升级原件的主题只需补缺，避免每次启动都解压整套 SVG。
+            if (file.isFile && path !in assetSizes) 0 else installAsset(path, file, load(path))
+        }
+
+    private fun retireCaramelOriginals(themeDir: File): Int = synchronized(ThemeFilesManager) {
+        val originals = renamedCaramelThemes.keys.map { File(themeDir, "$it.json") }.filter { file ->
+            val path = "bundled/themes/${file.name}"
+            knownOriginalDigest(path, file, assetSizes[path]) != null
+        }
+        if (originals.isEmpty()) return@synchronized 0
+        // A pre-existing definition can have the expected filename but fail to load.
+        val installed = ThemeFilesManager.listThemes()
+        if (installed.none { it.name == CARAMEL_LIGHT && !it.isDark } ||
+            installed.none { it.name == CARAMEL_DARK && it.isDark }) return@synchronized 0
+        originals.count { it.delete() }
     }
 
     private fun installSkinBundle(extDir: File, archive: String, targets: Map<String, String>): Int = runCatching {
@@ -377,14 +408,17 @@ object BundledPresets {
         val current = keyboardPrefs.textKeyboardLayoutProfile.getValue()
         // 蓝狐狸改名为普蓝：只有旧文件确实不存在（原版已在本轮退役）时才迁移。
         // 旧文件还在说明用户改过它，那是用户自己的布局，不能把选择悄悄换到另一份。
-        if (current == "蓝狐狸") {
+        if (current == "蓝狐狸" || "蓝狐狸" in SchemaKeyboardBindings.profiles()) {
             val renamed = "普蓝"
-            val oldFile = UserConfigFiles.textKeyboardLayoutJson(current)
+            val oldFile = UserConfigFiles.textKeyboardLayoutJson("蓝狐狸")
             if (oldFile?.exists() != true &&
                 UserConfigFiles.textKeyboardLayoutJson(renamed)?.exists() == true
             ) {
-                keyboardPrefs.textKeyboardLayoutProfile.setValue(renamed)
-                return
+                SchemaKeyboardBindings.replaceProfile("蓝狐狸", renamed)
+                if (current == "蓝狐狸") {
+                    keyboardPrefs.textKeyboardLayoutProfile.setValue(renamed)
+                    return
+                }
             }
         }
         if (current != UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE) {

@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectRimeCandidateSequenceTest {
+    @Test fun nativeMenuUsesOnlyTheActionsAllowedForTheTarget() {
+        assertTrue(DirectRimeCandidateSequence.nativeActions(0).isEmpty())
+        assertEquals(listOf(5, 3), DirectRimeCandidateSequence.nativeActions(0b101000).map { it.id })
+        assertEquals(listOf(2, 4), DirectRimeCandidateSequence.nativeActions(0b010100).map { it.id })
+    }
+
     private val wanxiang = arrayOf("Control+j", "Control+k", "Control+l", "Control+p")
     private fun evo(vararg bindings: String) = arrayOf("evo-editor-bindings-v1", *bindings)
 

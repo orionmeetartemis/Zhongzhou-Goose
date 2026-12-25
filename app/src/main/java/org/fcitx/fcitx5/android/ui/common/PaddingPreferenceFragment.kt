@@ -10,12 +10,21 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.CallSuper
 import org.fcitx.fcitx5.android.ui.main.modified.MyPreferenceFragment
+import org.fcitx.fcitx5.android.ui.main.settingsBackAnimator
+import org.fcitx.fcitx5.android.ui.main.settingsBackTransition
 import org.fcitx.fcitx5.android.ui.main.withSettingsPage
 import org.fcitx.fcitx5.android.utils.applyNavBarInsetsBottomPadding
 
 abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
     private var expressiveListStyle: ExpressivePreferenceListStyle? = null
+
+    override fun getReturnTransition() = settingsBackTransition(super.getReturnTransition())
+    override fun getReenterTransition() = settingsBackTransition(super.getReenterTransition())
+
+    override fun onCreateAnimator(transit: Int, enter: Boolean, nextAnim: Int) =
+        settingsBackAnimator(if (enter) super.getReenterTransition() else super.getReturnTransition(), enter)
+            ?: super.onCreateAnimator(transit, enter, nextAnim)
 
     @CallSuper
     override fun onCreateView(

@@ -18,7 +18,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class MainServiceStopTest {
     private lateinit var controller: ServiceController<MainService>
     private lateinit var service: MainService

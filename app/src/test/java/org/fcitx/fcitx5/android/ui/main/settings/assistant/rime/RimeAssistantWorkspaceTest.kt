@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class RimeAssistantWorkspaceTest {
     @get:Rule val temp = TemporaryFolder()
     private fun read(path: String, first: JsonElement = JsonPrimitive(1), last: JsonElement = JsonPrimitive(200)) =
@@ -360,6 +360,28 @@ class RimeAssistantWorkspaceTest {
         assertTrue(system.contains("foxy/skills/schema-tester-config/SKILL.md"))
         assertTrue(system.contains("read_knowledge"))
         assertFalse(system.contains("function LevelDb(db_name) end"))
+    }
+
+    @Test fun evoSkillHasItsOwnHistoryNamespaceAndReadsRootSkillKnowledge() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        val workspace = RimeAssistantWorkspace(
+            RuntimeEnvironment.getApplication(),
+            target,
+            { target },
+            { _, _ -> fail("No apply"); null },
+            skillRoot = RimeAssistantKnowledge.EVO_ROOT,
+        )
+        assertEquals("rime-evo", workspace.kind)
+        assertEquals("yaml", workspace.diffLanguage)
+        val system = workspace.systemPrompt()
+        assertTrue(system.contains("librime-evo"))
+        assertTrue(system.contains("references/configuration.md"))
+        val snapshot = workspace.capture()
+        val page = workspace.read(JsonArray(listOf(knowledge("SKILL.md"))), snapshot)
+            .getValue("knowledge").jsonArray.single().jsonObject
+        assertEquals("SKILL.md", page.getValue("path").jsonPrimitive.content)
+        assertTrue(page.getValue("content").jsonPrimitive.content.contains("# librime-evo"))
     }
 
     @Test fun exactHashesNewFileAbsenceOperationKeysAndBatchUniquenessAreEnforced() = runBlocking {

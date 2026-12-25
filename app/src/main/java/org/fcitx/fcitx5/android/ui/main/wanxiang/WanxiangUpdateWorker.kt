@@ -21,10 +21,13 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.WanxiangPayload
 import org.fcitx.fcitx5.android.data.WanxiangProtection
 import org.fcitx.fcitx5.android.ui.main.update.DownloadFiles
+import org.fcitx.fcitx5.android.ui.main.update.DownloadSpaceException
+import org.fcitx.fcitx5.android.ui.main.update.RestartAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.InvalidAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.MissingAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.ReleaseAsset
 import org.fcitx.fcitx5.android.ui.main.update.ResumableAssetDownload
+import org.fcitx.fcitx5.android.ui.main.update.foregroundStartDeferred
 import org.fcitx.fcitx5.android.utils.FileUtil
 import java.io.File
 import java.io.IOException
@@ -78,6 +81,7 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
         var host: WanxiangUpdateHost? = null
         var keepDownloads = false
         var installing = false
+        var downloading = false
         val skipped = mutableListOf<WanxiangSkippedAsset>()
         fun outcome(noChanges: Boolean = false, error: String? = null, noAvailableAssets: Boolean = false) = WanxiangUpdateResult(
             target = inputData.getString(TARGET), noChanges = noChanges, skipped = skipped.toList(),
@@ -113,49 +117,111 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             val client = runtime.client()
             val protection = WanxiangProtection(selection.protection)
             var preparedExtras = false
+            var evoArchiveDownloaded = false
             var auxiliary = emptyMap<String, String>()
             for ((index, asset) in packages.withIndex()) {
                 ensureActive()
-                val downloadKey = if (asset.kind == WanxiangPackage.Kind.EXTRA) "${asset.kind}:${asset.name}" else asset.kind.name
-                val downloadId = UUID.nameUUIDFromBytes(downloadKey.toByteArray(Charsets.UTF_8))
-                val files = DownloadFiles(File(directory, "downloads"), downloadId)
-                try {
-                    files.locked {
-                        val title = applicationContext.getString(R.string.wanxiang_downloading,
-                            applicationContext.getString(kindLabel(asset.kind)), index + 1, packages.size)
-                        // Publish the new file before resolving metadata or waiting for HTTP headers.
-                        phase("download", title, asset.name)
-                        var pendingProgress: ListenableFuture<Void>? = null
-                        try {
-                            ResumableAssetDownload.run(client, runtime.resolvedUrl(client, asset), ReleaseAsset(asset.name, asset.url, 0, null), files) { progress ->
-                                pendingProgress = setProgressAsync(workDataOf(PHASE to "download", TITLE to title, NAME to asset.name,
-                                    BYTES to progress.bytes, TOTAL to progress.total, SPEED to progress.speed, TARGET to inputData.getString(TARGET)))
-                                runCatching { manager.notify(notificationId, notification(title, progress.bytes, progress.total, false, asset.name)) }
-                            }
-                        } finally {
-                            // The HTTP callback has finished; wait on IO for its last queued DB update
-                            // before a following phase can replace the download progress.
-                            withContext(NonCancellable) { pendingProgress?.get() }
-                        }
-                        phase("extract", applicationContext.getString(R.string.wanxiang_extracting), asset.name)
-                        when (asset.kind) {
-                            WanxiangPackage.Kind.MODEL -> WanxiangPayload.model(files.part, payload)
-                            WanxiangPackage.Kind.EXTRA -> {
-                                if (!preparedExtras) {
-                                    protection.filter(payload, File(target.path))
-                                    if (selection.scheme == WanxiangSelection.Scheme.PRO) auxiliary = WanxiangExtraDictionaries.prepareAuxiliary(directory, payload, File(target.path)) { ensureActive() }
-                                    preparedExtras = true
+                fun filesFor(source: WanxiangPackage): DownloadFiles {
+                    val downloadId = UUID.nameUUIDFromBytes(source.downloadKey().toByteArray(Charsets.UTF_8))
+                    return DownloadFiles(File(directory, "downloads"), downloadId)
+                }
+                val preferred = asset.downloadSources()
+                // CNB is preferred for a new download. If an earlier attempt
+                // already reached the mirror, continue its own checkpoint first.
+                val sources = if (preferred.size > 1 &&
+                    ResumableAssetDownload.hasResume(filesFor(preferred.last())))
+                    preferred.reversed() else preferred
+                for ((sourceIndex, source) in sources.withIndex()) {
+                    ensureActive()
+                    downloading = true
+                    val files = filesFor(source)
+                    try {
+                        val complete = files.locked {
+                            val title = applicationContext.getString(R.string.wanxiang_downloading,
+                                applicationContext.getString(kindLabel(asset.kind)), index + 1, packages.size)
+                            // Publish the new file before resolving metadata or waiting for HTTP headers.
+                            phase("download", title, asset.name)
+                            var pendingProgress: ListenableFuture<Void>? = null
+                            try {
+                                try {
+                                    if (source.url != WanxiangSelection.EVO_ARCHIVE_URL || !evoArchiveDownloaded) {
+                                        ResumableAssetDownload.run(client, runtime.resolvedUrl(client, source),
+                                            ReleaseAsset(source.name, source.url, 0, null), files) { progress ->
+                                            pendingProgress = setProgressAsync(workDataOf(PHASE to "download", TITLE to title, NAME to asset.name,
+                                                BYTES to progress.bytes, TOTAL to progress.total, SPEED to progress.speed, TARGET to inputData.getString(TARGET)))
+                                            runCatching { manager.notify(notificationId, notification(title, progress.bytes, progress.total, false, asset.name)) }
+                                        }
+                                        if (source.url == WanxiangSelection.EVO_ARCHIVE_URL) evoArchiveDownloaded = true
+                                    }
+                                } finally {
+                                    // Wait for all callbacks to close and the last progress update to finish
+                                    // before changing phases or attempting another origin.
+                                    withContext(NonCancellable) { pendingProgress?.get() }
                                 }
-                                WanxiangExtraDictionaries.stage(files.part, payload, asset, selection.scheme, auxiliary) { ensureActive() }
+                                if (asset.kind == WanxiangPackage.Kind.MODEL && selection.scheme == WanxiangSelection.Scheme.EVO) {
+                                    try {
+                                        WanxiangPayload.validateEvoModel(files.part)
+                                    } catch (invalid: IOException) {
+                                        // A verified transport checksum is not a valid DLM header.
+                                        // Do not reuse an incompatible file on the next worker retry.
+                                        files.removePrivateContent()
+                                        throw InvalidAssetDownload(invalid.message ?: "Invalid EVO DLM model")
+                                    }
+                                }
+                            } catch (error: IOException) {
+                                if (sourceIndex == sources.lastIndex || error is DownloadSpaceException) throw error
+                                ensureActive()
+                                // Recover a transient interruption on the same origin before
+                                // falling back. Keep distinct valid prefixes so a second network
+                                // failure cannot destroy an already downloaded model.
+                                val resumable = ResumableAssetDownload.hasResume(files)
+                                if (error !is InvalidAssetDownload && (resumable || error is RestartAssetDownload) &&
+                                    runAttemptCount < SAME_SOURCE_RETRIES) throw error
+                                if (error is InvalidAssetDownload || !resumable)
+                                    files.removePrivateContent()
+                                return@locked false
                             }
-                            else -> WanxiangPayload.extract(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY, allowOverrides = true) { ensureActive() }
+                            downloading = false
+                            phase("extract", applicationContext.getString(R.string.wanxiang_extracting), asset.name)
+                            when (asset.kind) {
+                                WanxiangPackage.Kind.MODEL -> if (selection.scheme == WanxiangSelection.Scheme.EVO)
+                                    WanxiangPayload.evoModel(files.part, payload)
+                                else WanxiangPayload.model(files.part, payload)
+                                WanxiangPackage.Kind.EXTRA -> if (selection.scheme == WanxiangSelection.Scheme.EVO) {
+                                    WanxiangExtraDictionaries.stageEvo(files.part, payload, asset) { ensureActive() }
+                                } else {
+                                    if (!preparedExtras) {
+                                        protection.filter(payload, File(target.path))
+                                        if (selection.scheme == WanxiangSelection.Scheme.PRO) auxiliary = WanxiangExtraDictionaries.prepareAuxiliary(directory, payload, File(target.path)) { ensureActive() }
+                                        preparedExtras = true
+                                    }
+                                    WanxiangExtraDictionaries.stage(files.part, payload, asset, selection.scheme, auxiliary) { ensureActive() }
+                                }
+                                else -> if (selection.scheme == WanxiangSelection.Scheme.EVO)
+                                    WanxiangPayload.extractEvo(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY) { ensureActive() }
+                                else WanxiangPayload.extract(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY, allowOverrides = true) { ensureActive() }
+                            }
+                            true
                         }
+                        if (complete) {
+                            // No need to retain another origin after this asset was verified.
+                            for (other in preferred.filter { it.url != source.url }) {
+                                val unused = filesFor(other)
+                                if (unused.directory.isDirectory)
+                                    runCatching { unused.locked { unused.removePrivateContent() } }
+                                ensureActive()
+                            }
+                            break
+                        }
+                    } catch (missing: MissingAssetDownload) {
+                        skipped += WanxiangSkippedAsset(asset.kind, asset.name,
+                            if (asset.kind == WanxiangPackage.Kind.EXTRA || source.url == WanxiangSelection.EVO_ARCHIVE_URL ||
+                                source.url == WanxiangSelection.EVO_MODEL_FALLBACK_URL)
+                                WanxiangSelection.Source.GITHUB else selection.source,
+                            missing.message.orEmpty())
+                        runCatching { files.locked { files.removePrivateContent() } }
+                        break
                     }
-                } catch (missing: MissingAssetDownload) {
-                    skipped += WanxiangSkippedAsset(asset.kind, asset.name,
-                        if (asset.kind == WanxiangPackage.Kind.EXTRA) WanxiangSelection.Source.GITHUB else selection.source,
-                        missing.message.orEmpty())
-                    runCatching { files.locked { files.removePrivateContent() } }
                 }
             }
             ensureActive()
@@ -170,8 +236,9 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             if (payload.walkTopDown().none { it.isFile }) {
                 return@withContext complete(noChanges = true)
             }
-            installing = true
             phase("install", applicationContext.getString(R.string.wanxiang_installing), installing = true)
+            ensureActive()
+            installing = true
             // Finishing or rolling back an installation must outlive cancellation of the worker.
             withContext(NonCancellable) {
                 runtime.install(target, id)
@@ -188,13 +255,29 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             throw error
         }
         catch (error: Exception) {
-            if (!installing && error is IOException && error !is InvalidAssetDownload && runAttemptCount < 2) {
+            val temporaryDownloadFailure = !installing &&
+                (foregroundStartDeferred(error) ||
+                    (downloading && error is IOException && error !is InvalidAssetDownload))
+            if (temporaryDownloadFailure && runAttemptCount < BACKGROUND_RETRIES) {
                 keepDownloads = true
-                phase("waiting", applicationContext.getString(R.string.wanxiang_waiting))
+                // WorkManager retains this job and exponentially backs off. The
+                // Activity is not needed, and a stopped foreground service must
+                // not be restarted just to publish a waiting status.
+                val title = applicationContext.getString(R.string.wanxiang_waiting)
+                runCatching { setProgress(phaseData("waiting", title)) }
+                ensureActive()
+                runCatching { manager.notify(notificationId, notification(title, 0, 0, false)) }
                 Result.retry()
-            } else failure(error.stackTraceToString().take(8000))
+            } else {
+                // A manual retry of the same failed selection/target can adopt
+                // these checkpoints even after the automatic retry budget ends.
+                keepDownloads = temporaryDownloadFailure || (downloading && error is DownloadSpaceException)
+                timber.log.Timber.e(error, "Wanxiang update failed (installing=%s)", installing)
+                failure(if (installing) "下载完成，但安装或部署失败：${error.message ?: error.javaClass.simpleName}。请查看实时日志"
+                    else (error.message ?: error.javaClass.simpleName))
+            }
         } finally {
-            host?.close()
+            runCatching { host?.close() }.onFailure { timber.log.Timber.w(it, "Could not close update host") }
             withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { FileUtil.removeFile(payload).getOrThrow() }
                 if (keepDownloads) keepDownloads = runCatching {
@@ -250,6 +333,8 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
         const val NO_AVAILABLE_ASSETS = "no_available_assets"
         const val SKIPPED = "skipped"
         private const val CHANNEL = "wanxiang-updates"
+        private const val SAME_SOURCE_RETRIES = 2
+        private const val BACKGROUND_RETRIES = 5
         fun kindLabel(kind: WanxiangPackage.Kind) = when (kind) {
             WanxiangPackage.Kind.SCHEME -> R.string.wanxiang_scope_scheme
             WanxiangPackage.Kind.DICTIONARY -> R.string.wanxiang_scope_dictionary

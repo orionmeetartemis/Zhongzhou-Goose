@@ -5,6 +5,12 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.BuildConfig
+import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.input.config.ConfigProviders
+import org.fcitx.fcitx5.android.input.config.DefaultConfigProvider
+import org.fcitx.fcitx5.android.input.config.SchemaKeyboardBindings
+import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.config.UserJsonConfigStore
 import org.fcitx.fcitx5.android.input.config.timeP4ConfigWork
 
 import android.annotation.SuppressLint
@@ -17,6 +23,7 @@ import android.widget.ImageView
 import androidx.annotation.Keep
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import androidx.core.view.allViews
+import org.fcitx.fcitx5.android.utils.appContext
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import org.fcitx.fcitx5.android.R
@@ -68,7 +75,7 @@ class TextKeyboard private constructor(
         theme: Theme,
         initialIme: InputMethodEntry? = null,
         isPreview: Boolean = false
-    ) : this(context, theme, beginConstruction(TextKeyboardLayoutState(initialIme)), isPreview)
+    ) : this(context, theme, beginConstruction(TextKeyboardLayoutState(initialIme, isPreview)), isPreview)
 
     /**
      * Assigned only after the superclass constructor has returned: [BaseKeyboard]'s init block
@@ -129,6 +136,17 @@ class TextKeyboard private constructor(
         private var listenerRegistered = false
         private var resolvedLayoutHeightPercentOverride: Int? = null
         private val attachedKeyboards = mutableListOf<WeakReference<TextKeyboard>>()
+        private val schemaSwitchState = RimeSchemaSwitchState()
+
+        internal fun beginSchemaSwitch(session: Long) = schemaSwitchState.begin(session).also {
+            forEachAttachedKeyboard(includePreview = false) { it.refreshSpaceLabelFromState() }
+        }
+
+        internal fun finishSchemaSwitch(request: RimeSchemaSwitchState.Request) {
+            if (schemaSwitchState.finish(request)) {
+                forEachAttachedKeyboard(includePreview = false) { it.refreshSpaceLabelFromState() }
+            }
+        }
 
         @Synchronized
         private fun ensureListenerRegistered() {
@@ -172,11 +190,11 @@ class TextKeyboard private constructor(
         }
 
         @Synchronized
-        fun clearCapsStateOnAll() {
+        internal fun syncCapsStateOnAll(state: CapsState, refreshUnchanged: Boolean = false) {
             val living = attachedKeyboards.mapNotNull { it.get() }
             attachedKeyboards.removeAll { it.get() == null }
-            living.forEach { keyboard ->
-                keyboard.clearLocalCapsState()
+            living.filter { !it.isPreview }.forEach { keyboard ->
+                keyboard.syncLocalCapsState(state, refreshUnchanged)
             }
         }
 
@@ -483,8 +501,8 @@ class TextKeyboard private constructor(
          */
         @Synchronized
         fun resolveNumericLayoutKey(): String? {
-            val json = textLayoutJson ?: return null
             val preference = AppPrefs.getInstance().keyboard.numericLayoutOverride.getValue()
+            val json = layoutForKey(preference) ?: return null
             return NumericLayoutResolver.resolve(json, preference, numericLayoutPreferredBases())
         }
 
@@ -510,7 +528,7 @@ class TextKeyboard private constructor(
         fun revalidateNumericLayoutOverride(): Boolean {
             val sessionDropped = numericOverride.revalidateSession(resolveNumericLayoutKey())
             val manualDropped = numericOverride.manualKey?.let { manualKey ->
-                numericOverride.revalidateManual(textLayoutJson?.let { containsLayoutKey(it, manualKey) } == true)
+                numericOverride.revalidateManual(layoutForKey(manualKey)?.let { containsLayoutKey(it, manualKey) } == true)
             } ?: false
             if (forcedLayoutKey != numericOverride.forcedKey) {
                 forcedLayoutKey = numericOverride.forcedKey
@@ -543,7 +561,7 @@ class TextKeyboard private constructor(
 
         private fun resolveCurrentLayoutHeightPercentOverride(): Int? {
             val currentIme = ime ?: return null
-            val json = textLayoutJson ?: return null
+            val json = layoutForKey(forcedLayoutKey) ?: return null
 
             // forced（数字盘/层）优先于密码默认布局，顺序与 getLayout 一致。
             forcedLayoutKey?.let { forced ->
@@ -603,6 +621,7 @@ class TextKeyboard private constructor(
 
         @Synchronized
         private fun currentHeightOverrideTargetLayoutKey(): String? {
+            if (forcedLayoutKey == NumericLayoutResolver.WANXIANG) return null
             val json = textLayoutJson
             forcedLayoutKey?.let { forced ->
                 if (json != null && containsLayoutKey(json, forced)) return forced
@@ -794,31 +813,7 @@ class TextKeyboard private constructor(
             val objectElement = layoutElement as? JsonObject ?: return null
             val meta = objectElement[LAYOUT_META_KEY] as? JsonObject ?: return null
             val auxBarConfig = meta[LAYOUT_META_AUX_BAR_KEY] as? JsonObject ?: return null
-            val position = when ((auxBarConfig["position"] as? JsonPrimitive)?.content) {
-                "top" -> AuxBarPosition.Top
-                "bottom" -> AuxBarPosition.Bottom
-                "left" -> AuxBarPosition.Left
-                "right" -> AuxBarPosition.Right
-                "above_preedit" -> AuxBarPosition.AbovePreedit
-                else -> return null
-            }
-            val sizePercent = if (position == AuxBarPosition.AbovePreedit) {
-                0f
-            } else {
-                (auxBarConfig["size_percent"] as? JsonPrimitive)?.floatOrNull
-                    ?.takeIf { it.isFinite() }
-                    ?.coerceIn(5f, 95f)
-                    ?: return null
-            }
-            return AuxBarConfig(
-                position,
-                sizePercent,
-                AuxBarConfig.normalizeTabVisibleCount(
-                    (auxBarConfig["tab_visible_count"] as? JsonPrimitive)?.floatOrNull
-                ),
-                (auxBarConfig["pin_last_key"] as? JsonPrimitive)?.booleanOrNull ?: false,
-                t9 = LayoutJsonUtils.readAuxBarT9Config(auxBarConfig)
-            )
+            return AuxBarConfig.fromJson(auxBarConfig, t9 = LayoutJsonUtils.readAuxBarT9Config(auxBarConfig))
         }
 
         /**
@@ -875,8 +870,9 @@ class TextKeyboard private constructor(
             } else {
                 LAYOUT_META_HEIGHT_PERCENT_KEY
             }
-            val snapshot = org.fcitx.fcitx5.android.input.config.ConfigProviders
-                .readTextKeyboardLayout<JsonObject>() ?: return false
+            val source = lastRawLayoutFile ?: return false
+            val snapshot = UserJsonConfigStore.readJson<JsonObject>(java.io.File(source), stripLineComments = true)
+                ?: return false
             val root = snapshot.value.toMutableMap()
             val base = layoutKey.substringBefore(':')
             val sub = layoutKey.substringAfter(':', "")
@@ -934,9 +930,7 @@ class TextKeyboard private constructor(
                 baseObject[sub] = updatedSubElement
                 root[base] = JsonObject(baseObject)
             }
-            val targetFile = snapshot.file
-                ?: org.fcitx.fcitx5.android.input.config.ConfigProviders.provider.textKeyboardLayoutFile()
-                ?: return false
+            val targetFile = snapshot.file ?: return false
             return runCatching {
                 targetFile.parentFile?.mkdirs()
                 targetFile.writeText(JsonObject(root).toString() + "\n")
@@ -945,61 +939,69 @@ class TextKeyboard private constructor(
             }.isSuccess
         }
 
-        val textLayoutJson: JsonObject?
-            @Synchronized
-            get() {
-                // A preview supplies its own JSON and must not disturb the real snapshot or the
-                // file watcher (see E9).
-                previewLayoutOverride?.let { return it }
-                val providers = org.fcitx.fcitx5.android.input.config.ConfigProviders
-                val provider = providers.provider
-                val memoryJson = provider.textKeyboardLayoutJson()
-                if (memoryJson != null) {
-                    providers.ensureWatching()
-                    if (cachedRawLayoutJson !== memoryJson || lastRawLayoutFile != null) {
-                        cachedRawLayoutJson = memoryJson
-                        lastRawLayoutFile = null
-                        // Keep an in-memory snapshot distinct from a missing default file,
-                        // which also has a null path and zero last-modified timestamp.
-                        lastRawModified = Long.MIN_VALUE
-                        cachedKeyDefLayouts.clear()
-                    }
-                    return cachedRawLayoutJson
-                }
+        // The global preset reads the same shipped rows as the editable EVO layout's numeric layer.
+        private val wanxiangNumberLayout by lazy {
+            val asset = "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json"
+            val layout = appContext.assets.open(asset).bufferedReader().use { Json.parseToJsonElement(it.readText()) }
+            JsonObject(mapOf(NumericLayoutResolver.WANXIANG to layout.jsonObject.getValue("数字")))
+        }
 
-                val file = provider.textKeyboardLayoutFile()
-                val currentFile = file?.absolutePath
-                val currentModified = file?.takeIf { it.exists() }?.lastModified() ?: 0L
-                if (cachedRawLayoutJson != null &&
-                    currentFile == lastRawLayoutFile &&
-                    currentModified == lastRawModified
-                ) {
-                    providers.ensureWatching()
-                    return cachedRawLayoutJson
-                }
+        private fun layoutForKey(key: String?, entry: InputMethodEntry? = ime): JsonObject? =
+            previewLayoutOverride ?: if (key == NumericLayoutResolver.WANXIANG) wanxiangNumberLayout else layoutJson(entry)
 
-                val snapshot = providers.readTextKeyboardLayout<JsonObject>() ?: run {
-                    cachedRawLayoutJson = null
+        val textLayoutJson: JsonObject? get() = layoutJson(ime)
+
+        private fun boundProfile(entry: InputMethodEntry?): String? {
+            if (passwordDefaultLayout || entry?.uniqueName != DirectRimeInputMethodEntryCache.IME_ID ||
+                ConfigProviders.provider !== DefaultConfigProvider || FcitxApplication.getInstance().isDirectBootMode) return null
+            val schema = entry.schemaId.ifEmpty { schemaIdFromSubModeIcon(entry.subMode.icon) }
+            return if (schema.isEmpty()) null else SchemaKeyboardBindings.profile(schema)
+        }
+
+        // Resolve the source before looking up the row cache. Files with identical mtimes can
+        // still represent different keyboards, and a missing override follows the global choice.
+        @Synchronized
+        private fun layoutJson(entry: InputMethodEntry?): JsonObject? {
+            previewLayoutOverride?.let { return it }
+            val provider = ConfigProviders.provider
+            ConfigProviders.ensureWatching()
+            val memory = provider.textKeyboardLayoutJson()
+            if (memory != null) {
+                if (cachedRawLayoutJson !== memory || lastRawLayoutFile != null) {
+                    cachedRawLayoutJson = memory
                     lastRawLayoutFile = null
-                    lastRawModified = 0L
-                    return null
-                }
-                if (cachedRawLayoutJson == null ||
-                    currentFile != lastRawLayoutFile ||
-                    snapshot.lastModified != lastRawModified
-                ) {
-                    lastRawModified = snapshot.lastModified
-                    lastRawLayoutFile = currentFile
-                    cachedRawLayoutJson = snapshot.value
-                    // Invalidate KeyDef cache when JSON changes
+                    lastRawModified = Long.MIN_VALUE
                     cachedKeyDefLayouts.clear()
                 }
-                return cachedRawLayoutJson
+                return memory
             }
+            val bound = boundProfile(entry)?.let(UserConfigFiles::textKeyboardLayoutJson)
+            if (bound != null) loadLayoutFile(bound)?.let { return it }
+            val global = provider.textKeyboardLayoutFile()
+            if (global != null && global != bound) loadLayoutFile(global)?.let { return it }
+            cachedRawLayoutJson = null
+            lastRawLayoutFile = null
+            lastRawModified = 0L
+            cachedKeyDefLayouts.clear()
+            return null
+        }
 
-        private fun getTextLayoutJsonForIme(displayName: String): JsonArray? {
-            val json = textLayoutJson ?: return null
-            return json[displayName]?.jsonArray
+        private fun loadLayoutFile(file: java.io.File): JsonObject? {
+            val path = file.absolutePath
+            if (cachedRawLayoutJson != null && path == lastRawLayoutFile && file.isFile &&
+                file.lastModified() == lastRawModified) return cachedRawLayoutJson
+            val snapshot = UserJsonConfigStore.readJson<JsonObject>(file, stripLineComments = true) ?: return null
+            lastRawModified = snapshot.lastModified
+            lastRawLayoutFile = path
+            cachedRawLayoutJson = snapshot.value
+            cachedKeyDefLayouts.clear()
+            return snapshot.value
+        }
+
+        private fun resolvedProfile(entry: InputMethodEntry?): String {
+            val bound = boundProfile(entry)
+            if (bound != null && UserConfigFiles.textKeyboardLayoutJson(bound)?.absolutePath == lastRawLayoutFile) return bound
+            return AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile.getValue()
         }
 
         private inline fun cachedKeyDefLayout(
@@ -1028,7 +1030,8 @@ class TextKeyboard private constructor(
                 .ifEmpty { "none" }
             val legacyTargetIsUp = legacySwipeTargetIsUp()
             val variant = state.variant
-            val json = textLayoutJson
+            val layoutEntry = ime.takeUnless { state.isPreview }
+            val json = layoutForKey(forcedLayoutKey, layoutEntry)
 
             fun setAuxSource(
                 base: String,
@@ -1042,7 +1045,7 @@ class TextKeyboard private constructor(
                 // Mode inheritance is independent from aux_bar and from the selected rows.
                 val modeOwner = if (useSubModes) candidateFilterOwnerOf(container,
                     subModeCandidates(subModeLabel, schemaId, subModeName)) else container
-                val profile = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile.getValue()
+                val profile = resolvedProfile(layoutEntry)
                 val source = filterSourceOverride
                     ?: candidateFilterSourceOf(profile, base, container, modeOwner, parent)
                 val mode = source.mode
@@ -1246,7 +1249,7 @@ class TextKeyboard private constructor(
                         if (LayoutJsonUtils.hasCandidateFilterMode(modeOwner) ||
                             LayoutJsonUtils.hasCandidateFilterMode(imeLayoutElement)) {
                             metadataOnlyFilterSource = candidateFilterSourceOf(
-                                AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile.getValue(),
+                                resolvedProfile(layoutEntry),
                                 if (json[layoutKey] === imeLayoutElement) layoutKey else ime.displayName,
                                 imeLayoutElement, modeOwner
                             )
@@ -1497,7 +1500,7 @@ class TextKeyboard private constructor(
     private var lastLayoutSignature: String? = null
 
     private fun selectedLayoutArray(ime: InputMethodEntry): JsonArray? {
-        val json = textLayoutJson ?: return null
+        val json = layoutForKey(forcedLayoutKey, ime.takeUnless { layoutState.isPreview }) ?: return null
         forcedLayoutKey?.let { forced ->
             val base = forced.substringBefore(':')
             val sub = forced.substringAfter(':', "")
@@ -1581,7 +1584,7 @@ class TextKeyboard private constructor(
             append('|').append(ime.subMode.name)
             append('|').append(ime.subMode.icon)
             append('|').append(layoutVariant.name)
-            append('|').append(lastRawModified)
+            append('|').append(lastRawLayoutFile).append('|').append(lastRawModified)
         }
         if (cachedUsesSubModeKey == cacheKey) return cachedUsesSubModeValue
         val result = layoutUsesSubModeInternal(ime)
@@ -1591,7 +1594,7 @@ class TextKeyboard private constructor(
     }
 
     private fun layoutUsesSubModeInternal(ime: InputMethodEntry): Boolean {
-        val json = textLayoutJson ?: return true
+        val json = layoutForKey(forcedLayoutKey, ime.takeUnless { layoutState.isPreview }) ?: return true
         forcedLayoutKey?.let { forced ->
             val rows = findLayoutElementByKey(json, forced) ?: return true
             return layoutArrayUsesSubMode(rows)
@@ -1615,7 +1618,7 @@ class TextKeyboard private constructor(
     }
 
     private fun layoutSignature(ime: InputMethodEntry): String {
-        val json = textLayoutJson
+        val json = layoutForKey(forcedLayoutKey, ime.takeUnless { layoutState.isPreview })
         val layoutSource = when {
             json?.containsKey(ime.uniqueName) == true -> "u:${ime.uniqueName}"
             json?.containsKey(ime.displayName) == true -> "d:${ime.displayName}"
@@ -1639,8 +1642,8 @@ class TextKeyboard private constructor(
             }
             append('|')
             append(forced)
-            append('|')
-            append(lastRawModified)
+            append('|').append(lastRawLayoutFile)
+            append('|').append(lastRawModified)
             append('|')
             append(legacySwipeTargetIsUp())
         }
@@ -1658,7 +1661,7 @@ class TextKeyboard private constructor(
      * actually the same.
      */
     protected override fun currentLayoutSignature(): String {
-        val json = textLayoutJson
+        val json = layoutForKey(forcedLayoutKey, layoutState.ime?.takeUnless { layoutState.isPreview })
         val currentIme = layoutState.ime
         val imeName = currentIme?.uniqueName
         val displayName = currentIme?.displayName
@@ -1718,7 +1721,7 @@ class TextKeyboard private constructor(
         return buildString {
             append(branch)
             append('|').append(contextKey)
-            append('|').append(lastRawModified)
+            append('|').append(lastRawLayoutFile).append('|').append(lastRawModified)
             append('|').append(legacySwipeTargetIsUp())
         }
     }
@@ -1908,7 +1911,7 @@ class TextKeyboard private constructor(
 
     override fun onAttach() {
         ensureSpecialKeyViewsInitialized()
-        capsState = if (getService()?.isVirtualShiftLockOn() == true) CapsState.Lock else CapsState.None
+        if (!isPreview) capsState = getService()?.getVirtualCapsState() ?: CapsState.None
         updateCapsButtonIcon()
         updateAlphabetKeys()
         applyLanguageKeyAsciiMode(force = true)
@@ -1977,10 +1980,17 @@ class TextKeyboard private constructor(
         }
         ensureSpecialKeyViewsInitialized()
         val spaces = specialKeyViews.space
+        if (!isPreview && schemaSwitchState.isPending { org.fcitx.fcitx5.android.daemon.FcitxDaemon.currentInputSession }) {
+            val hint = context.getString(R.string.rime_schema_switching)
+            spaces.forEach { it.mainText.text = hint }
+            return
+        }
         if (ime == null) {
             // 没有活动输入法时仍要显示布局里配好的自定义标签（未设置的键保持原样）。
             spaces.forEach { spaceKey ->
-                spaceKey.spaceLabelOverride?.let { spaceKey.mainText.text = it }
+                if (spaceKey.spaceLabelOverride != null || spaceKey.mainText.text == context.getString(R.string.rime_schema_switching)) {
+                    spaceKey.mainText.text = spaceKey.spaceLabelOverride.orEmpty()
+                }
             }
             return
         }
@@ -2102,10 +2112,18 @@ class TextKeyboard private constructor(
                             shifted = isDisplayCapsOn()
                         )
                     }
-                    is KeyDef.Popup.Keyboard.Explicit -> action
+                    is KeyDef.Popup.Keyboard.Explicit -> {
+                        if (!action.keyboard.sharedLetters) action
+                        else action.copy(keyboard = KeyDef.Popup.Keyboard.Explicit(
+                            action.keyboard.items.map(::transformAlphabet).toTypedArray(), sharedLetters = true,
+                            digitPreset = action.keyboard.digitPreset,
+                        ))
+                    }
                 }
             }
             is PopupAction.ShowLongPressKeyboardAction -> action.copy(
+                keyboard = if (action.keyboard.sharedLetters.isEmpty()) action.keyboard else
+                    action.keyboard.copy(sharedLetters = action.keyboard.sharedLetters.map(::transformAlphabet)),
                 schema = schemaIdFromSubModeIcon(layoutState.ime?.subMode?.icon.orEmpty()),
                 shifted = isDisplayCapsOn()
             )
@@ -2115,7 +2133,6 @@ class TextKeyboard private constructor(
     }
 
     private fun switchCapsState(lock: Boolean = false) {
-        val oldCapsState = capsState
         capsState =
             if (lock) {
                 when (capsState) {
@@ -2128,11 +2145,8 @@ class TextKeyboard private constructor(
                     else -> CapsState.None
                 }
             }
-        val oldLocked = oldCapsState == CapsState.Lock
-        val newLocked = capsState == CapsState.Lock
-        if (oldLocked != newLocked) {
-            getService()?.setVirtualShiftLockState(newLocked)
-        }
+        // Both one-shot Shift and lock survive detaching/reusing a keyboard layout.
+        if (!isPreview) getService()?.setVirtualCapsState(capsState)
         refreshCapsPresentation()
     }
 
@@ -2141,9 +2155,9 @@ class TextKeyboard private constructor(
         updateAlphabetKeys()
     }
 
-    private fun clearLocalCapsState() {
-        if (capsState == CapsState.None) return
-        capsState = CapsState.None
+    private fun syncLocalCapsState(state: CapsState, refreshUnchanged: Boolean) {
+        if (capsState == state && !refreshUnchanged) return
+        capsState = state
         refreshCapsPresentation()
     }
 

@@ -22,8 +22,7 @@ internal class WanxiangAdvancedSession(val target: WanxiangTarget, val direct: B
     private val dictionaries = linkedMapOf<String, String>()
     private val extraExpected = linkedMapOf<String, String?>()
     val dirty get() = edits.isNotEmpty()
-    val mainFiles get() = listOf("wanxiang.schema.yaml", "wanxiang_pro.schema.yaml", "wanxiang_lite.schema.yaml", "wanxiang_t9.schema.yaml", "wanxiang_t9i.schema.yaml")
-        .filter { it in documents }
+    val mainFiles get() = mainSchemaFiles.filter { it in documents }
 
     fun add(snapshot: WanxiangAdvancedFiles.Snapshot) {
         require(WanxiangAdvancedFiles.source(snapshot.file))
@@ -119,7 +118,9 @@ internal class WanxiangAdvancedSession(val target: WanxiangTarget, val direct: B
         val patch = if (!writeSource) {
             val existing = yaml.member(result, "patch")
             require(existing == null || existing is MappingNode) { "当前补丁使用序列，不能安全合并为字段补丁" }
-            (existing as? MappingNode ?: yaml.mapping().also { yaml.put(result, "patch", it) })
+            (existing as? MappingNode ?: yaml.mapping().also { yaml.put(result, "patch", it) }).also {
+                yaml.preferPlainPatchKey(result, "patch")
+            }
         } else null
         pending.filter { it.file == file }.forEach { edit ->
             val node = if (edit.reset) null else yaml.parse(edit.value!!)
@@ -142,6 +143,7 @@ internal class WanxiangAdvancedSession(val target: WanxiangTarget, val direct: B
                 val sameAsSource = !overlap && node != null && source != null && yaml.equivalent(node, source) &&
                     !edit.path.endsWith("/__patch") && !edit.path.endsWith("/__include")
                 yaml.put(patch, edit.path, if (sameAsSource) null else node)
+                yaml.preferPlainPatchKey(patch, edit.path)
                 // The user's latest change follows overlapping inherited patch paths.
                 val index = patch.value.indexOfFirst { yaml.key(it.keyNode) == edit.path }
                 if (index >= 0) patch.value.add(patch.value.removeAt(index))
@@ -156,7 +158,13 @@ internal class WanxiangAdvancedSession(val target: WanxiangTarget, val direct: B
             val destination = if (direct) name else WanxiangAdvancedFiles.patchFile(name) ?: name
             val next = output(name)
             val original = if (destination == name) documents.getValue(name).source else documents.getValue(name).custom
-            if (!yaml.equivalent(original, next)) result[destination] = yaml.dump(next).also(yaml::document)
+            if (!yaml.equivalent(original, next)) {
+                val serialized = yaml.dump(next)
+                require(yaml.equivalent(next, yaml.document(serialized))) {
+                    "YAML 保存前后键值不一致，已取消写入：$destination"
+                }
+                result[destination] = serialized
+            }
         }
         dictionaries.forEach { (name, data) ->
             val dictionary = name.removeSuffix(".dict.yaml")
@@ -194,6 +202,13 @@ internal class WanxiangAdvancedSession(val target: WanxiangTarget, val direct: B
     }
 
     companion object {
+        val mainSchemaFiles = setOf(
+            "wanxiang.schema.yaml", "wanxiang_pro.schema.yaml", "wanxiang_lite.schema.yaml",
+            "wanxiang_t9.schema.yaml", "wanxiang_t9i.schema.yaml",
+            "wanxiang_9key.schema.yaml", "wanxiang_14key.schema.yaml",
+            "wanxiang_17key.schema.yaml", "wanxiang_18key.schema.yaml"
+        )
+
         fun restore(draft: Draft) = WanxiangAdvancedSession(draft.target, draft.direct).apply {
             draft.snapshots.forEach(::add)
             draft.edits.forEach { edit -> require(edit.file in documents); yaml.path(edit.path); edits[edit.file to edit.path] = edit }

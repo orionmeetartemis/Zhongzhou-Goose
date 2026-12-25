@@ -20,10 +20,21 @@ open class WrappingActionRow @JvmOverloads constructor(
         set(value) {
             if (field != value) { field = value; requestLayout() }
         }
+    /** Align controls to the leading edge instead of using [gravity]. */
+    var startAligned = false
+        set(value) { if (field != value) { field = value; requestLayout() } }
+    /** Give actions equal columns, reducing the column count when labels need more width. */
+    var equalWidth = false
+        set(value) { if (field != value) { field = value; requestLayout() } }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE / 2
+        val hasWidth = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED
+        val available = if (!hasWidth) Int.MAX_VALUE / 2
             else (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        val visible = (0 until childCount).map { getChildAt(it) }.filter { it.visibility != GONE }
+        val naturalHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        visible.forEach { measureChildWithMargins(it, widthMeasureSpec, 0, naturalHeight, 0) }
+        if (equalWidth && hasWidth) sizeEqualColumns(visible, available, naturalHeight)
         rows.clear()
         var children = mutableListOf<View>()
         var width = 0
@@ -32,11 +43,7 @@ open class WrappingActionRow @JvmOverloads constructor(
             if (children.isNotEmpty()) rows += Row(children, width, height)
             children = mutableListOf(); width = 0; height = 0
         }
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
-            if (child.visibility == GONE) continue
-            measureChildWithMargins(child, widthMeasureSpec, 0,
-                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), 0)
+        for (child in visible) {
             val params = child.layoutParams as MarginLayoutParams
             val childWidth = child.measuredWidth + params.leftMargin + params.rightMargin
             if (children.isNotEmpty() && width + gap + childWidth > available) finishRow()
@@ -50,12 +57,35 @@ open class WrappingActionRow @JvmOverloads constructor(
         setMeasuredDimension(resolveSize(desiredWidth, widthMeasureSpec), resolveSize(desiredHeight, heightMeasureSpec))
     }
 
+    private fun sizeEqualColumns(children: List<View>, available: Int, heightSpec: Int) {
+        val widest = children.maxOfOrNull { child ->
+            val params = child.layoutParams as MarginLayoutParams
+            child.measuredWidth + params.leftMargin + params.rightMargin
+        } ?: return
+        var columns = children.size
+        while (columns > 1 && widest * columns + gap * (columns - 1) > available) {
+            columns = (columns + 1) / 2
+        }
+        val columnWidth = (available - gap * (columns - 1)) / columns
+        children.forEach { child ->
+            val params = child.layoutParams as MarginLayoutParams
+            val width = (columnWidth - params.leftMargin - params.rightMargin).coerceAtLeast(0)
+            val height = getChildMeasureSpec(
+                heightSpec, paddingTop + paddingBottom + params.topMargin + params.bottomMargin, params.height
+            )
+            child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), height)
+        }
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         var y = paddingTop
         for (row in rows) {
-            val rowLeft = when (Gravity.getAbsoluteGravity(gravity, layoutDirection) and Gravity.HORIZONTAL_GRAVITY_MASK) {
+            val rowLeft = if (startAligned) {
+                if (rtl) width - paddingRight - row.width else paddingLeft
+            } else when (Gravity.getAbsoluteGravity(gravity, layoutDirection) and Gravity.HORIZONTAL_GRAVITY_MASK) {
                 Gravity.LEFT -> paddingLeft
+                Gravity.RIGHT -> width - paddingRight - row.width
                 Gravity.CENTER_HORIZONTAL -> paddingLeft + (width - paddingLeft - paddingRight - row.width) / 2
                 else -> width - paddingRight - row.width
             }

@@ -4,6 +4,9 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import kotlinx.serialization.json.*
+import org.fcitx.fcitx5.android.input.popup.popupKeyAction
+
 enum class AuxBarPosition { Top, Bottom, Left, Right, AbovePreedit }
 
 /** Layout-owned candidate filtering; unrecognized/old values always fall back to pinyin. */
@@ -26,9 +29,67 @@ data class AuxBarConfig(
     /** 筛选方式独立保存在所属子布局的 __meta__.candidate_filter_mode。 */
     val filterMode: CandidateFilterMode = CandidateFilterMode.PINYIN,
     /** null 表示尚未配置；T9 启用时使用 t9 ?: AuxBarT9Config()。 */
-    val t9: AuxBarT9Config? = null
+    val t9: AuxBarT9Config? = null,
+    /** When present, use scrollable idle symbols and reserve the bottom row if requested. */
+    val codeChoiceFullWidthBottomRow: Boolean? = null,
+    /** A fixed operator column stays visible while Rime is composing. */
+    val fixedSymbols: List<String>? = null
 ) {
+    internal val fixedSymbolKeys by lazy(LazyThreadSafetyMode.NONE) {
+        fixedSymbols?.map { symbol ->
+            KeyDef(
+                KeyDef.Appearance.Text(symbol, 23f, variant = KeyDef.Appearance.Variant.Alternative),
+                setOf(KeyDef.Behavior.Press(popupKeyAction(symbol)))
+            )
+        }
+    }
+
+    internal fun codeChoicesJson(): JsonObject? = codeChoiceFullWidthBottomRow?.let { fullWidth ->
+        buildJsonObject {
+            put("full_width_bottom_row", fullWidth)
+            fixedSymbols?.let { symbols ->
+                put("symbols_only", true)
+                put("symbols", JsonArray(symbols.map(::JsonPrimitive)))
+            }
+        }
+    }
+
     companion object {
+        internal fun fromJson(
+            bar: JsonObject,
+            mode: CandidateFilterMode = CandidateFilterMode.PINYIN,
+            t9: AuxBarT9Config? = null,
+        ): AuxBarConfig? {
+            val position = when ((bar["position"] as? JsonPrimitive)?.content) {
+                "top" -> AuxBarPosition.Top
+                "bottom" -> AuxBarPosition.Bottom
+                "left" -> AuxBarPosition.Left
+                "right" -> AuxBarPosition.Right
+                "above_preedit" -> AuxBarPosition.AbovePreedit
+                else -> return null
+            }
+            val size = if (position == AuxBarPosition.AbovePreedit) 0f else
+                (bar["size_percent"] as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() }?.coerceIn(5f, 95f)
+                    ?: return null
+            val choices = (bar["code_choices"] as? JsonObject)?.takeIf { position == AuxBarPosition.Left }
+            val fixed = choices?.takeIf { (it["symbols_only"] as? JsonPrimitive)?.booleanOrNull == true }
+            val symbols = fixed?.let { config ->
+                (config["symbols"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                    (entry as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotEmpty)
+                }
+            }
+            return AuxBarConfig(
+                position = position,
+                sizePercent = size,
+                tabVisibleCount = normalizeTabVisibleCount((bar["tab_visible_count"] as? JsonPrimitive)?.floatOrNull),
+                pinLastKey = (bar["pin_last_key"] as? JsonPrimitive)?.booleanOrNull == true,
+                filterMode = mode,
+                t9 = t9,
+                codeChoiceFullWidthBottomRow = choices?.let { (it["full_width_bottom_row"] as? JsonPrimitive)?.booleanOrNull == true },
+                fixedSymbols = symbols
+            )
+        }
+
         const val DEFAULT_TAB_VISIBLE_COUNT = 6.5f
         const val MIN_TAB_VISIBLE_COUNT = 3f
         const val MAX_TAB_VISIBLE_COUNT = 9f

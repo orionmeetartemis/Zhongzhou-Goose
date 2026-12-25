@@ -34,7 +34,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** One renderer for syllables and strokes; only label, action and availability differ. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class AuxBarStrokeReuseTest {
     private val first = StrokeActionContext(31, 1)
     private val next = StrokeActionContext(31, 2)

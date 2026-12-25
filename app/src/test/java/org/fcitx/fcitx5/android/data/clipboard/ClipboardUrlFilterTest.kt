@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = android.app.Application::class)
+@Config(sdk = [30], application = android.app.Application::class)
 class ClipboardUrlFilterTest {
     private val rules = """{"providers":{"all":{"urlPattern":".*","rules":["utm_source"]}}}"""
 

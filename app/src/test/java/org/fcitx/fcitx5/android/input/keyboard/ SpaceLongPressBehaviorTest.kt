@@ -27,7 +27,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowInputMethodManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, SpaceLongPressBehaviorTest.PickerShadow::class])
 class SpaceLongPressBehaviorTest {
     @Implements(InputMethodManager::class)

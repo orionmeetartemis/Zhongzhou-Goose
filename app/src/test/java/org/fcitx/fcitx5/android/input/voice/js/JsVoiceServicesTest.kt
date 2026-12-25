@@ -29,7 +29,7 @@ import java.io.File
  * 那条路径要读 assets 与偏好，所以整个类跑 Robolectric；脚本本身仍按文件读，不依赖打包顺序。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class)
+@Config(sdk = [30], application = FcitxApplication::class)
 class JsVoiceServicesTest {
 
     private val bilibiliScript = File("src/main/assets/bundled/js-apps/bilibili-translate.js")

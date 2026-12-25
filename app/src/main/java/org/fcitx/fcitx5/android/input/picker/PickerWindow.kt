@@ -13,6 +13,7 @@ import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.wm.EssentialWindow
@@ -94,6 +95,10 @@ class PickerWindow(
     private val popup: PopupComponent by manager.must()
 
     private lateinit var pickerLayout: PickerLayout
+    private var editor: EditorSessionTracker.Token? = null
+    private var sourceFieldName: String? = null
+
+    internal fun belongsToEditor(fieldName: String?) = editor?.isCurrent() == true && fieldName == sourceFieldName
 
     override fun enterAnimation(lastWindow: InputWindow): Transition? = null
 
@@ -101,12 +106,11 @@ class PickerWindow(
 
     private val keyActionListener = KeyActionListener { it, source ->
         when (it) {
+            KeyAction.ClosePickerAction -> {
+                if (windowManager.isAttached(this)) windowManager.attachWindow(KeyboardWindow)
+            }
             is KeyAction.LayoutSwitchAction -> {
-                // Switch to NumberKeyboard before attaching KeyboardWindow
-                (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow)
-                    .switchLayout(it.act, fromUserKey = true)
-                // The real switchLayout (detachCurrentLayout and attachLayout) in KeyboardWindow is postponed,
-                // so we have to postpone attachWindow as well
+                (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow).switchLayout(it.act, fromUserKey = true)
                 ContextCompat.getMainExecutor(context).execute {
                     windowManager.attachWindow(KeyboardWindow)
                 }
@@ -150,6 +154,8 @@ class PickerWindow(
     }
 
     override fun onAttached() {
+        editor = service.editorSession.capture()
+        sourceFieldName = service.currentInputEditorInfo?.fieldName
         pickerLayout.symbolPanel.apply {
             // 重建同时会按当前字体配置重新绑定可见项
             attach()
@@ -159,6 +165,7 @@ class PickerWindow(
     }
 
     override fun onDetached() {
+        editor = null
         pickerLayout.symbolPanel.detach()
         popup.dismissAll()
     }

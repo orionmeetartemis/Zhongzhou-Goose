@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class SharedPreferencesRestoreTest {
     @get:Rule val temp = TemporaryFolder()
     private val good = """<?xml version="1.0" encoding="utf-8"?><map><string name="value">saved &amp; ready</string><set name="items"><string>a</string></set></map>"""

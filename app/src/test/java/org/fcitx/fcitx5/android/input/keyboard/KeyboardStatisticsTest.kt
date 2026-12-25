@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], qualifiers = "w400dp-h800dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w400dp-h800dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class KeyboardStatisticsTest {
     @Test fun aSoftPressIsCountedOnceAcrossRepeatsMovesReleaseAndCancellation() {

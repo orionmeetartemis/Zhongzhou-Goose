@@ -87,4 +87,44 @@ internal object WanxiangExtraDictionaries {
         WanxiangDictionaryConverter.convert(download, target, name, scheme, auxiliary, checkActive)
         require(payload.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= WanxiangPayload.MAX_BYTES)
     }
+    fun stageEvo(download: File, payload: File, asset: WanxiangPackage, checkActive: () -> Unit = {}) {
+        require(asset.kind == WanxiangPackage.Kind.EXTRA &&
+            asset.name.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}\\.dict\\.yaml")))
+        require(download.isFile && download.length() in 1..(128L * 1024 * 1024)) {
+            "附加词库缺失或超过 128 MiB"
+        }
+        checkActive()
+        // Reject an HTML/error response or truncated header without interpreting any readings.
+        val header = ByteArray(64 * 1024)
+        val count = download.inputStream().use { input ->
+            var length = 0
+            while (length < header.size) {
+                checkActive()
+                val n = input.read(header, length, header.size - length)
+                if (n <= 0) break
+                length += n
+            }
+            length
+        }
+        val lines = String(header, 0, count, Charsets.UTF_8).removePrefix("\uFEFF").lines()
+        val end = lines.indexOfFirst { it.trim() == "..." }
+        require(end > 0 && lines.take(end).any { it.startsWith("name:") && it.substringAfter(':').isNotBlank() }) {
+            "附加词库缺少有效的 YAML 头"
+        }
+        val target = WanxiangPayload.child(payload.canonicalFile, "dicts/${asset.name}")
+        val existingBytes = payload.walkTopDown().filter { it.isFile && it != target }.sumOf { it.length() }
+        require(existingBytes + download.length() <= WanxiangPayload.MAX_BYTES)
+        FileUtil.writeAtomically(target) { output ->
+            download.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkActive()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                }
+            }
+            checkActive()
+        }
+    }
 }

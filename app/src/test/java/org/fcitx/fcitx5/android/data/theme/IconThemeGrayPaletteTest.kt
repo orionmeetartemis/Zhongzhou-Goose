@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class IconThemeGrayPaletteTest {
     private fun bundledWatercolor(): Map<String, String> {
         val relative = "src/main/assets/bundled/icon_themes/水彩.json"

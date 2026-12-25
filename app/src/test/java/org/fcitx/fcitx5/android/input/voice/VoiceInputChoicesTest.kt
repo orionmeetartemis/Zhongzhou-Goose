@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
  * when that engine is missing — both borrowed from foxy's engine list.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class)
+@Config(sdk = [30], application = FcitxApplication::class)
 class VoiceInputChoicesTest {
 
     private val app: FcitxApplication = RuntimeEnvironment.getApplication() as FcitxApplication

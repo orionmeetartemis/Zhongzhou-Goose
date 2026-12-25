@@ -40,7 +40,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28, 35], qualifiers = "w360dp-h800dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30, 35], qualifiers = "w360dp-h800dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class IconThemeEditorPreviewTest {
     private val svg = """

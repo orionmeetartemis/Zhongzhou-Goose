@@ -37,10 +37,4 @@ class EmojiModifierTest {
         assertNull(EmojiModifier.produceSkinTones("👨‍👦"))
         assertNull(EmojiModifier.produceSkinTones("🏽"))
     }
-
-    @Test @Config(sdk = [23])
-    fun olderPlatformsKeepTheOriginalEntry() {
-        assertEquals("👍", EmojiModifier.getPreferredTone("👍", SkinTone.Type_4))
-        assertNull(EmojiModifier.produceSkinTones("👍🏽"))
-    }
 }

@@ -113,7 +113,8 @@ class SymbolKey(
     popup ?: arrayOf(
         Popup.Preview(symbol),
         Popup.Keyboard.Preset(symbol)
-    )
+    ),
+    iconSlot = "keys.period".takeIf { symbol == DEFAULT_PERIOD_KEY || symbol == "。" }
 )
 
 /**
@@ -167,12 +168,12 @@ class AlphabetKey(
         shadowColorMonet = shadowColorMonet,
         keepDisplayTextCase = !displayText.isNullOrEmpty()
     ),
-    setOf(
-        Behavior.Press(KeyAction.FcitxKeyAction(character)),
-        Behavior.Swipe(KeyAction.FcitxKeyAction(punctuation))
-    ),
+    buildSet {
+        add(Behavior.Press(KeyAction.FcitxKeyAction(character)))
+        if (punctuation.isNotEmpty()) add(Behavior.Swipe(KeyAction.FcitxKeyAction(punctuation)))
+    },
     popup ?: arrayOf(
-        Popup.AltPreview(character, punctuation),
+        if (punctuation.isEmpty()) Popup.Preview(character) else Popup.AltPreview(character, punctuation),
         Popup.Keyboard.Preset(character)
     ),
     iconSlot = matchingLetterIconSlot(displayText.orKeyLabel(character), character),
@@ -263,10 +264,8 @@ class LayoutSwitchKey(
     /**
      * 主题图标槽位（`?123` 用 `keys.numpad`，切符号用 `keys.symbols`）。
      *
-     * 一律走 [Appearance.AltText] 而不是 [Appearance.Text]：只有 AltText 那条视图
-     * （[org.fcitx.fcitx5.android.input.keyboard.AltTextKeyView]）带图标层。没有划动标签时
-     * altText 为空，布局模式判定为 Hidden，主字符照旧上下居中——与 AltText 之外的写法
-     * 视觉完全一致，只是多了一层"有图标就显示图标"的能力。
+     * 未指定槽位时，只有键面与切换目标都符合预设才自动匹配。空目标会返回上次
+     * 使用的面板，不能仅凭 `?123` 标签判断它是数字盘。
      */
     iconSlot: String? = null
 ) : KeyDef(
@@ -322,7 +321,11 @@ class LayoutSwitchKey(
         )
        )
     ),
-    iconSlot = iconSlot
+    iconSlot = iconSlot ?: when {
+        displayText == "符号" && to == PickerWindow.Key.Symbol.name -> "keys.symbols"
+        (displayText == "123" || displayText == "?123") && to == NumberKeyboard.Name -> "keys.numpad"
+        else -> null
+    }
 )
 
 class BackspaceKey(
@@ -843,6 +846,12 @@ class StickyModifierKey(
  * @param variant 样式变体
  * @param popup 弹出菜单（可选）
  */
+internal fun normalizeSharedKeyLetters(values: List<*>): List<String>? {
+    val letters = values.map { (it as? String)?.trim()?.lowercase() ?: return null }
+    return letters.takeIf { it.size in 1..4 && it.distinct().size == it.size &&
+        it.all { letter -> letter.length == 1 && letter[0] in 'a'..'z' } }
+}
+
 class MacroKey(
     val label: String,
     val displayText: String? = null,
@@ -866,10 +875,11 @@ class MacroKey(
     backgroundColor: Int? = null,
     backgroundColorMonet: String? = null,
     shadowColor: Int? = null,
-    shadowColorMonet: String? = null
+    shadowColorMonet: String? = null,
+    sharedLetters: List<String> = emptyList(),
 ) : KeyDef(
     Appearance.AltText(
-        displayText = displayText.orKeyLabel(label),
+        displayText = displayText.orKeyLabel(label.ifEmpty { sharedLetters.joinToString("") }),
         altText = if (swipeUpLabel != null || swipeDownLabel != null) swipeUpLabel.orEmpty() else altLabel.orEmpty(),
         altText1 = swipeDownLabel,
         character = character,
@@ -891,9 +901,14 @@ class MacroKey(
     buildBehaviors(tap, swipeUp, swipeDown, swipe, longPress),
     // Popup 候选沿用「实际显示的文本」：显式 displayText 优先，未设置时回落到标签文本，
     // 与改动前（label 即显示文本）的候选列表保持一致。
-    buildPopup(popup, tap, displayText.orKeyLabel(label), longPress, longPressLabel),
+    buildPopup(popup, tap, displayText.orKeyLabel(label.ifEmpty { sharedLetters.joinToString("") }),
+        longPress, longPressLabel, sharedLetters),
     iconSlot = iconSlotOf(displayText.orKeyLabel(label), tap),
-    letterIconSlots = matchingLetterIconSlots(displayText.orKeyLabel(label), tap.singleFcitxTapCode())
+    letterIconSlots = if (sharedLetters.size > 1 && displayText.isNullOrEmpty() &&
+        (label.isEmpty() || label.equals(sharedLetters.joinToString(""), ignoreCase = true))) {
+        sharedLetters.map { "keys.letter.$it" }
+    } else matchingLetterIconSlots(displayText.orKeyLabel(label), tap.singleFcitxTapCode()),
+    sharedLetters = sharedLetters,
 ) {
     /** The primary tap and both key labels must describe the same ASCII letter. */
     internal val textLetterTap: Char?
@@ -1018,7 +1033,8 @@ class MacroKey(
             tap: MacroAction,
             label: String,
             longPress: MacroAction? = null,
-            longPressLabel: String? = null
+            longPressLabel: String? = null,
+            sharedLetters: List<String> = emptyList()
         ): Array<Popup>? {
             // If explicit popup is provided, use it
             if (explicitPopup != null) {
@@ -1027,17 +1043,18 @@ class MacroKey(
 
             val tapExecutable = tap.hasExecutableStep()
             val longPressExecutable = longPress?.hasExecutableStep() == true
+            val singleTapKey = (tap.steps.singleOrNull() as? MacroStep.Tap)?.keys?.singleOrNull()
+            val digitPreset = (singleTapKey as? KeyRef.Fcitx)?.code?.takeIf {
+                sharedLetters.size > 1 && it.length == 1 && it[0] in '2'..'9'
+            }
+            if (sharedLetters.size > 1 && !longPressExecutable) {
+                return arrayOf(Popup.Preview(label), Popup.Keyboard.Explicit(sharedLetters.toTypedArray(), sharedLetters = true, digitPreset = digitPreset))
+            }
             if (!tapExecutable && !longPressExecutable) {
                 return null
             }
 
             val popupList = mutableListOf<Popup>()
-
-            // Check if there's exactly one tap step with one key
-            val singleTapKey = if (tap.steps.size == 1 && tap.steps[0] is MacroStep.Tap) {
-                val tapStep = tap.steps[0] as MacroStep.Tap
-                if (tapStep.keys.size == 1) tapStep.keys[0] else null
-            } else null
 
             val otherPopups = if (singleTapKey != null) {
                 // Generate popup based on the single key
@@ -1089,7 +1106,10 @@ class MacroKey(
             if (longPressExecutable) {
                 val validLongPress = requireNotNull(longPress)
                 val displayLabel = longPressLabel?.takeIf { it.isNotBlank() } ?: label
-                popupList.add(Popup.LongPressKeyboard(displayLabel, validLongPress, label))
+                popupList.add(Popup.LongPressKeyboard(
+                    displayLabel, validLongPress, digitPreset ?: label,
+                    if (digitPreset != null) sharedLetters else emptyList()
+                ))
             }
             return popupList.toTypedArray()
         }

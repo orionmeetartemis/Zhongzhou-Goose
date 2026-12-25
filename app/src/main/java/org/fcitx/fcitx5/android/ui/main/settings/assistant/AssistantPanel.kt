@@ -832,7 +832,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
         clearProposal()
         proposalView.addView(AssistantMarkdownView(ui).apply { setMarkdown(record.summary) }, block())
         proposalView.addView(AssistantMarkdownView(ui).apply {
-            setDiff(record.diff, if (workspace.kind == "rime") "yaml" else "json")
+            setDiff(record.diff, workspace.diffLanguage)
         }, block())
         proposalView.visibility = VISIBLE
     }
@@ -854,7 +854,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             proposalView.addView(previewButton, block())
         }
         proposalView.addView(AssistantMarkdownView(ui).apply {
-            setDiff(value.proposal.diff, if (workspace.kind == "rime") "yaml" else "json")
+            setDiff(value.proposal.diff, workspace.diffLanguage)
         }, block())
         proposalApply = EditorUi.button(ui, R.string.assistant_reapply, tonal = true) {
             if (pending === value && value.applied) applyPending()

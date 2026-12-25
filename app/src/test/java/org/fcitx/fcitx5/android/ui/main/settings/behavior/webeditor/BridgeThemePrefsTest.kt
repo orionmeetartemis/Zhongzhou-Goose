@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 import java.net.Socket
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class BridgeThemePrefsTest {
     private lateinit var session: ImeWebEditorBridgeServer.Session
     private lateinit var cookie: String

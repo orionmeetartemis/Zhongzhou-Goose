@@ -180,7 +180,9 @@ class CandidatesView(
         },
         onPrevPage = { service.postCandidatePaging(-1) },
         onNextPage = { service.postCandidatePaging(1) },
-        highlightRadius = dp(highlightRadius).toFloat()
+        highlightRadius = dp(highlightRadius).toFloat(),
+        onBindActionAnchor = ::registerCandidateActionAnchor,
+        onRecycleActionAnchor = ::unregisterCandidateActionAnchor,
     )
 
     override fun onStartHandleFcitxEvent() {

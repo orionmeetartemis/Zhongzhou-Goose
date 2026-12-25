@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
  * - 修饰键之间是叠加，不互相消费。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class StickyModifierPressLifecycleTest {
     private fun ime(name: String) = InputMethodEntry(
         uniqueName = name,

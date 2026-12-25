@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 import java.net.Socket
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class BridgePhoneSaveTest {
     private fun request(session: ImeWebEditorBridgeServer.Session, method: String, path: String,
                         body: String = "", cookie: String? = null): String = Socket("127.0.0.1", session.port).use { socket ->

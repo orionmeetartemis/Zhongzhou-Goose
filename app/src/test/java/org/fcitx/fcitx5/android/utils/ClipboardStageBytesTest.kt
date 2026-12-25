@@ -25,7 +25,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [28],
+    sdk = [30],
     application = Application::class,
     shadows = [ClipboardFileProviderTestShadow::class],
     instrumentedPackages = ["androidx.core.content.FileProvider"],

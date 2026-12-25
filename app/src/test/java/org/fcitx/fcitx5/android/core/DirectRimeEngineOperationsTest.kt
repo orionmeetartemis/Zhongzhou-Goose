@@ -42,7 +42,7 @@ import java.time.Duration
 
 /** Actual activation metadata and directory transactions; native execution is the shared shadow. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class,
+@Config(sdk = [30], application = Application::class,
     shadows = [NativeTestShadow::class, DirectRimeEngineOperationsTest.ObservedParcelFileDescriptor::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class DirectRimeEngineOperationsTest {
@@ -76,9 +76,13 @@ class DirectRimeEngineOperationsTest {
         override var started = false
             set(value) { calls += "running:$value"; field = value }
         override var configuredEvoFamily = false
+        val selectionChanges = mutableListOf<Boolean>()
         var hasSnapshot = true
         var startupError = "previous startup error"
         var onRefresh: () -> Unit = {}
+        override fun onActiveSelectionChanged(usesBuiltinEvo: Boolean) {
+            selectionChanges += usesBuiltinEvo
+        }
         override fun clearSnapshot() { calls += "clear-snapshot"; hasSnapshot = false }
         override fun clearStartupError() { calls += "clear-error"; startupError = "" }
         override fun refreshSchemas() { calls += "schemas"; onRefresh() }
@@ -89,9 +93,14 @@ class DirectRimeEngineOperationsTest {
         var onStop: () -> Unit = {}
         var onConfigure: (String) -> Unit = {}
         var onSelectBuiltin: () -> Unit = {}
+        var builtinEvo = false
         var onStart: (Boolean) -> Unit = {}
         override fun stop() { calls += "stop:${owner.started}:${owner.hasSnapshot}"; onStop() }
-        override fun selectBuiltin() { calls += "builtin"; onSelectBuiltin() }
+        override fun selectBuiltin(): Boolean {
+            calls += "builtin"
+            onSelectBuiltin()
+            return builtinEvo
+        }
         override fun configureExternal(fd: Int, entrySymbol: String, identity: String) {
             val (openedFd, opened) = checkNotNull(ObservedParcelFileDescriptor.lastRead)
             ObservedParcelFileDescriptor.lastRead = null
@@ -197,6 +206,15 @@ class DirectRimeEngineOperationsTest {
         assertFalse(owner.configuredEvoFamily)
     }
 
+    @Test fun builtinFamilyFollowsTheLinkedSdkAcrossConfigurations() {
+        native.builtinEvo = true
+        engine.configureSelectedEngine()
+        assertTrue(owner.configuredEvoFamily)
+        native.builtinEvo = false
+        engine.configureSelectedEngine()
+        assertFalse(owner.configuredEvoFamily)
+    }
+
     @Test fun failedExternalConfigurationCannotRetainEvoFamily() {
         markEvo()
         repository.select(first, "rime")
@@ -216,6 +234,16 @@ class DirectRimeEngineOperationsTest {
         engine.switchVariantOnOwner()
         assertTrue(owner.started)
         assertFalse(owner.configuredEvoFamily)
+    }
+
+    @Test fun assistantKnowledgeIdentityTracksTheConfiguredSelection() {
+        repository.select(first, "rime")
+        engine.configureSelectedEngine()
+        assertEquals(false, owner.selectionChanges.last())
+        engine.startupSucceeded()
+        repository.select(RimeEngineSelection.Builtin)
+        engine.configureSelectedEngine()
+        assertEquals(true, owner.selectionChanges.last())
     }
 
     @Test fun maintenanceRestartRetainsTheConfiguredSlotFamilyWithoutReconfiguration() {

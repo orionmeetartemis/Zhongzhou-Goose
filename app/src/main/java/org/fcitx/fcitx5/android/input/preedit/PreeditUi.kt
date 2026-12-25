@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.preedit
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.ColorInt
+import androidx.core.graphics.ColorUtils
 import androidx.core.text.buildSpannedString
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.ThemeSurface
@@ -34,7 +36,6 @@ import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
-import splitties.views.dsl.core.textView
 import splitties.views.dsl.core.verticalLayout
 import kotlin.math.ceil
 
@@ -87,10 +88,11 @@ open class PreeditUi(
         FontFaceSpans.bind(view, FontRole.Preedit, view.typeface.style)
     }
 
-    private fun createTextView() = textView {
+    private fun createTextView() = PreeditTextView(ctx).apply {
         setTextColor(theme.candidateTextColor)
         setupTextView?.invoke(this)
         applyConfiguredFont(this)
+        reserveUnderlineSpace()
     }
 
     /**
@@ -256,12 +258,15 @@ open class PreeditUi(
             return (wrapper.left + wrapper.decoratedWidth).coerceAtMost(root.width)
         }
 
+    private var decorationColor = theme.backgroundColor
+
     fun configureDecoration(@ColorInt color: Int) {
+        decorationColor = color
         if (surface == null) wrapper.configureDecoration(color)
     }
 
-    private fun updateTextView(view: TextView, str: CharSequence, visible: Boolean) {
-        view.text = str
+    private fun updateTextView(view: PreeditTextView, str: CharSequence, visible: Boolean) {
+        view.setPreeditText(str)
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
@@ -281,15 +286,25 @@ open class PreeditUi(
         if (appliedPanel == inputPanel) return
         appliedPanel = inputPanel
         val activeBkg = theme.genericActiveBackgroundColor
+        val textColor = upView.currentTextColor
+        val remainderColor = ColorUtils.setAlphaComponent(textColor, Color.alpha(textColor) * 7 / 10)
+        val accent = theme.accentKeyBackgroundColor
+        val confirmedBackground = ColorUtils.setAlphaComponent(accent, Color.alpha(accent) * 12 / 100)
+        // Tint the readable text color rather than using a potentially low-contrast accent directly.
+        val tintedText = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(textColor, accent, 0.25f), Color.alpha(textColor))
+        val confirmedText = if (Color.alpha(decorationColor) == 255 &&
+            ColorUtils.calculateContrast(tintedText, ColorUtils.compositeColors(confirmedBackground, decorationColor)) >= 4.5
+        ) tintedText else textColor
+        val preedit = inputPanel.preedit.toSpannedString(activeBkg, remainderColor, confirmedBackground, confirmedText)
         val upString: SpannedString
         val upCursor: Int
         if (inputPanel.auxUp.isEmpty()) {
-            upString = inputPanel.preedit.toSpannedString(activeBkg)
+            upString = preedit
             upCursor = inputPanel.preedit.cursor
         } else {
             upString = buildSpannedString {
                 append(inputPanel.auxUp.toSpannedString(activeBkg))
-                append(inputPanel.preedit.toSpannedString(activeBkg))
+                append(preedit)
             }
             upCursor = inputPanel.preedit.cursor.let {
                 if (it < 0) it
@@ -324,10 +339,9 @@ open class PreeditUi(
         val upStringWithCursor = if (upCursor < 0 || upCursor == upString.length) {
             upString
         } else buildSpannedString {
-            if (upCursor > 0) append(upString, 0, upCursor)
-            append('|')
+            append(upString)
+            insert(upCursor, "|")
             setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-            append(upString, upCursor, upString.length)
         }
         // Decorate only this UI's text, after the original cursor has been placed.
         // The suffix is never part of FormattedText/ClientPreedit or engine input.

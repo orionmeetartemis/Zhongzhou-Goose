@@ -48,6 +48,28 @@ class WanxiangPayloadTest {
         assertTrue(runCatching { WanxiangPayload.extract(zip("random.yaml" to "x"), temp.newFolder(), false) }.isFailure)
     }
 
+    @Test fun evoArchiveSeparatesSchemeAndDictionaryAndKeepsUserStateOut() {
+        val archive = zip(
+            "rime-wanxiang-evo/wanxiang.schema.yaml" to "runtime_settings:\n  input_types: {}",
+            "rime-wanxiang-evo/wanxiang.dict.yaml" to "dictionary header",
+            "rime-wanxiang-evo/wanxiang_reverse.dict.yaml" to "reverse",
+            "rime-wanxiang-evo/data/mapping.txt" to "mapping",
+            "rime-wanxiang-evo/dicts/base.dict.yaml" to "base",
+            "rime-wanxiang-evo/user.yaml" to "user",
+        )
+        val payload = temp.newFolder()
+        WanxiangPayload.extractEvo(archive, payload, dictionary = false)
+        assertTrue(File(payload, "data/mapping.txt").isFile)
+        assertTrue(File(payload, "wanxiang.schema.yaml").isFile)
+        assertFalse(File(payload, "dicts/base.dict.yaml").exists())
+        assertFalse(File(payload, "wanxiang.dict.yaml").exists())
+        assertFalse(File(payload, "user.yaml").exists())
+        WanxiangPayload.extractEvo(archive, payload, dictionary = true)
+        assertEquals("base", File(payload, "dicts/base.dict.yaml").readText())
+        assertEquals("dictionary header", File(payload, "wanxiang.dict.yaml").readText())
+        assertEquals("reverse", File(payload, "wanxiang_reverse.dict.yaml").readText())
+    }
+
     @Test fun modelHeaderIsCheckedBeforeStaging() {
         val payload = temp.newFolder()
         val html = temp.newFile().apply { writeText("<html>not a grammar model</html>") }

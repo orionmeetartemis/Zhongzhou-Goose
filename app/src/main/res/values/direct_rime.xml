@@ -11,9 +11,13 @@
         <item>候选预览</item>
     </string-array>
     <string name="direct_rime_user_data_dir">用户数据目录</string>
+    <string name="direct_rime_user_data_dir_summary">点击查看目录说明，长按直接打开当前目录</string>
     <string name="direct_rime_data_dir_manager">数据目录管理</string>
+    <string name="direct_rime_data_dir_manager_summary">新建、切换、重命名或删除工作目录</string>
     <string name="direct_rime_redeploy">重新部署</string>
+    <string name="direct_rime_redeploy_summary">重新读取方案、词典与补丁并部署</string>
     <string name="direct_rime_sync_user_dictionary">同步用户词典</string>
+    <string name="direct_rime_sync_user_dictionary_summary">生成并合并当前用户词典快照</string>
     <string name="direct_rime_import">导入中州韵方案 ZIP</string>
     <string name="direct_rime_import_description">选择中州韵方案 ZIP，校验通过后再选择存放在应用目录或外部目录。应用会在所选位置新建方案目录并部署。</string>
     <string name="direct_rime_choose_zip">选择方案 ZIP</string>

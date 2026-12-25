@@ -27,7 +27,7 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsClipboardSyncProvidersTest {
     private val touchedIds = linkedSetOf<String>()
     private var previousDirectBoot = false

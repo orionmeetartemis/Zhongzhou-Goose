@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.core.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +22,14 @@ class RimeEngineElfTest {
         assertEquals(listOf("libc.so"), info.neededLibraries)
         assertEquals(0x4000, info.loadAlignment)
         assertEquals(RimeEngineElf.sha256(file), info.sha256)
+    }
+
+    @Test fun rejects32BitProcessArchitectures() {
+        for (architecture in listOf("armv7l", "armeabi-v7a", "i386", "i686", "x86")) {
+            assertThrows(IllegalStateException::class.java) {
+                RimeEngineElf.processAbi(architecture)
+            }
+        }
     }
 
     @Test fun rejectsLibraryWithoutRimeEntry() {

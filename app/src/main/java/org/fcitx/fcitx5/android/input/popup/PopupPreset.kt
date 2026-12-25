@@ -4,6 +4,17 @@
  */
 package org.fcitx.fcitx5.android.input.popup
 
+internal fun resolvePopupPresetKeys(
+    label: String, overrides: Map<String, Array<String>>?, sharedLetters: List<String> = emptyList()
+): Array<String>? {
+    val group = sharedLetters.joinToString(" ")
+    val groupPreset = if (group.isEmpty()) null else
+        overrides?.get(group) ?: overrides?.get(group.lowercase()) ?: overrides?.get(group.uppercase())
+    val preset = groupPreset ?: overrides?.get(label) ?: PopupPreset[label]
+        ?: EmojiModifier.produceSkinTones(label)
+    return if (sharedLetters.isEmpty()) preset else (sharedLetters + preset.orEmpty()).distinct().toTypedArray()
+}
+
 /**
  * based on
  * [fcitx5/src/im/keyboard/longpress.cpp](https://github.com/fcitx/fcitx5/blob/5.0.18/src/im/keyboard/longpress.cpp#L15)
@@ -151,5 +162,6 @@ val PopupPreset: Map<String, Array<String>> = hashMapOf(
     //
     // Currency
     //
-    "$" to arrayOf("¢", "€", "£", "¥", "₹", "₽", "₺", "₩", "₱", "₿"),
+    // ₿ is Bitcoin, Ӿ (U+04FE) is the sign nano.org uses for Nano (XNO)
+    "$" to arrayOf("¢", "€", "£", "¥", "₹", "₽", "₺", "₩", "₱", "₿", "Ӿ"),
 )

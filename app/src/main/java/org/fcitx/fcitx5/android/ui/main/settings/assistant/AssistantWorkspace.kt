@@ -28,6 +28,8 @@ internal data class AssistantProposal(
 internal interface AssistantWorkspace {
     /** Stable history namespace; layout and Rime never share a transcript. */
     val kind: String
+    /** Syntax used by the shared proposal renderer. */
+    val diffLanguage: String get() = "json"
     suspend fun capture(): AssistantSnapshot
     /** Restoration must not commit editable controls merely to reconstruct a preview. */
     suspend fun captureForRestore(): AssistantSnapshot = capture()

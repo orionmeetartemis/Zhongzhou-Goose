@@ -29,7 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 // Give the eager Android key-name map a separate sandbox from suites that initialize
 // the macro editor without the native key-name shadow.
-@Config(sdk = [23, 28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     instrumentedPackages = ["org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog"],
     shadows = [EditorApplicationShadow::class, AndroidKeyNamePlatformShadow::class])
 class MacroKeyDialogTest {

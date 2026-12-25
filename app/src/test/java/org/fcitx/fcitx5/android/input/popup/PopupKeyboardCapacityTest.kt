@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import kotlin.math.ceil
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class PopupKeyboardCapacityTest {
     @Test fun everyOptionIsRenderedAndReachableEvenWhenTheLastRowIsPartial() {
         for (count in listOf(1, 5, 6, 13, 17, 21, 22, 64)) {

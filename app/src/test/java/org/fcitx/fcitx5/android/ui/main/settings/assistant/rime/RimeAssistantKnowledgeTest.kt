@@ -12,7 +12,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class RimeAssistantKnowledgeTest {
     private fun request(path: String = "foxy/example.md", offset: JsonElement = JsonPrimitive(0), limit: JsonElement = JsonPrimitive(16384)) =
         buildJsonObject { put("type", "read_knowledge"); put("path", path); put("offset", offset); put("limit", limit) }
@@ -64,6 +64,45 @@ class RimeAssistantKnowledgeTest {
         assertEquals(3, literals.map { it.getValue("method").jsonPrimitive.content }.toSet().size)
         assertTrue(literals.any { "Preserve unrelated settings" in it.getValue("text").jsonPrimitive.content })
         assertTrue(literals.any { "Return exactly one complete JSON object" in it.getValue("text").jsonPrimitive.content })
+    }
+
+    @Test fun evoBundlePinsUpstreamBytesAndExposesTheIndexedSkillResources() {
+        val context: Application = RuntimeEnvironment.getApplication()
+        fun asset(path: String) = context.assets.open("${RimeAssistantKnowledge.EVO_ROOT}/$path").use { it.readBytes() }
+        val manifest = Json.parseToJsonElement(asset("source-manifest.json").toString(Charsets.UTF_8)).jsonObject
+        assertEquals(
+            "amzxyz/librime-evo@b73b55774d7fb79d3cdf8cfbd28fe093e51a7b2e:.agents/skills/rime-evo",
+            manifest.getValue("source").jsonPrimitive.content
+        )
+        assertEquals("BSD-3-Clause", manifest.getValue("license").jsonPrimitive.content)
+        val files = manifest.getValue("files").jsonObject
+        val index = asset("index.md").toString(Charsets.UTF_8)
+        val indexed = files.keys.filter {
+            it == "SKILL.md" || it.startsWith("references/") || it.startsWith("assets/")
+        }
+        assertEquals(24, files.size)
+        assertEquals(22, indexed.size)
+        assertTrue(indexed.all { it in index })
+
+        val knowledge = RimeAssistantKnowledge(context, RimeAssistantKnowledge.EVO_ROOT)
+        files.forEach { (path, hash) ->
+            val original = asset(path)
+            val expected = original.toString(Charsets.UTF_8)
+            val assembled = StringBuilder()
+            var offset = 0
+            do {
+                val page = knowledge.read(request(path, JsonPrimitive(offset)))
+                val text = page.getValue("content").jsonPrimitive.content
+                assertEquals(hash, page.getValue("sha256"))
+                assertEquals(original.size, page.getValue("bytes").jsonPrimitive.int)
+                assertEquals(expected.length, page.getValue("totalCharacters").jsonPrimitive.int)
+                assertEquals(offset, page.getValue("offset").jsonPrimitive.int)
+                assembled.append(text)
+                offset = page.getValue("nextOffset").jsonPrimitive.int
+                assertEquals(offset == expected.length, page.getValue("complete").jsonPrimitive.boolean)
+            } while (offset < expected.length)
+            assertArrayEquals("EVO source changed or skipped: $path", original, assembled.toString().toByteArray(Charsets.UTF_8))
+        }
     }
 
     @Test fun pagesKeepBomCrLfAndNonBmpCharactersWithContinuousOffsets() {

@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 
 /** Actual Toolbar layout, including the shared activity's edge-to-edge inset handling. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class SettingsToolbarTest {
     class EditorActivity : SettingsUiActivity() {

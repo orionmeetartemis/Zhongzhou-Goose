@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class, PluginStoreCommitFailureShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class, PluginStoreCommitFailureShadow::class])
 class JsPluginStorageTest {
     private val context get() = RuntimeEnvironment.getApplication()
 

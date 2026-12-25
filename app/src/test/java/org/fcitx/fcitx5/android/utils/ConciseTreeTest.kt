@@ -19,7 +19,7 @@ import org.robolectric.shadows.ShadowLog
  * 复制出来的那一份，真正打印的 message 仍然无界——限长形同虚设。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [30])
 class ConciseTreeTest {
 
     private fun throwable(frames: Int, cause: Throwable? = null) =

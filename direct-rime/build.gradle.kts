@@ -4,18 +4,18 @@ plugins {
 
 android {
     namespace = "org.fcitx.directrime"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = providers.gradleProperty("ndkVersion").getOrElse("28.0.13004108")
     defaultConfig {
         applicationId = "io.github.sandyyur.zhongzhougoose.lab"
-        minSdk = 23
-        targetSdk = 36
+        minSdk = 30
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1-experimental"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Same acceptance as the main build's BUILD_ABI/buildABI selection, which lives in
         // build-logic and is not on this module's buildscript classpath.
-        val supportedAbis = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        val supportedAbis = setOf("arm64-v8a", "x86_64")
         val buildAbis = providers.gradleProperty("buildABI").getOrElse("arm64-v8a").split(",").map(String::trim)
         require(buildAbis.all { it.isNotEmpty() && it in supportedAbis }) {
             "buildABI must contain a non-empty comma-separated list of ${supportedAbis.joinToString()}."

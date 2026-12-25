@@ -16,7 +16,7 @@ import java.util.zip.ZipInputStream
 import org.xmlpull.v1.XmlPullParser
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsVoiceBackupTest {
     @Test fun wholeBackupMustIncludeImportedPluginScript() {
         val meta = JsVoicePluginMeta.parse("""{"id":"review","name":"review","version":"1","hosts":["example.com"],"features":[{"type":"voice.asr"}]}""")!!

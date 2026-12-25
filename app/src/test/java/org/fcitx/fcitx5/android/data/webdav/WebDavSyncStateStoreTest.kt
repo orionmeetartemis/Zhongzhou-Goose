@@ -37,11 +37,13 @@ class WebDavSyncStateStoreTest {
         val directory = temporary.newFolder("state")
         val file = File(directory, "state.json")
 
-        assertEquals(emptyMap<String, SyncRecord>(), WebDavSyncStateStore(file).load())
+        assertEquals(WebDavSyncState(), WebDavSyncStateStore(file).load())
 
         val expected = mapOf("device/file.txt" to SyncRecord(12, 34, "etag", 56, "sha"))
-        WebDavSyncStateStore(file).save(expected)
-        assertEquals(expected, WebDavSyncStateStore(file).load())
+        WebDavSyncStateStore(file).save(WebDavSyncState(files = expected, pendingMerge = true))
+        assertEquals(WebDavSyncState(files = expected, pendingMerge = true), WebDavSyncStateStore(file).load())
+        WebDavSyncStateStore(file).markMerged()
+        assertEquals(WebDavSyncState(files = expected), WebDavSyncStateStore(file).load())
     }
 
     @Test

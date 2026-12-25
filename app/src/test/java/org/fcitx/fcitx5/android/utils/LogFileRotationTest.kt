@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  * 偏移，时区变了就必须换一个文件，否则读取端只能拿末尾那个偏移去解释全部历史。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [30])
 class LogFileRotationTest {
 
     private val context: Context get() = RuntimeEnvironment.getApplication()

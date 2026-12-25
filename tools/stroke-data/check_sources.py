@@ -30,40 +30,39 @@ def check_snapshot_boundary():
     bridge = read('direct-rime/src/main/cpp/bridge.cpp')
     actual = re.search(r'constexpr auto snapshotSignature\s*=\s*"([^"]+)"', bridge)
     check(actual is not None and actual.group(1) == expected, 'Snapshot/JNI constructor signature mismatch')
-    check([name for name, _ in fields[-4:]] ==
-          ['strokeSequence', 'strokeAvailable', 'strokeTruncated', 'strokeEpoch'], 'stroke snapshot tail differs')
-    for name in ('strokeSequence', 'strokeAvailable', 'strokeTruncated', 'strokeEpoch'):
+    tail = ['strokeSequence', 'strokeAvailable', 'strokeTruncated', 'strokeEpoch', 'selStartBytes', 'selEndBytes']
+    check([name for name, _ in fields[-len(tail):]] == tail, 'stroke and preedit snapshot tail differs')
+    for name in tail:
         check(f'previous.{name}' in kotlin, f'reused snapshot drops {name}')
-        check(f's.{name}' in bridge, f'JNI serialization drops {name}')
+        check(f's.{name.removesuffix("Bytes")}' in bridge, f'JNI serialization drops {name}')
 
 
 def main():
     subprocess.run(['git', 'diff', '--check'], cwd=ROOT, check=True)
     check_snapshot_boundary()
     ast.parse(read('tools/verify-direct-rime-apk.py'), filename='tools/verify-direct-rime-apk.py')
-    # rg provides the file inventory; do not walk a huge filesystem or SDK tree.
-    files = subprocess.check_output(['rg', '--files', 'app/src/main/res', 'tools/stroke-data'], cwd=ROOT, text=True).splitlines()
+    files = [path.relative_to(ROOT) for folder in ('app/src/main/res', 'tools/stroke-data')
+             for path in (ROOT / folder).rglob('*') if path.is_file()]
     xml_count = 0
     for name in files:
-        if name.endswith('.xml'):
+        if name.suffix == '.xml':
             ET.fromstring(read(name))
             xml_count += 1
-        elif name.endswith('.py'):
-            ast.parse(read(name), filename=name)
-        elif name.endswith('.json'):
+        elif name.suffix == '.py':
+            ast.parse(read(name), filename=str(name))
+        elif name.suffix == '.json':
             json.loads(read(name))
     # Resource duplicate checks apply to each values configuration, not across languages.
     seen = {}
-    for name in files:
-        path = Path(name)
+    for path in files:
         if path.suffix != '.xml' or not path.parent.name.startswith('values'):
             continue
-        for node in ET.fromstring(read(name)):
+        for node in ET.fromstring(read(path)):
             resource_name = node.attrib.get('name')
             if resource_name and node.tag not in ('public', 'item'):
                 key = (str(path.parent), node.tag, resource_name)
-                check(key not in seen, f'duplicate resource {key}: {seen.get(key)} / {name}')
-                seen[key] = name
+                check(key not in seen, f'duplicate resource {key}: {seen.get(key)} / {path}')
+                seen[key] = path
     gradle = read('app/build.gradle.kts')
     # Application identity, SDK and update channel belong to the consuming app.
     # This feature check deliberately makes no test-package or fork assumptions.
@@ -89,16 +88,19 @@ def main():
           'device stroke tests not included')
     workflow = read('.github/workflows/direct-rime.yml')
     cmake = read('direct-rime/src/main/cpp/CMakeLists.txt')
+    check('cmake -S direct-rime/src/main/cpp' in workflow and 'ctest --test-dir' in workflow,
+          'native contract build or test is missing from the workflow')
+    target = re.search(r'add_executable\(engine-test\s+([^)]+)\)', cmake)
+    check(target is not None, 'native contract target missing')
     for source in ('engine-stroke.cpp', 'stroke-filter.cpp', 'stroke-filter-test.cpp'):
-        check(source in workflow and source in cmake, f'native source missing from build entry: {source}')
-    check('stroke-filter-contract' in cmake, 'native stroke test entry missing')
+        check(source in target.group(1).split(), f'native source missing from build entry: {source}')
+    check('add_test(NAME stroke-filter-contract COMMAND engine-test --stroke)' in cmake,
+          'native stroke test entry missing')
     # Verify only names introduced for this feature, not all preexisting Android references.
     new_strings = {node.attrib['name'] for resource in (
         'strings_stroke_ui.xml', 'strings_stroke_config.xml'
     ) for node in ET.fromstring(read('app/src/main/res/values/' + resource)) if node.tag == 'string'}
-    kotlin_files = subprocess.check_output(['rg', '-l', r'R\.string\.(stroke_|text_keyboard_layout_candidate_filter)',
-        'app/src/main/java', 'app/src/test', 'app/src/androidTest', '-g', '*.kt'], cwd=ROOT, text=True).splitlines()
-    for filename in kotlin_files:
+    for filename in (ROOT / 'app/src').rglob('*.kt'):
         for name in re.findall(r'R\.string\.((?:stroke_|text_keyboard_layout_candidate_filter)\w+)', read(filename)):
             check(name in new_strings, f'missing new string {name} in {filename}')
     subprocess.run([sys.executable, 'tools/stroke-data/generate.py', '--check'], cwd=ROOT, check=True)

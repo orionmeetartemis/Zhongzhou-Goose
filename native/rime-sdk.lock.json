@@ -7,9 +7,7 @@
   "librime_commit": "538880cc58e5f88c3d1fac96c5531c5f322ab59a",
   "upstream_commit": "7dc0efbcd7b920affda3f922822dd46cdbdc6b03",
   "abis": [
-    "armeabi-v7a",
     "arm64-v8a",
-    "x86",
     "x86_64"
   ]
 }

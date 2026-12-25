@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import android.hardware.display.DisplayManager
 import android.os.Looper
+import android.view.Display
 import java.lang.reflect.Array
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +51,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyboardWindowLayoutNotificationTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val entry = InputMethodEntry("rime")
@@ -99,6 +101,15 @@ class KeyboardWindowLayoutNotificationTest {
 
     private var inputView: InputView? = null
 
+    private fun visualService(): FcitxInputMethodService {
+        val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
+        val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val displayContext = service.createDisplayContext(display)
+        ReflectionHelpers.setField(service, "mBase", displayContext)
+        ReflectionHelpers.setField(service, "fcitx", connection)
+        return service
+    }
+
     @After
     fun tearDown() {
         try {
@@ -113,8 +124,7 @@ class KeyboardWindowLayoutNotificationTest {
 
     private fun createInputView(): InputView {
         SplitKeyboardStateManager.init(RuntimeEnvironment.getApplication())
-        val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
-        ReflectionHelpers.setField(service, "fcitx", connection)
+        val service = visualService()
         val inputView = InputView(service, connection, ThemePreset.PixelLight)
             .also { this.inputView = it }
         service.inputView = inputView
@@ -131,8 +141,7 @@ class KeyboardWindowLayoutNotificationTest {
     @Test
     fun initialKeyboardViewCreationUsesOneImmediateFrameForLifecycleAndAttach() {
         SplitKeyboardStateManager.init(RuntimeEnvironment.getApplication())
-        val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
-        ReflectionHelpers.setField(service, "fcitx", connection)
+        val service = visualService()
         resetImmediateReadTracking()
 
         val inputView = InputView(service, connection, ThemePreset.PixelLight)
@@ -299,8 +308,7 @@ class KeyboardWindowLayoutNotificationTest {
     @Test
     fun sameTargetSwitchLayoutRefreshesTheBarLayoutState() {
         SplitKeyboardStateManager.init(RuntimeEnvironment.getApplication())
-        val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
-        ReflectionHelpers.setField(service, "fcitx", connection)
+        val service = visualService()
         val inputView = InputView(service, connection, ThemePreset.PixelLight)
             .also { this.inputView = it }
         service.inputView = inputView

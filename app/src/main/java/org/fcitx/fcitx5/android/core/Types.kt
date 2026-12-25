@@ -21,7 +21,9 @@ data class InputMethodEntry(
     val languageCode: String,
     val addon: String,
     val isConfigurable: Boolean,
-    val subMode: InputMethodSubMode
+    val subMode: InputMethodSubMode,
+    // The ASCII submode has a common icon even when the active Rime schema changes.
+    val schemaId: String = "",
 ) {
     constructor(
         uniqueName: String,

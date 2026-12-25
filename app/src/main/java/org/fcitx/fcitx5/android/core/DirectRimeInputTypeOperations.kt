@@ -19,6 +19,7 @@ internal class DirectRimeInputTypeOperations(
         val maintenance: Boolean
         val evo: Boolean
         val generation: Long
+        val configurationRevision: Long
         val profile: String
         val user: File
         val engineIdentity: String
@@ -27,9 +28,52 @@ internal class DirectRimeInputTypeOperations(
         fun refresh()
     }
 
+    fun loadRuntimeSettings(schema: String) = Native.runtimeSettings(schema).mapNotNull(::decodeNativeRow)
+
+    fun readRuntimeSettings(schema: String, cache: MutableMap<String, List<RuntimeSetting>>? = null): RawConfig {
+        owner.requireAvailable()
+        val target = workspaceTarget()
+        val groups = cache?.getOrPut(schema) { loadRuntimeSettings(schema) } ?: loadRuntimeSettings(schema)
+        requireTarget(target)
+        return RawConfig(arrayOf(
+            target,
+            RawConfig("Groups", groups.map { setting ->
+                RawConfig(setting.id, arrayOf(
+                    RawConfig("Label", setting.label),
+                    RawConfig("Multiple", setting.multiple),
+                    RawConfig("Fixed", setting.fixed),
+                    RawConfig("Values", setting.values.map { value ->
+                        RawConfig(value.id, arrayOf(
+                            RawConfig("Label", value.label), RawConfig("Selected", value.selected),
+                        ))
+                    }.toTypedArray()),
+                ))
+            }.toTypedArray()),
+        ))
+    }
+
+    fun selectRuntimeSetting(command: RawConfig, checkCancelled: () -> Unit) {
+        val target = command.findByName("Target") ?: error("缺少输入设置操作目标")
+        checkCancelled()
+        requireTarget(target)
+        val schema = command.findByName("Schema")?.value ?: error("缺少输入方案")
+        val group = command.findByName("Group")?.value ?: error("缺少设置组")
+        val selected = command.findByName("Values")?.subItems.orEmpty().map { it.name }
+        val setting = Native.runtimeSettings(schema).mapNotNull(::decodeNativeRow)
+            .firstOrNull { it.id == group } ?: error("该方案设置已变更")
+        require(!setting.fixed && (setting.multiple || selected.size == 1) &&
+            selected.distinct().size == selected.size &&
+            selected.all { id -> setting.values.any { it.id == id } }) { "无效的方案设置" }
+        checkCancelled()
+        requireTarget(target)
+        check(Native.selectRuntimeSetting(schema, group, selected.toTypedArray())) { "引擎拒绝设置变更" }
+        // Selection is persisted atomically by EVO. Publish the live state while still on owner.
+        owner.refresh()
+    }
+
     fun read(schema: String): RawConfig {
         owner.requireAvailable()
-        val target = target()
+        val target = workspaceTarget()
         val state = state(schema) ?: return RawConfig()
         requireTarget(target)
         return RawConfig(arrayOf(
@@ -41,7 +85,7 @@ internal class DirectRimeInputTypeOperations(
             RawConfig("Selected", state.selected.orEmpty()),
             RawConfig("Reset", state.reset.orEmpty()),
             RawConfig("Editable", owner.evo && state.selectableTypes.isNotEmpty()),
-            RawConfig("Target", target.subItems.orEmpty().map { it }.toTypedArray()),
+            target,
         ))
     }
 
@@ -105,14 +149,23 @@ internal class DirectRimeInputTypeOperations(
         return state.copy(deployed = deployed.drop(1), selected = deployed.firstOrNull())
     }
 
-    private fun target() = RawConfig(arrayOf(
+    fun workspaceTarget() = RawConfig("Target", arrayOf(
         RawConfig("Profile", owner.profile), RawConfig("Path", owner.user.canonicalPath),
         RawConfig("Engine", owner.engineIdentity),
+        RawConfig("ConfigurationRevision", owner.configurationRevision.toString()),
     ))
 
     private fun requireTarget(target: RawConfig) {
         owner.requireAvailable()
         require(owner.started && !owner.maintenance) { "引擎正在维护或不可用" }
+        requireWorkspace(target)
+    }
+
+    fun requireWorkspace(target: RawConfig) {
+        require(target.findByName("ConfigurationRevision")?.value == owner.configurationRevision.toString() &&
+            target.findByName("Profile")?.value == owner.profile && target.findByName("Path")?.value == owner.user.canonicalPath) {
+            "输入方案配置已改变，请重新打开方案列表"
+        }
         require(target.findByName("Engine")?.value == owner.engineIdentity) { "输入引擎已改变" }
         owner.requireProfile(target.findByName("Profile")?.value ?: error("缺少工作目录"),
             target.findByName("Path")?.value ?: error("缺少工作目录路径"))
@@ -127,7 +180,30 @@ internal class DirectRimeInputTypeOperations(
             target.findByName("Path")?.value == owner.user.canonicalPath) { "输入方案工作目录已改变" }
     }
 
+    data class SettingValue(val id: String, val label: String, val selected: Boolean)
+    data class RuntimeSetting(
+        val id: String, val label: String, val multiple: Boolean, val fixed: Boolean,
+        val values: List<SettingValue>,
+    )
+
     companion object {
+        private fun decodeNativeRow(row: Array<String>): RuntimeSetting? {
+            if (row.size < 7 || (row.size - 4) % 3 != 0 || row[2] !in arrayOf("0", "1", "2"))
+                return null
+            return RuntimeSetting(row[0], row[1], row[2] == "2", row[3] == "1",
+                row.drop(4).chunked(3).map { SettingValue(it[0], it[1], it[2] == "1") })
+        }
+
+        fun decodeRuntimeSettings(raw: RawConfig): List<RuntimeSetting> =
+            raw.findByName("Groups")?.subItems.orEmpty().map { group ->
+                RuntimeSetting(group.name, group.findByName("Label")?.value ?: group.name,
+                    group.findByName("Multiple")?.value == "True", group.findByName("Fixed")?.value == "True",
+                    group.findByName("Values")?.subItems.orEmpty().map {
+                        SettingValue(it.name, it.findByName("Label")?.value ?: it.name,
+                            it.findByName("Selected")?.value == "True")
+                    })
+            }
+
         fun decode(config: RawConfig): RimeInputTypes? {
             val schema = config.findByName("Schema")?.value ?: return null
             val file = config.findByName("File")?.value ?: return null

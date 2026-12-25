@@ -8,6 +8,7 @@ import android.graphics.Typeface.BOLD
 import android.graphics.Typeface.ITALIC
 import android.text.Spanned.SPAN_INCLUSIVE_EXCLUSIVE
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
@@ -25,7 +26,9 @@ enum class TextFormatFlag(val flag: Int) {
     DontCommit(1 shl 5),
     Bold(1 shl 6),
     Strike(1 shl 7),
-    Italic(1 shl 8)
+    Italic(1 shl 8),
+    PreeditRemainder(1 shl 9),
+    PreeditConfirmed(1 shl 10)
 }
 
 fun Int.hasFlag(flag: TextFormatFlag) = hasFlag(flag.flag)
@@ -55,7 +58,12 @@ data class FormattedText(
 
     fun isNotEmpty() = strings.any { it.isNotEmpty() }
 
-    fun toSpannedString(highlightColor: Int) = buildSpannedString {
+    fun toSpannedString(
+        highlightColor: Int,
+        remainderColor: Int? = null,
+        confirmedBackgroundColor: Int? = null,
+        confirmedTextColor: Int? = null,
+    ) = buildSpannedString {
         for (i in strings.indices) {
             val str = strings[i]
             val fmt = flags[i]
@@ -63,6 +71,17 @@ data class FormattedText(
             append(str)
             if (fmt == TextFormatFlag.NoFlag.flag) continue
             val end = length
+            if (fmt.hasFlag(TextFormatFlag.PreeditConfirmed)) {
+                if (confirmedBackgroundColor != null) {
+                    setSpan(BackgroundColorSpan(confirmedBackgroundColor), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
+                }
+                if (confirmedTextColor != null) {
+                    setSpan(ForegroundColorSpan(confirmedTextColor), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
+                }
+            }
+            if (remainderColor != null && fmt.hasFlag(TextFormatFlag.PreeditRemainder)) {
+                setSpan(ForegroundColorSpan(remainderColor), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
+            }
             if (fmt.hasFlag(TextFormatFlag.Underline)) {
                 setSpan(UnderlineSpan(), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
             }

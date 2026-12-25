@@ -82,7 +82,7 @@ internal class AssistantPanelPendingStoreShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, AssistantSecretCryptoShadow::class, AssistantPanelClientShadow::class, AssistantPanelPendingStoreShadow::class])
 class AssistantPanelTest {
     private class Workspace : AssistantWorkspace {

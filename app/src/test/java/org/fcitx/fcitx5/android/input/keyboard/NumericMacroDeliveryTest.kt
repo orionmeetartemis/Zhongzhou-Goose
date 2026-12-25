@@ -59,7 +59,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Exercises text and numeric macro taps through the service queue and editor fallback. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NumericMacroConnectionShadow::class, FcitxDaemonTestShadow::class])
 class NumericMacroDeliveryTest {
     private class TextOnlyConnection : BaseInputConnection(View(RuntimeEnvironment.getApplication()), false) {

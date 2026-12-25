@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w600dp-h1200dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [30], qualifiers = "w600dp-h1200dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class AssistantMarkdownViewTest {
     private fun page(fontScale: Float = 1f, theme: Int = R.style.Theme_FcitxSettings_Base_Light,

@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 
 /** Real script discovery plus deterministic child/caller cancellation at its aggregation boundary. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsServiceCatalogCancellationTest {
     @Before fun installFixtures() {
         install(STALLED, 1, script(STALLED))

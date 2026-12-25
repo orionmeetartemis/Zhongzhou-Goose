@@ -216,7 +216,7 @@ class JsClipboardSyncLanTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = android.app.Application::class)
+@Config(sdk = [30], application = android.app.Application::class)
 class JsClipboardSyncLanHostTest {
     @Test fun waitingForIncomingLinesAllowsWritesAndEofDeliversClosed() = runBlocking {
         val host = JsClipboardSyncLanHost(RuntimeEnvironment.getApplication(), "js:fixture")

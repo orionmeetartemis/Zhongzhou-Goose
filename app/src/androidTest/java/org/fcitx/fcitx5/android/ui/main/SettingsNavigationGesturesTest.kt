@@ -15,6 +15,7 @@ import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
+import androidx.activity.BackEventCompat
 import androidx.appcompat.widget.Toolbar
 import androidx.navigation.fragment.NavHostFragment
 import androidx.preference.ListPreference
@@ -203,6 +204,42 @@ class SettingsNavigationGesturesTest {
                 navigate(activity, SettingsRoute.Theme)
                 awaitPage(activity, ThemeFragment::class.java)
                 capture("theme-${style.value}")
+            } finally { finish(activity) }
+        }
+    }
+
+    @Test fun predictiveBackSeeksBothPagesOnTheSelectedTimeline() = gestures { old ->
+        for (duration in listOf(SettingsUiMotionPreferences.DURATION_FAST, SettingsUiMotionPreferences.DURATION_SLOW)) {
+            SettingsUiMotionPreferences.save(context, old.copy(
+                enter = Style.HORIZONTAL, returning = Style.FOLLOW, durationMillis = duration, predictiveBack = true
+            ))
+            val activity = launchMain(SettingsRoute.SettingsUiAppearance)
+            try {
+                awaitPage(activity, SettingsUiAppearanceFragment::class.java)
+                lateinit var outgoing: SettingsUiAppearanceFragment
+                onMain {
+                    outgoing = host(activity).childFragmentManager.primaryNavigationFragment as SettingsUiAppearanceFragment
+                    activity.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+                }
+                awaitCondition("Home must be laid out for the preview") {
+                    val page = host(activity).childFragmentManager.primaryNavigationFragment
+                    page is MainFragment && page.view?.isLaidOut == true
+                }
+                onMain {
+                    val home = host(activity).childFragmentManager.primaryNavigationFragment as MainFragment
+                    val width = host(activity).requireView().width.toFloat()
+                    // Seek both tiers to exactly 40% without depending on the emulator's frame rate.
+                    val event = BackEventCompat(width * 0.4f, 0f, 0.4f, BackEventCompat.EDGE_LEFT)
+                    activity.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                    assertNull(outgoing.returnTransition)
+                    assertNull(home.reenterTransition)
+                    assertEquals(duration, checkNotNull(outgoing.onCreateAnimator(0, false, 0)).duration)
+                    assertEquals(duration, checkNotNull(home.onCreateAnimator(0, true, 0)).duration)
+                    assertEquals(width * 0.4f, outgoing.requireView().translationX, 1f)
+                    assertEquals(-width * 0.15f, home.requireView().translationX, 1f)
+                    activity.onBackPressedDispatcher.onBackPressed()
+                }
+                awaitPage(activity, MainFragment::class.java)
             } finally { finish(activity) }
         }
     }

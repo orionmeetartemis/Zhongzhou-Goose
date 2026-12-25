@@ -51,7 +51,7 @@ class PluginStoreCommitFailureShadow : ShadowContextImpl() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [30], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, PluginStoreCommitFailureShadow::class])
 class JsVoicePluginStoreTest {
     private val rawId = "llm-assistant"

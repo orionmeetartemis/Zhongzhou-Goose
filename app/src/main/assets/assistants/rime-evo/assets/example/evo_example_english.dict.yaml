@@ -1,0 +1,9 @@
+---
+name: evo_example_english
+version: "1.0"
+sort: by_weight
+code_type: english
+...
+Linux	linux	100
+I like	ilike	20
+QQ	qq	100

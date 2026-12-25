@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Exercise the real keyboard refresh and popup dispatch with layout-owned labels. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class TextKeyboardLabelsTest {
     private val layout = Json.parseToJsonElement("""
@@ -84,6 +84,7 @@ class TextKeyboardLabelsTest {
             val keys = keyboard.allViews.filterIsInstance<TextKeyView>().toList()
             assertEquals(listOf(letter, "固定 B", "。", "Decorative A"),
                 keys.map { it.mainText.text.toString() })
+            assertEquals("keys.period", keys[2].themedIconSlot)
             assertEquals(listOf("!", "@", "▴"),
                 keys.filterIsInstance<AltTextKeyView>().map { it.altText.text.toString() })
         }

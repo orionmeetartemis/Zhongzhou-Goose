@@ -19,6 +19,7 @@ internal class WanxiangProtection(text: String) {
         (WanxiangPayload.child(root.canonicalFile, path).exists() && rules.any { it.containsMatchIn(path) })
 
     fun filter(payload: File, user: File) {
+        RimeResourceImports.protectUpdate(payload, user)
         payload.walkTopDown().filter { it.isFile }.forEach { file ->
             val path = file.relativeTo(payload).invariantSeparatorsPath
             if (protects(user, path)) check(file.delete()) { "无法清理受保护的暂存文件：$path" }

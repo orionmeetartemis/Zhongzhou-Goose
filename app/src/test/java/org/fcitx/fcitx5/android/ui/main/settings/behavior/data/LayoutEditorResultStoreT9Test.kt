@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28])
+@Config(sdk = [30])
 class LayoutEditorResultStoreT9Test {
     private fun parcel(state: Bundle): Bundle {
         val p = Parcel.obtain()

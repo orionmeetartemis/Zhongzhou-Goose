@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Exercise the real Manager handover, offer and feed entry points without starting AudioRecord. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class VoicePcmHandoverIntegrationTest {
     private data class Audio(val pcm: ByteArray, val pts: Long)
 

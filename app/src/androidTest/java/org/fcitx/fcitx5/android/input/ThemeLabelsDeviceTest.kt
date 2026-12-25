@@ -76,7 +76,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 /** Real IME windows; fixtures stay in memory and all changed preferences are restored. */
-@SdkSuppress(minSdkVersion = 29)
+@SdkSuppress(minSdkVersion = 30)
 class ThemeLabelsDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext

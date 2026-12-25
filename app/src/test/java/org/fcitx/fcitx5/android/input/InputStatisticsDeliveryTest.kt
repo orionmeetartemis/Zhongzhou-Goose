@@ -35,7 +35,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Production service delivery with only the Android connection and native-session lookup supplied. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 35], application = FcitxApplication::class,
+@Config(sdk = [30, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, StatisticsInputConnectionShadow::class, FcitxDaemonTestShadow::class])
 class InputStatisticsDeliveryTest {
     private class Connection : BaseInputConnection(View(RuntimeEnvironment.getApplication()), false) {

@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CustomGestureViewHoldTest {
     @Test fun aShortTapClicksWhileTheMeasured331msHoldOpensCandidateActions() {
         val delay = AppPrefs.getInstance().keyboard.longPressDelay

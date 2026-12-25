@@ -412,9 +412,12 @@ internal object WanxiangSettingsFixture {
         when (method.name) {
             "getAddonSubConfig" -> {
                 val path = arguments!![1] as String
-                if (path == "profile-manager") RawConfig(arrayOf(RawConfig("Current", "rime"), RawConfig("Profiles", "rime"),
-                    RawConfig("PathsV2", "${hex("rime")}|${hex(root.canonicalPath)}")))
-                else RawConfig(arrayOf(RawConfig("Snapshot", Json.encodeToString(WanxiangAdvancedFiles.snapshot(root, path.substringAfter('/'))))))
+                when (path) {
+                    "profile-manager" -> RawConfig(arrayOf(RawConfig("Current", "rime"), RawConfig("Profiles", "rime"),
+                        RawConfig("PathsV2", "${hex("rime")}|${hex(root.canonicalPath)}")))
+                    "schema-switch-selection" -> RawConfig(arrayOf(RawConfig("Supported", "False")))
+                    else -> RawConfig(arrayOf(RawConfig("Snapshot", Json.encodeToString(WanxiangAdvancedFiles.snapshot(root, path.substringAfter('/'))))))
+                }
             }
             "setAddonSubConfig" -> {
                 val request = arguments!![2] as RawConfig

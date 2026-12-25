@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
-@Config(sdk = [28, 35], qualifiers = "zh-rCN-w360dp-h800dp-mdpi",
+@Config(sdk = [30, 35], qualifiers = "zh-rCN-w360dp-h800dp-mdpi",
     application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CropImageActivityTest {
     private lateinit var controller: ActivityController<CropImageActivity>

@@ -17,7 +17,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class HostsDownloadsLifecycleTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val ready = CompletableDeferred<UUID>()

@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 class LayoutAssistantWorkspaceTest {
     private val context get() = RuntimeEnvironment.getApplication()
 

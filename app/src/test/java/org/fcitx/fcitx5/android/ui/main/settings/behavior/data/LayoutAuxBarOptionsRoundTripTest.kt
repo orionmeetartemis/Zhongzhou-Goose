@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 
 // 经 loadFromFile 读回需要真实的 Context，所以与 LayoutAuxBarSharingTest 分开。
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LayoutAuxBarOptionsRoundTripTest {
     private fun manager() = LayoutDataManager(appContext)
 

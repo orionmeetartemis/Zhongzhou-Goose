@@ -27,7 +27,8 @@ internal interface NativeTestDelegate {
     fun candidates(value: Long, offset: Int, limit: Int): Array<String> = error("Unexpected native candidates")
     fun rawInput(value: Long, previous: Long): RawInputState? = error("Unexpected native rawInput")
     fun end(value: Long): Snapshot = error("Unexpected native end")
-    fun selectBuiltin(): Unit = error("Unexpected native selectBuiltin")
+    fun selectBuiltin(): Boolean = error("Unexpected native selectBuiltin")
+    fun builtinVersion(): String = error("Unexpected native builtinVersion")
     fun configureExternal(fd: Int, entrySymbol: String, identity: String): Unit = error("Unexpected native configureExternal")
     fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int): Unit = error("Unexpected native start")
     fun stop(): Unit = error("Unexpected native stop")
@@ -49,6 +50,13 @@ internal class NativeTestShadow {
     @Implementation fun key(value: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean) = delegate.key(value, sym, mask, release, statistics)
     @Implementation fun action(value: Long, previous: Long, action: Int, index: Int, name: String, statistics: Boolean) =
         delegate.action(value, previous, action, index, name, statistics)
+    @Implementation fun candidateEditAvailable() = false
+    @Implementation fun nativeSettingsAvailable() = false
+    @Implementation fun runtimeSettings(schema: String): Array<Array<String>> = emptyArray()
+    @Implementation fun setCodeChoiceReadable(readable: Boolean) = true
+    @Implementation fun schemaSwitchSelectionAvailable() = false
+    @Implementation fun deploymentDegraded() = false
+    @Implementation fun prewarmAssets(active: java.util.concurrent.atomic.AtomicBoolean?) = emptyArray<String>()
     @Implementation fun sequenceKeys(evo: Boolean) = delegate.sequenceKeys(evo)
     @Implementation fun options() = delegate.options()
     @Implementation fun schemaEntries() = delegate.schemaEntries()
@@ -56,6 +64,7 @@ internal class NativeTestShadow {
     @Implementation fun rawInput(value: Long, previous: Long) = delegate.rawInput(value, previous)
     @Implementation fun end(value: Long) = delegate.end(value)
     @Implementation fun selectBuiltin() = delegate.selectBuiltin()
+    @Implementation fun builtinVersion() = delegate.builtinVersion()
     @Implementation fun configureExternal(fd: Int, entrySymbol: String, identity: String) = delegate.configureExternal(fd, entrySymbol, identity)
     @Implementation fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int) =
         delegate.start(shared, user, version, fullCheck, minLogLevel)

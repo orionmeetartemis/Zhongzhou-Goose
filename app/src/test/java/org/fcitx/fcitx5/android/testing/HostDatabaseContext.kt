@@ -7,7 +7,7 @@ import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
-/** Android 6 ContextImpl assumes '/' absolute paths; keep real SQLite files on Windows too. */
+/** Robolectric context lookups assume absolute paths; keep real SQLite files on Windows too. */
 fun hostDatabaseContext(context: Context): Context = if (File.separatorChar != '\\') context else object : ContextWrapper(context) {
     override fun getApplicationContext(): Context = this
     override fun getDatabasePath(name: String): File = File(name).takeIf { it.isAbsolute } ?: super.getDatabasePath(name)

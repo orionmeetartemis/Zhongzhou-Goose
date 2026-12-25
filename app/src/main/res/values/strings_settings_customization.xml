@@ -22,7 +22,7 @@
     <string name="settings_ui_motion_predictive_summary">拖动返回手势时预览上一页</string>
     <string name="settings_ui_motion_predictive_unavailable">需要 Android 14 或更高版本</string>
     <string name="settings_ui_motion_predictive_no_animation">选择返回动画后可启用手势预览</string>
-    <string name="settings_ui_motion_info">开启预览后，使用 MD3 共享轴时，拖动返回手势会将当前页缩成圆角卡片。选择全屏推拉时，两页会以不同速度滑动。</string>
+    <string name="settings_ui_motion_info">拖动时预览跟随手指，松手后按所选速度播放剩余动画。MD3 共享轴会将当前页缩成圆角卡片，全屏推拉会让两页以不同速度滑动。</string>
     <string name="settings_ui_motion_reset_category">默认设置</string>
     <string name="settings_ui_motion_reset">恢复默认动画</string>
     <string name="settings_ui_pure_black">纯黑深色背景</string>

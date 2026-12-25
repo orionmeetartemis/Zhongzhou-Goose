@@ -112,6 +112,7 @@ import org.fcitx.fcitx5.android.input.voice.js.JsAppInputConnection
 import org.fcitx.fcitx5.android.input.voice.js.JsTextProcessingController
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardLanguageModeTracker
 import org.fcitx.fcitx5.android.input.keyboard.StickyModifierController
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogs
@@ -618,6 +619,19 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     fun postFcitxJob(block: suspend FcitxAPI.() -> Unit): Job = postFcitxJob("operation", block = block)
 
+    internal fun postRimeSchemaSwitch(
+        session: Long = FcitxDaemon.currentInputSession,
+        switch: suspend FcitxAPI.(Long) -> Unit,
+    ) {
+        if (session != FcitxDaemon.currentInputSession) return
+        val request = TextKeyboard.beginSchemaSwitch(session)
+        postFcitxJob("rime-schema-switch") {
+            if (inputSession == session) switch(session)
+        }.invokeOnCompletion {
+            androidx.core.content.ContextCompat.getMainExecutor(this).execute { TextKeyboard.finishSchemaSwitch(request) }
+        }
+    }
+
     /** Capture at the time of the key, before either the service or native owner queues it. */
     private fun postFcitxKeyJob(category: String, block: suspend FcitxAPI.() -> Unit): Job =
         postFcitxKeyJobWithTicket(category) { block() }
@@ -1001,6 +1015,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         Logx.i(LogTag.ColdStart, "service.onCreate begin")
         Locales.pinSimplifiedChinese(resources)
         fcitx = FcitxDaemon.connect(javaClass.name)
+        keyboardLanguageModeTracker.onInputMethodUpdate(fcitx.runImmediately { inputMethodEntryCached })
         startFcitxJobQueue()
         lifecycleScope.launch {
             // runImmediately throws FcitxDisconnectedException once this service's connection is
@@ -1208,6 +1223,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 handleDeleteSurrounding(before, after)
             }
             is FcitxEvent.IMChangeEvent -> {
+                if (keyboardLanguageModeTracker.onInputMethodUpdate(event.data)) {
+                    resetVirtualCaseForLanguageSwitch()
+                }
                 // Rime schema/ascii changes keep the same Android IME subtype.
                 // Update space key label in "Always" floating mode
                 inputView?.updateSpaceLabelOnFloatingMode()
@@ -1717,6 +1735,34 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    /**
+     * 把一次空格划动换算成编辑器内的光标移动。
+     *
+     * 用法背景：编码区为空但预测候选仍在时 Rime 仍在组句，方向键会被它消费掉，于是
+     * 键盘不能只靠 [handleArrowKey] 转发的方向键。这里逐格调用同一个入口，因此边界
+     * （代理对宽度、首行/末行、URI 与 TYPE_NULL 输入）与方向键完全一致，不会另开一条
+     * 会切进 emoji 中间或让编辑框失焦的路径。
+     *
+     * 横向与纵向分开计数，与键盘上「两轴同时划动时先走较大的剩余量」的节奏一致。
+     */
+    fun moveEditorCaret(stepsX: Int, stepsY: Int) {
+        var remainingX = if (stepsX >= 0) stepsX else -stepsX
+        var remainingY = if (stepsY >= 0) stepsY else -stepsY
+        val horizontalKey =
+            if (stepsX > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        val verticalKey =
+            if (stepsY > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+        while (remainingX > 0 || remainingY > 0) {
+            if (remainingX >= remainingY) {
+                remainingX--
+                handleArrowKey(horizontalKey)
+            } else {
+                remainingY--
+                handleArrowKey(verticalKey)
+            }
+        }
+    }
+
     fun applySelectionOffset(offsetStart: Int, offsetEnd: Int = 0) {
         if (jsAppInputConnection != null) {
             (jsAppInputConnection as? JsAppInputConnection)?.offsetSelection(offsetStart, offsetEnd)
@@ -2016,11 +2062,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var simulatedAltRightPressedCount = 0
     private var simulatedCapsLockPressedFromMacro = false
     private var simulatedCapsLockOnByMacroTap = false
-    private var virtualShiftLockOn = false
+    private val keyboardLanguageModeTracker = KeyboardLanguageModeTracker()
+    private var virtualCapsState = TextKeyboard.CapsState.None
 
     public fun isSimulatedCapsLockOn(): Boolean = simulatedCapsLockOn
     public fun isSimulatedCapsLockOnByMacroTap(): Boolean = simulatedCapsLockOnByMacroTap
-    public fun isVirtualShiftLockOn(): Boolean = virtualShiftLockOn
+    internal fun getVirtualCapsState(): TextKeyboard.CapsState = virtualCapsState
 
     public fun setVirtualCapsLockState(enabled: Boolean) {
         if (simulatedCapsLockOn == enabled) return
@@ -2031,17 +2078,31 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         TextKeyboard.refreshCapsPresentationOnAll()
     }
 
-    public fun setVirtualShiftLockState(enabled: Boolean) {
-        if (virtualShiftLockOn == enabled) return
-        virtualShiftLockOn = enabled
-        TextKeyboard.refreshCapsPresentationOnAll()
+    internal fun setVirtualCapsState(state: TextKeyboard.CapsState) {
+        if (virtualCapsState == state) return
+        virtualCapsState = state
+        TextKeyboard.syncCapsStateOnAll(state)
+    }
+
+    private fun resetVirtualCaseForLanguageSwitch() {
+        virtualCapsState = TextKeyboard.CapsState.None
+        // Clear virtual/macro lock only, never the state of a physical Caps Lock key.
+        val macroLock = simulatedCapsLockOnByMacroTap
+        if (macroLock) {
+            simulatedCapsLockOn = false
+            simulatedCapsLockOnByMacroTap = false
+        }
+        if (simulatedCapsLockPressedFromMacro) {
+            simulatedCapsLockPressed = false
+            simulatedCapsLockPressedFromMacro = false
+        }
+        TextKeyboard.syncCapsStateOnAll(virtualCapsState, refreshUnchanged = macroLock)
     }
 
     private fun onHardwareTypingModeEnter(event: KeyEvent) {
         if (event.keyCode == KeyEvent.KEYCODE_CAPS_LOCK) return
         if (event.unicodeChar == 0) return
-        TextKeyboard.clearCapsStateOnAll()
-        setVirtualShiftLockState(false)
+        setVirtualCapsState(TextKeyboard.CapsState.None)
         setVirtualCapsLockState(event.isCapsLockOn)
     }
 
@@ -2134,7 +2195,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         val modifiers = if (allowCaseLocks) meta and KeyEvent.META_CAPS_LOCK_ON.inv() else meta
         return inputType and textEditorMask == InputType.TYPE_CLASS_TEXT &&
             !macroInput.hasPressedKeys && !stickyModifiers.hasActiveModifiers &&
-            (allowCaseLocks || !virtualShiftLockOn) && modifiers == 0
+            (allowCaseLocks || virtualCapsState == TextKeyboard.CapsState.None) && modifiers == 0
     }
 
     /** Match the built-in keypad for plain KP digit taps in number/phone editors. */

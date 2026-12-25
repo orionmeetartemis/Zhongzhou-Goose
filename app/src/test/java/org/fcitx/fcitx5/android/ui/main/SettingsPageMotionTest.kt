@@ -6,6 +6,8 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
+import androidx.fragment.app.Fragment
+import androidx.navigationevent.NavigationEvent
 import androidx.preference.PreferenceManager
 import androidx.transition.TransitionSet
 import org.fcitx.fcitx5.android.FcitxApplication
@@ -27,6 +29,40 @@ import org.robolectric.annotation.Config
 class SettingsPageMotionTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private fun viewport() = FrameLayout(context).apply { layout(0, 0, 1000, 1600) }
+
+    @Test
+    fun backPreviewTracksTheSameGestureThenMovesAtTheSelectedSpeed() {
+        val root = viewport()
+        val destination = Fragment()
+        for (speed in listOf(200L, 300L, 450L)) {
+            destination.applySettingsPageMotion(SettingsUiMotionPreferences.Selection(
+                enter = Style.HORIZONTAL, durationMillis = speed, predictiveBack = true
+            ))
+            val outgoing = View(context).apply { layout(0, 0, root.width, root.height) }
+            val incoming = View(context)
+            val exit = destination.returnTransition as SettingsPageTransition
+            val reenter = destination.reenterTransition as SettingsPageTransition
+            val gesture = AnimatorSet().apply {
+                playTogether(
+                    exit.gestureAnimator(root, outgoing, false, NavigationEvent.EDGE_LEFT),
+                    reenter.gestureAnimator(root, incoming, true, NavigationEvent.EDGE_LEFT)
+                )
+            }
+            assertEquals(speed, gesture.totalDuration)
+            val release = speed * 2 / 5
+            gesture.currentPlayTime = release
+            assertEquals(400f, outgoing.translationX, 1f)
+            assertEquals(-150f, incoming.translationX, 1f)
+            gesture.start()
+            gesture.currentPlayTime = release + 60L
+            val progress = 0.4f + 60f / speed
+            assertEquals(root.width * progress, outgoing.translationX, 1f)
+            assertEquals(-250f * (1f - progress), incoming.translationX, 1f)
+            gesture.end()
+            assertEquals(0f, outgoing.translationX, 0f)
+            assertEquals(0f, incoming.translationX, 0f)
+        }
+    }
 
     @Test
     fun buttonBackStillUsesSharedAxisWithGesturePreviewEnabled() {

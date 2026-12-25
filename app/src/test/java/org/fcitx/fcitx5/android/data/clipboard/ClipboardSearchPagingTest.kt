@@ -23,7 +23,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ClipboardSearchPagingTest {
     private lateinit var database: ClipboardDatabase

@@ -18,7 +18,7 @@ import org.robolectric.shadows.ShadowLog
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MacroBaselineTest {
     private fun page(intent: Intent, block: (MacroEditorDialogFragment) -> Unit) {
         val controller = launchMacroEditorTestHost(intent)

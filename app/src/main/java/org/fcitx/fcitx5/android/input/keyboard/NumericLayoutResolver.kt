@@ -31,6 +31,7 @@ internal object NumericLayoutResolver {
      * 空串表示自动：布局里有数字键盘就用，没有才回落到内置键盘。
      */
     const val BUILTIN = "@builtin"
+    const val WANXIANG = "@wanxiang-number"
 
     /**
      * 数字层/数字布局的层名白名单（已归一化：小写、去掉空白与标点）。
@@ -82,6 +83,7 @@ internal object NumericLayoutResolver {
         val explicit = preference.trim()
         when {
             explicit == BUILTIN -> return null
+            explicit == WANXIANG -> return WANXIANG
             explicit.isNotEmpty() ->
                 resolveExplicit(layoutJson, explicit, preferredBases)?.let { return it }
         }

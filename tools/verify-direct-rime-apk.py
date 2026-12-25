@@ -96,10 +96,8 @@ def dependencies(data):
         off, addr, length = (fields[2], fields[3], fields[5]) if wide else (fields[1], fields[2], fields[4])
         if kind == 1:
             loads.append((addr, off, length))
-            # Android's 16 KiB requirement applies to 64-bit ABIs. The NDK's
-            # ARMv7/x86 C++ runtimes correctly retain 4 KiB alignment.
-            required_alignment = 16384 if wide else 4096
-            assert fields[7] >= required_alignment, f"ELF load alignment is below {required_alignment} bytes"
+            assert wide, "APK contains a 32-bit ELF library"
+            assert fields[7] >= 16384, "ELF load alignment is below 16384 bytes"
         if kind == 2:
             dynamic = (off, length)
     assert dynamic is not None, "No dynamic section"
@@ -165,8 +163,9 @@ def verify(path):
         libs = sorted(n for n in names if n.startswith("lib/") and n.endswith(".so"))
         assert libs, "APK has no native engine"
         assert not any(n.endswith(".so") and not n.startswith("lib/") for n in names), "Native libraries must not be hidden in assets"
-        alignments = {n.split('/')[1]: 16384 if n.split('/')[1] in {"arm64-v8a", "x86_64"} else 4096 for n in libs}
+        alignments = {n.split('/')[1]: 16384 for n in libs}
         for abi in {n.split('/')[1] for n in libs}:
+            assert abi in {"arm64-v8a", "x86_64"}, f"Unsupported ABI packaged in APK: {abi}"
             packaged = {n.split('/')[2] for n in libs if n.split('/')[1] == abi}
             assert packaged == allowed, f"Unexpected {abi} libraries: {packaged}"
         native_dependencies = {}

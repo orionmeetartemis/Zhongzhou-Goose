@@ -58,7 +58,17 @@ def audit_map(path, cache, prebuilt):
     abi = cache["ANDROID_ABI"]
     libraries = PREBUILT.copy()
     header = (prebuilt / "librime" / abi / "include/rime_api.h").read_text(encoding="utf-8")
-    if not re.search(r"^RIME_API void RimeSetLogHandler\(", header, re.MULTILINE):
+    manifest = json.loads((prebuilt / "sdk-manifest.json").read_text())
+    has_handler = re.search(r"^RIME_API void RimeSetLogHandler\(", header, re.MULTILINE) is not None
+    if manifest.get("engine_family") == "evo":
+        del libraries["lua"], libraries["opencc"]
+        backend = manifest.get("logging_backend") or "spdlog"
+        assert backend in ("builtin", "spdlog"), "Unknown EVO logging backend"
+        assert backend != "builtin" or has_handler, "Missing EVO logging callback"
+        uses_spdlog = backend == "spdlog"
+    else:
+        uses_spdlog = not has_handler
+    if uses_spdlog:
         libraries["spdlog"] = "libspdlog.a"
     expected = {(prebuilt / lib / abi / "lib" / name).resolve(): lib for lib, name in libraries.items()}
     ndk = Path(cache["CMAKE_ANDROID_NDK"]).resolve()

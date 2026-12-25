@@ -29,6 +29,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.DataBackupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardModesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeDataUpdatesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.TextEditingSettingsFragment
@@ -40,6 +41,16 @@ import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeFragment
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.lazyRoute
 
+/** Settings destinations built without a preference screen. */
+abstract class SettingsPageFragment : Fragment() {
+    override fun getReturnTransition() = settingsBackTransition(super.getReturnTransition())
+    override fun getReenterTransition() = settingsBackTransition(super.getReenterTransition())
+
+    override fun onCreateAnimator(transit: Int, enter: Boolean, nextAnim: Int) =
+        settingsBackAnimator(if (enter) super.getReenterTransition() else super.getReturnTransition(), enter)
+            ?: super.onCreateAnimator(transit, enter, nextAnim)
+}
+
 /**
  * Resolve the destination's own title before its first frame, and move its header and body as
  * one view. Nested pages (such as the keyboard-theme tabs) retain their existing parent header.
@@ -50,6 +61,7 @@ internal fun Fragment.withSettingsPage(content: View): View {
 
     val page = SettingsPageBinding.inflate(layoutInflater)
     applySettingsPageMotion()
+    restoreSettingsPageOnResume(page.root)
     val home = this is MainFragment
     val title = settingsPageTitle()
     page.collapsingToolbar.isTitleEnabled = home
@@ -117,13 +129,14 @@ private fun Fragment.settingsPageTitle(): String {
         is ThemeFragment -> R.string.theme
         is SettingsUiAppearanceFragment -> R.string.settings_ui_appearance
         is SettingsUiMotionFragment -> R.string.settings_ui_motion_title
-        is KeyboardSettingsFragment -> R.string.virtual_keyboard
+        is KeyboardSettingsFragment -> R.string.settings_group_keyboard
         is CandidatesSettingsFragment -> R.string.candidates_window
         is ClipboardSettingsFragment -> R.string.clipboard
         is SymbolSettingsFragment -> R.string.emoji_and_symbols
         is TextEditingSettingsFragment -> R.string.text_editing
         is KeyboardModesFragment -> R.string.keyboard_modes_title
         is DataBackupFragment -> R.string.settings_group_data
+        is RimeDataUpdatesFragment -> R.string.settings_home_rime_data_updates
         is RimeSchemeUpdatesFragment -> R.string.wanxiang_group
         is AdvancedSettingsFragment -> R.string.advanced
         is DeveloperFragment -> R.string.developer

@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], application = Application::class, shadows = [UpdateManagerFixture::class])
+@Config(sdk = [30], application = Application::class, shadows = [UpdateManagerFixture::class])
 class UpdateDownloadStoreTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var media: DownloadMediaFixture

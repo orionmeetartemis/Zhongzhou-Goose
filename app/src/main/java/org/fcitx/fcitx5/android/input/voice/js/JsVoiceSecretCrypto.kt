@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
  * [SecretKey] 句柄；密文与随机 IV 一起以 Base64 存 SharedPreferences。
  * 这样即使设备被 root、SharedPreferences 被直接读走，也拿不到明文 API key。
  *
- * 不引入第三方加密库：AES/GCM 在 API 23 起就是平台能力（minSdk = 23）。
+ * 不引入第三方加密库：AES/GCM 在最低支持的 API 30 上是平台能力。
  */
 internal object JsVoiceSecretCrypto {
 

@@ -40,7 +40,7 @@ import java.security.MessageDigest
 
 /** Exercises the real App bridge, durable grants, plugin store and isolated QuickJS providers. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppServiceBindingTest {
     private val callers = listOf("app-service-caller-a", "app-service-caller-b")
     private val providers = listOf("app-service-provider-a", "app-service-provider-b")

@@ -22,14 +22,16 @@ internal class RimeAssistantWorkspace(
     private val currentTarget: suspend () -> RimeAssistantFiles.Target,
     private val save: suspend (RimeAssistantFiles.Snapshot, Map<String, String>) -> RimeAssistantFiles.UndoRecord?,
     private val undo: suspend (RimeAssistantFiles.UndoRecord) -> Unit = { error("Rime undo is unavailable") },
+    private val skillRoot: String = "assistants/rime",
 ) : AssistantWorkspace {
-    override val kind = "rime"
+    override val kind = if (skillRoot == RimeAssistantKnowledge.EVO_ROOT) "rime-evo" else "rime"
+    override val diffLanguage = "yaml"
     @Volatile private var valid = true
     private var baseline: RimeAssistantFiles.Snapshot? = null
     private val readRanges = mutableMapOf<String, MutableList<IntRange>>()
     private var lastUndo: RimeAssistantFiles.UndoRecord? = null
     private var proposalGeneration = 0L
-    private val knowledge by lazy { RimeAssistantKnowledge(context) }
+    private val knowledge by lazy { RimeAssistantKnowledge(context, skillRoot) }
 
     fun invalidate() {
         valid = false
@@ -124,7 +126,7 @@ internal class RimeAssistantWorkspace(
 
     override suspend fun systemPrompt(): String = withContext(Dispatchers.IO) {
         listOf("system.md", "SKILL.md", "index.md", "references/configuration.md").joinToString("\n\n") { name ->
-            context.assets.open("assistants/rime/$name").bufferedReader().use { it.readText() }
+            context.assets.open("$skillRoot/$name").bufferedReader().use { it.readText() }
         }
     }
 

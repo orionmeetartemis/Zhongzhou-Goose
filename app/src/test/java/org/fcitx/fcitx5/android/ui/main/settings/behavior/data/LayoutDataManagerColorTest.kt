@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
  * alpha=0，管理页打开再保存后键面颜色会变成透明。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [30], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LayoutDataManagerColorTest {
     @Test
     fun layoutRowColorsKeepTheirAlpha() {

@@ -105,7 +105,13 @@ val verifyAssistantAssets = tasks.register("verifyAssistantAssets") {
     val assistantRoot = layout.projectDirectory.dir("src/main/assets/assistants")
     inputs.dir(assistantRoot)
     doLast {
-        fun verify(kind: String, manifestName: String, canonicalLf: Boolean) {
+        fun verify(
+            kind: String,
+            manifestName: String,
+            contentRoot: File,
+            generatedFiles: Set<String>,
+            canonicalLf: Boolean,
+        ) {
             val root = assistantRoot.dir(kind).asFile
             val manifest = JsonSlurper().parse(root.resolve(manifestName)) as? Map<*, *>
                 ?: error("Invalid $kind assistant manifest")
@@ -123,10 +129,9 @@ val verifyAssistantAssets = tasks.register("verifyAssistantAssets") {
                 }
                 path to hash
             }
-            val contentRoot = if (kind == "rime") root.resolve("foxy") else root
             val actual = fileTree(contentRoot).files.filter { it.isFile }.map {
                 it.relativeTo(root).invariantSeparatorsPath
-            }.filterNot { kind == "layout" && it in setOf("system.md", manifestName) }.toSet()
+            }.filterNot { it in generatedFiles + manifestName }.toSet()
             require(files.keys == actual) {
                 "$kind assistant manifest differs from bundled files: missing=${actual - files.keys}, extra=${files.keys - actual}"
             }
@@ -148,8 +153,14 @@ val verifyAssistantAssets = tasks.register("verifyAssistantAssets") {
             }
             logger.lifecycle("Verified $kind assistant assets: ${files.size} files")
         }
-        verify("layout", "skill-manifest.json", canonicalLf = true)
-        verify("rime", "source-manifest.json", canonicalLf = false)
+        verify("layout", "skill-manifest.json", assistantRoot.dir("layout").asFile,
+            setOf("system.md"), canonicalLf = true)
+        val genericRoot = assistantRoot.dir("rime").asFile
+        verify("rime", "source-manifest.json", genericRoot.resolve("foxy"),
+            emptySet(), canonicalLf = false)
+        val evoRoot = assistantRoot.dir("rime-evo").asFile
+        verify("rime-evo", "source-manifest.json", evoRoot,
+            setOf("system.md", "index.md"), canonicalLf = false)
     }
 }
 tasks.named("preBuild") { dependsOn(verifyAssistantAssets) }
@@ -234,7 +245,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(libs.androidx.recyclerview)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // 2.12 requires API 24; keep this app's API 23 support.
+    // Keep the WorkManager line that has been exercised by this application.
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.runtime)

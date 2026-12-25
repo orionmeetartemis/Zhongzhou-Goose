@@ -21,7 +21,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [23, 28], application = Application::class)
+@Config(sdk = [30], application = Application::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class SqliteSnapshotsTest {
     private lateinit var context: Context
