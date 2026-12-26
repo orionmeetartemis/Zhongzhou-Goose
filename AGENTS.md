@@ -11,7 +11,8 @@
 | `app/src/main/` | 输入、键盘／候选、设置、布局／主题、语音／AI、数据与更新 |
 | `app/src/main/java/org/fcitx/fcitx5/android/core/engine/` | 运行时引擎来源、授权、探测与配置绑定 |
 | `direct-rime/src/engine/java/`、`direct-rime/src/main/cpp/` | 引擎接口、快照和 JNI，主应用与诊断模块共用 |
-| `native/rime-sdk.lock.json`、`native/rime-prelude` | 固定引擎 SDK 来源及唯一的共享预设子模块 |
+| `app/src/main/assets/assistants/` | 随 APK 打包的助手 bundle（`layout`、`rime`、`rime-evo`，经 `assistants` 资产加载） |
+| `native/rime-sdk.lock.json`、`native/rime-prelude`、`native/rime-data` | 固定引擎 SDK 来源、唯一的共享预设子模块及共享默认数据（`default.yaml` 不捆绑中文方案；`stroke-filter.tsv` 由 `tools/stroke-data/generate.py` 生成，不手改） |
 
 直连后端位于 `app/src/main/java/org/fcitx/fcitx5/android/core/`。`DirectRimeBackend` 保留唯一 native owner、实时 Binding／Snapshot／started、输入 epoch、keyGate 与事件交付；展示缓存及发布版本由 `DirectRimePublicationState` 持有。
 
@@ -79,9 +80,12 @@ SDK 按锁校验生成 `native/rime-sdk/`，首次准备后才离线，不改生
 | 候选分发／字体排版 | `CandidateBroadcastTest`、`CandidateRenderingStateTest`；前端设备门禁 `tools/test-direct-rime-frontend.sh` |
 | JS 宿主 API | 相关 JVM 测试 + Debug + 真实 bundled 脚本契约测试 |
 | 性能采样工具 | `python3 -m unittest discover -s tools/input-perf -p 'test_*.py' -v`；触摸探针改动另编译 AndroidTest |
+| tools/ 脚本 | 对应 unittest：`test_ci_pr_checks.py`、`test_sync_layout_assistant_skill.py`、`tools/stroke-data/test_generate.py`、`test_verify_clearurls_assets.py` 等 |
+| 助手 bundle／技能源 | `python3 tools/sync-layout-assistant-skill.py --check`（layout）、`python3 tools/sync-rime-assistant-assets.py --check`（rime）；rime-evo 无同步脚本，由构建期 `verify("rime-evo", "source-manifest.json", …)` 校验；源改动须同步 bundle 与 manifest |
+| 设置页／导航 | `tools/test-material-settings.sh`、`tools/test-settings-navigation.sh`；行为变化加设备验证 |
 | JNI／native | 原生契约测试、出包、APK 白名单与链接审计 |
-| Gradle／AGP／Kotlin／KSP／构建约定升级 | 全量 `./gradlew --no-daemon -p build-logic :convention:test`，并用 `python3 tools/check-junit-results.py build-logic/convention/build/test-results/test/` 核对；应用 JVM、Debug、四 ABI Release、签名与 APK 门禁；有授权时补设备与远端 CI |
-| SDK 锁／下载器 | `./gradlew --no-daemon -p build-logic :convention:test --tests RimeSdkArchiveTest`；升级另核四 ABI 和设备 |
+| Gradle／AGP／Kotlin／KSP／构建约定升级 | 全量 `./gradlew --no-daemon -p build-logic :convention:test`，并用 `python3 tools/check-junit-results.py build-logic/convention/build/test-results/test/` 核对；应用 JVM、Debug、两种受支持 ABI（`supportedABIs`：arm64-v8a、x86_64）Release、签名与 APK 门禁；有授权时补设备与远端 CI |
+| SDK 锁／下载器 | `./gradlew --no-daemon -p build-logic :convention:test --tests RimeSdkArchiveTest`；升级另核 `supportedABIs` 的两种 64 位 ABI（arm64-v8a、x86_64）和设备 |
 | 文档站 | 构建、链接、历史完整性、目录、搜索五项检查，命令见[维护约定][docs] |
 
 APK 门禁为 `tools/verify-direct-rime-apk.py`、`tools/audit-direct-rime-link.py`，须匹配本次 APK 与构建输入。测试及 CI 条件查[维护手册][manual]和 workflow。

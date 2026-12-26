@@ -16,6 +16,9 @@ internal class JsAppClipboardWriter(
     private val ensureCurrent: () -> Unit,
     private val isCurrentSession: () -> Boolean,
     private val writePrimaryClip: (ClipData) -> Unit,
+    private val publishMediaImpl: suspend (ByteArray, String?, String?) -> Unit = { _, _, _ ->
+        error("Clipboard media publishing is unavailable")
+    },
 ) {
     fun publishText(text: String) {
         val clip = jsAppClipboardTextClip(text)
@@ -25,6 +28,15 @@ internal class JsAppClipboardWriter(
             check(isCurrentSession()) { "App session ended" }
             writePrimaryClip(clip)
         }
+    }
+
+    suspend fun publishMedia(bytes: ByteArray, mimeType: String?, displayName: String?) {
+        synchronized(sessionLock) {
+            requirePermission(JS_APP_CLIPBOARD_WRITE_PERMISSION)
+            ensureCurrent()
+            check(isCurrentSession()) { "App session ended" }
+        }
+        publishMediaImpl(bytes, mimeType, displayName)
     }
 }
 

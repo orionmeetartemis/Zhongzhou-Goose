@@ -101,7 +101,9 @@ internal object JsClipboardSyncMediaPublish {
         val valid = value.length <= 128 &&
             value.count { it == '/' } == 1 &&
             value.substringAfter('/').isNotEmpty() &&
-            value.all { it in 'a'..'z' || it in '0'..'9' || it == '/' || it == '.' || it == '+' || it == '-' }
+            // The reference host does not constrain the character set, and peers use image/*
+            // as their generic image marker, so a wildcard subtype has to pass validation here.
+            value.all { it in 'a'..'z' || it in '0'..'9' || it == '/' || it == '.' || it == '+' || it == '-' || it == '*' }
         if (!valid) throw IllegalArgumentException("Clipboard media type is invalid")
         return value
     }

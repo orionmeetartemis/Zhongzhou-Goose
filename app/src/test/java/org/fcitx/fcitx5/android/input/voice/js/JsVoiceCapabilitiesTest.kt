@@ -62,6 +62,8 @@ class JsVoiceCapabilitiesTest {
         val voiceJs = JsVoiceRuntime.create()
         try {
             JsVoiceStubNatives.install(appJs, "zh-CN", JsHostSession.APP)
+            appJs.function("__n_appClipboardMedia") { true }
+            appJs.function("__n_appCryptoSecret") { "derived" }
             JsPluginStorage.install(appJs, "capabilities")
             JsVoiceRuntime.initialize(appJs, JsVoicePrelude.SOURCE)
             val app = capabilities(appJs)
@@ -83,6 +85,9 @@ class JsVoiceCapabilitiesTest {
             assertTrue(app["websocket"]!!.jsonObject["onMessage"]!!.jsonPrimitive.boolean)
             assertFalse(app["voice"]!!.jsonObject["final"]!!.jsonPrimitive.boolean)
             assertFalse(app["crypto"]!!.jsonObject["hmacSha1Base64"]!!.jsonPrimitive.boolean)
+            assertTrue(app["app"]!!.jsonObject["clipboard"]!!.jsonObject["publishMedia"]!!.jsonPrimitive.boolean)
+            assertTrue(app["crypto"]!!.jsonObject["sha3_512Secret"]!!.jsonPrimitive.boolean)
+            assertTrue(app["crypto"]!!.jsonObject["derivePbkdf2"]!!.jsonPrimitive.boolean)
             assertTrue(app["services"]!!.jsonObject["list"]!!.jsonPrimitive.boolean)
             assertTrue(app["services"]!!.jsonObject["call"]!!.jsonPrimitive.boolean)
             assertEquals("[]", appJs.evaluate<String>("JSON.stringify(foxy.services.list())"))
@@ -97,6 +102,9 @@ class JsVoiceCapabilitiesTest {
             JsVoiceStubNatives.install(voiceJs, "zh-CN", JsHostSession.VOICE)
             JsVoiceRuntime.initialize(voiceJs, JsVoicePrelude.SOURCE)
             val voice = capabilities(voiceJs)
+            assertFalse(voice["app"]!!.jsonObject["clipboard"]!!.jsonObject["publishMedia"]!!.jsonPrimitive.boolean)
+            assertFalse(voice["crypto"]!!.jsonObject["sha3_512Secret"]!!.jsonPrimitive.boolean)
+            assertFalse(voice["crypto"]!!.jsonObject["derivePbkdf2"]!!.jsonPrimitive.boolean)
             assertFalse(voice["storage"]!!.jsonObject["get"]!!.jsonPrimitive.boolean)
             assertFalse(voice["storage"]!!.jsonObject["set"]!!.jsonPrimitive.boolean)
             assertFalse(voice["storage"]!!.jsonObject["remove"]!!.jsonPrimitive.boolean)
@@ -122,6 +130,15 @@ class JsVoiceCapabilitiesTest {
             appJs.close()
             voiceJs.close()
         }
+    }
+
+    @Test fun appRegisterReturnsTheOriginalDefinitionObject() = runBlocking {
+        val js = JsVoiceRuntime.create()
+        try {
+            JsVoiceStubNatives.install(js, "en", JsHostSession.APP)
+            JsVoiceRuntime.initialize(js, JsVoicePrelude.SOURCE)
+            assertEquals("true", js.evaluate<String>("(function(){var definition={id:'identity',onOpen:function(){return {};}};return String(foxy.app.register(definition)===definition);})()"))
+        } finally { js.close() }
     }
 
     @Test fun validAppIdsDoNotCollideWithObjectPrototypeNames() = runBlocking {

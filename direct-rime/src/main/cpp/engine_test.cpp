@@ -255,8 +255,8 @@ void notifyOptionIfRequested(int& count) {
     --count;
     if (f.callback) f.callback(f.context, 7, "option", "test");
 }
-RimeApi api() {
-    RimeApi a{}; RIME_STRUCT_INIT(RimeApi, a);
+PublishedApi api() {
+    PublishedApi a{}; RIME_STRUCT_INIT(RimeApi, a);
     a.setup = [](RimeTraits* traits) { ++f.setups; f.logLevel = traits->min_log_level; };
     a.initialize = [](RimeTraits* traits) {
         ++f.initialized;
@@ -363,12 +363,8 @@ RimeApi api() {
     };
     a.free_status = [](RimeStatus*) -> Bool { ++f.freedStatus; return true; };
     a.clear_composition = [](RimeSessionId) { ++f.cleared; f.preedit.clear(); };
-#ifdef RIME_EVO_CODE_CHOICES
-    direct_rime::LegacyTabs legacy{};
-    legacy.clear = [](RimeSessionId) -> Bool { ++f.clearedTabs; return true; };
-#else
-    a.clear_tabs = [](RimeSessionId) -> Bool { ++f.clearedTabs; return true; };
-#endif
+    direct_rime::LegacyTabs tabs{};
+    tabs.clear = [](RimeSessionId) -> Bool { ++f.clearedTabs; return true; };
     a.select_candidate_on_current_page = [](RimeSessionId, size_t i) -> Bool { f.selected = static_cast<int>(i); return true; };
     a.select_candidate = [](RimeSessionId, size_t i) -> Bool { f.selectedGlobal = i; return true; };
     a.delete_candidate = [](RimeSessionId, size_t i) -> Bool { f.deletedGlobal = i; return true; };
@@ -561,61 +557,39 @@ RimeApi api() {
         list->list = items.data(); list->size = f.hasSchema ? items.size() : 0; return true;
     };
     a.free_schema_list = [](RimeSchemaList*) {};
-#ifdef RIME_EVO_CODE_CHOICES
-    legacy.read = [](RimeSessionId, size_t, char*** labels, size_t** spans, int** sources, size_t* count) -> Bool {
+    tabs.read = [](RimeSessionId, size_t, char*** labels, size_t** spans, int** sources, size_t* count) -> Bool {
         notifyOptionIfRequested(f.tabsNotifications);
         static char* l[3]; static size_t p[3]; static int src[] = {0, 0, 1};
         l[0] = const_cast<char*>(""); l[1] = const_cast<char*>("\x81"); l[2] = f.tabLabel.data();
         p[0] = 1; p[1] = 2; p[2] = f.tabSpan;
         *labels = l; *spans = p; *sources = src; *count = f.preedit.empty() ? 0 : 3; return true;
     };
-    legacy.free = [](char**, size_t*, int*, size_t) { ++f.freedTabs; };
-    legacy.select = [](RimeSessionId, size_t, const char* label, size_t span) -> Bool {
+    tabs.free = [](char**, size_t*, int*, size_t) { ++f.freedTabs; };
+    tabs.select = [](RimeSessionId, size_t, const char* label, size_t span) -> Bool {
         f.selectedLabel = label; f.selectedSpan = span; return true;
     };
-    legacy.candidateCode = [](RimeSessionId, size_t index, char*** segments, size_t* count, size_t* matching) -> Bool {
+    tabs.candidateCode = [](RimeSessionId, size_t index, char*** segments, size_t* count, size_t* matching) -> Bool {
         CHECK(index == 3); // Candidate code uses a global index, selection uses the page index.
         static char* seg[] = {const_cast<char*>("ni")}; *segments = seg; *count = 1; *matching = 1; return true;
     };
-    legacy.freeCandidateCode = [](char**, size_t) { ++f.freedCodes; };
-    constexpr auto offset = offsetof(RimeApi, get_code_choices);
-    a.data_size = offset + sizeof(legacy) - sizeof(a.data_size);
-    std::memcpy(reinterpret_cast<char*>(&a) + offset, &legacy, sizeof(legacy));
-#else
-    a.get_input_tabs = [](RimeSessionId, size_t, char*** labels, size_t** spans, int** sources, size_t* count) -> Bool {
-        notifyOptionIfRequested(f.tabsNotifications);
-        static char* l[3]; static size_t p[3]; static int src[] = {0, 0, 1};
-        l[0] = const_cast<char*>(""); l[1] = const_cast<char*>("\x81"); l[2] = f.tabLabel.data();
-        p[0] = 1; p[1] = 2; p[2] = f.tabSpan;
-        *labels = l; *spans = p; *sources = src; *count = f.preedit.empty() ? 0 : 3; return true;
-    };
-    a.free_input_tabs = [](char**, size_t*, int*, size_t) { ++f.freedTabs; };
-    a.select_tab = [](RimeSessionId, size_t, const char* label, size_t span) -> Bool {
-        f.selectedLabel = label; f.selectedSpan = span; return true;
-    };
-    a.get_candidate_code = [](RimeSessionId, size_t index, char*** segments, size_t* count, size_t* matching) -> Bool {
-        CHECK(index == 3); // Candidate code uses a global index, selection uses the page index.
-        static char* seg[] = {const_cast<char*>("ni")}; *segments = seg; *count = 1; *matching = 1; return true;
-    };
-    a.free_candidate_code = [](char**, size_t) { ++f.freedCodes; };
-#endif
+    tabs.freeCandidateCode = [](char**, size_t) { ++f.freedCodes; };
+    direct_rime::rimeApiSetLegacyTabs(&a, tabs);
     return a;
 }
 void testPositionedCodeChoices() {
-#ifdef RIME_EVO_CODE_CHOICE_GRAPH
     f = {};
-    auto a = api();
-    RIME_STRUCT_INIT(RimeApi, a);
+    PublishedApi a = api();
+    // Publish only the graph half of the EVO tail; the detail path stays absent.
+    direct_rime::rimeApiClearExtensions(&a);
     static std::vector<size_t> queried;
     queried.clear();
     static size_t confirmed;
     static bool reject;
     reject = false;
     confirmed = 0;
-    a.get_code_choice_details = nullptr;
-    a.select_code_choice = nullptr;
     a.get_caret_pos = [](RimeSessionId) -> size_t { return f.rawCaret; };
-    a.get_code_choice_graph = [](RimeSessionId, size_t from, RimeCodeChoiceGraph* graph) -> Bool {
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetCodeChoiceGraph,
+        [](RimeSessionId, size_t from, RimeCodeChoiceGraph* graph) -> Bool {
         static char mang[] = "mang", selectedMang[] = "mǎng'", alias[] = "mǎng";
         static char ma[] = "ma", selectedMa[] = "ma'";
         static char de[] = "de", selectedDe[] = "de'";
@@ -634,12 +608,14 @@ void testPositionedCodeChoices() {
             graph->nodes = &next; graph->num_nodes = 1;
         }
         return true;
-    };
-    a.free_code_choice_graph = [](RimeCodeChoiceGraph*) {};
-    a.set_input_with_caret = [](RimeSessionId, const char* input, size_t caret) -> Bool {
+    });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeCodeChoiceGraph,
+        [](RimeCodeChoiceGraph*) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoSetInputWithCaret,
+        [](RimeSessionId, const char* input, size_t caret) -> Bool {
         if (reject) return false;
         f.rawInput = input; f.rawCaret = caret; return true;
-    };
+    });
     Engine engine(&a);
     engine.start("shared", "user");
     auto state = engine.begin(1, "editor");
@@ -676,7 +652,6 @@ void testPositionedCodeChoices() {
     state = engine.key(1, ' ', 0, false);
     CHECK(state.tabs == std::vector<std::string>{"de"});
     engine.stop();
-#endif
 }
 
 void testRejectedSchemaPreservesAsciiMode() {
@@ -772,12 +747,12 @@ void testEngineLogLevel() {
 #endif
 }
 void testLegacyTabsWithZhongzhouLogHandler() {
-#ifdef RIME_EVO_CODE_CHOICES
     f = {};
     auto a = api();
     // Zhongzhou's table ends with set_log_handler after clear_tabs. Its
     // data_size covers that extra pointer but still stops before edit_candidate.
-    a.data_size = static_cast<int>(offsetof(RimeApi, edit_candidate) - sizeof(a.data_size));
+    a.data_size = static_cast<int>(direct_rime::rimeApiExtensionBase() +
+        sizeof(direct_rime::LegacyTabs) + sizeof(void*) - sizeof(a.data_size));
     Engine engine(&a);
     engine.start("shared", "user");
     auto initial = engine.begin(1, "editor");
@@ -793,19 +768,20 @@ void testLegacyTabsWithZhongzhouLogHandler() {
 
     // A full EVO table must not be interpreted as Zhongzhou tabs: the shared
     // slots contain get_code_choices and its siblings at the same offsets.
-    auto evo = api();
-    RIME_STRUCT_INIT(RimeApi, evo);
+    PublishedApi evo = api();
+    direct_rime::rimeApiClearExtensions(&evo);
+    direct_rime::rimeApiSetHandler(&evo, direct_rime::kEvoGetCodeChoices,
+        [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; });
+    direct_rime::rimeApiSetHandler(&evo, direct_rime::kEvoFreeCodeChoices,
+        [](RimeCodeChoice*, size_t) {});
+    direct_rime::rimeApiSetHandler(&evo, direct_rime::kEvoEditCandidate,
+        [](RimeSessionId, size_t, Bool, const char*) -> Bool { return False; });
     CHECK(!direct_rime::legacyTabs(&evo).read);
-#endif
 }
 void testMaintenanceAndAbi() {
     f = {}; auto a = api();
     // A shorter historical API has none of the custom ABI. Never dereference beyond it.
-#ifdef RIME_EVO_CODE_CHOICES
-    a.data_size = offsetof(RimeApi, get_code_choices) - sizeof(a.data_size);
-#else
-    a.data_size = offsetof(RimeApi, get_input_tabs) - sizeof(a.data_size);
-#endif
+    direct_rime::rimeApiClearExtensions(&a);
     Engine engine(&a); engine.start("shared", "user", "1.2.3-test");
     CHECK(f.distributionName == "中州鹅" && f.distribution == "中州鹅" && f.version == "1.2.3-test");
     auto result = engine.begin(1, "editor"); CHECK(result.tabs.empty() && f.freedTabs == 0);
@@ -841,7 +817,7 @@ void testFrontendExtensions() {
     CHECK(engine.candidates(1, 0, 10).empty() && f.freedIterator == 1);
     engine.stop();
 }
-RimeApi candidateSequenceApi() {
+PublishedApi candidateSequenceApi() {
     auto a = api();
     a.get_current_schema = [](RimeSessionId, char* id, size_t size) -> Bool {
         std::snprintf(id, size, "%s", f.schema.c_str()); return true;
@@ -1785,34 +1761,35 @@ void testSupplementaryConfigsSkipSuccessfulDeployment() {
     for (const auto& name : {"enabled.schema.yaml", "inactive.schema.yaml"})
         std::ofstream(user / name) << "schema: {}";
     std::ofstream(shared / "enabled.schema.yaml") << "schema: {}";
-    f = {}; auto a = api();
-#ifdef RIME_SCHEMA_PREWARM
-    RIME_STRUCT_INIT(RimeApi, a);
-    a.get_code_choices = [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; };
-    a.free_code_choices = [](RimeCodeChoice*, size_t) {};
-    a.edit_candidate = [](RimeSessionId, size_t, Bool, const char*) -> Bool { return False; };
-    a.get_deployment_result = [](RimeDeploymentResult* result) -> Bool {
-        static char* entries[] = {const_cast<char*>("enabled")};
-        result->success = True;
-        result->successful_schemas.list = entries;
-        result->successful_schemas.size = 1;
-        return True;
-    };
-    a.free_deployment_result = [](RimeDeploymentResult*) {};
-#endif
+    f = {};
+    auto a = api();
+    // Publish a full EVO tail: the deployment result reports "enabled" as
+    // already built, so only the scheme without a shared source is rechecked.
+    direct_rime::rimeApiClearExtensions(&a);
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetCodeChoices,
+        [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeCodeChoices,
+        [](RimeCodeChoice*, size_t) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoEditCandidate,
+        [](RimeSessionId, size_t, Bool, const char*) -> Bool { return False; });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetDeploymentResult,
+        [](RimeDeploymentResult* result) -> Bool {
+            static char* entries[] = {const_cast<char*>("enabled")};
+            result->success = True;
+            result->successful_schemas.list = entries;
+            result->successful_schemas.size = 1;
+            return True;
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeDeploymentResult,
+        [](RimeDeploymentResult*) {});
     Engine engine(&a);
     engine.start(shared.string(), user.string());
     CHECK(f.configChecks.empty());
     CHECK(engine.deploy());
-#ifdef RIME_SCHEMA_PREWARM
     CHECK((f.configChecks == std::vector<std::string>{"inactive.schema.yaml"}));
-#else
-    CHECK((f.configChecks == std::vector<std::string>{"enabled.schema.yaml", "inactive.schema.yaml"}));
-#endif
     f.configChecks.clear();
-#ifdef RIME_SCHEMA_PREWARM
-    a.get_deployment_result = nullptr;
-#endif
+    // Without the deployment result every shared scheme is checked again.
+    direct_rime::rimeApiSetSlot(&a, direct_rime::kEvoGetDeploymentResult, nullptr);
     CHECK(engine.deploy());
     CHECK((f.configChecks == std::vector<std::string>{"enabled.schema.yaml", "inactive.schema.yaml"}));
     engine.stop();
@@ -2138,11 +2115,10 @@ void testCurrentSchemaPreference() {
     a = complete;
     engine.stop();
 }
-#ifdef RIME_EVO_SETTINGS
 void testEvoNativeExtensions() {
     const TemporaryDirectory temporary;
     f = {};
-    auto a = api();
+    PublishedApi a = api();
     f.schemas.emplace_back("no_settings", "Empty");
     f.schemas.emplace_back("failed_schema", "Failed");
     // Model the current EVO table, whose first extension slots overlap the
@@ -2150,51 +2126,63 @@ void testEvoNativeExtensions() {
     auto edits = 0;
     static int* editCount;
     editCount = &edits;
-    RIME_STRUCT_INIT(RimeApi, a);
-    a.get_code_choices = [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; };
-    a.free_code_choices = [](RimeCodeChoice*, size_t) {};
-    a.get_code_choice_details = [](RimeSessionId, RimeCodeChoiceDetail** choices, size_t* count) -> Bool {
-        static RimeCodeChoiceDetail choice{};
-        choice.choice = {0, 2, const_cast<char*>("ni"), const_cast<char*>("ni")};
-        choice.display_code = const_cast<char*>("nǐ");
-        *choices = &choice;
-        *count = 1;
-        return True;
-    };
-    a.free_code_choice_details = [](RimeCodeChoiceDetail*, size_t) {};
-    a.select_code_choice = [](RimeSessionId, size_t from, size_t to, const char* value) -> Bool {
-        return from == 0 && to == 2 && std::string(value) == "ni";
-    };
-    a.edit_candidate = [](RimeSessionId, size_t index, Bool local, const char* command) -> Bool {
-        if (std::strncmp(command, "can_", 4) == 0)
-            return index == 3 && (local ? !std::strcmp(command, "can_auto_delete")
-                                       : !std::strcmp(command, "can_manual_up"));
-        ++*editCount;
-        return index == 3 && !local && std::string(command) == "manual_up";
-    };
-    a.get_settings = [](const char* schema, RimeStringList* items) -> Bool {
-        if (std::strcmp(schema, "no_settings") == 0) { *items = {}; return True; }
-        if (std::strcmp(schema, "failed_schema") == 0) return False;
-        static char* groups[] = {const_cast<char*>("input_types")};
-        items->list = groups; items->size = 1; return True;
-    };
-    a.free_string_list = [](RimeStringList*) {};
-    a.get_setting_info = [](const char*, const char*, char* label, size_t, Bool* fixed) -> Bool {
-        std::strcpy(label, "输入方式");
-        *fixed = False;
-        return True;
-    };
-    a.get_setting = [](RimeSessionId, const char*, const char*, RimeSettingMode* mode,
-                       RimeSettingValue** out, size_t* count) -> Bool {
-        static RimeSettingValue type{const_cast<char*>("$flypy"), const_cast<char*>("小鹤"), True};
-        *mode = kRimeSettingSingle; *out = &type; *count = 1; return True;
-    };
-    a.free_setting_values = [](RimeSettingValue*, size_t) {};
-    a.select_setting = [](RimeSessionId session, const char* schema, const char* group,
-                          const char* const* values, size_t count) -> Bool {
-        return !session && std::string(schema) == "test" && std::string(group) == "input_types" &&
-            count == 1 && std::string(values[0]) == "$flypy";
-    };
+    direct_rime::rimeApiClearExtensions(&a);
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetCodeChoices,
+        [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeCodeChoices,
+        [](RimeCodeChoice*, size_t) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetCodeChoiceDetails,
+        [](RimeSessionId, RimeCodeChoiceDetail** choices, size_t* count) -> Bool {
+            static RimeCodeChoiceDetail choice{};
+            choice.choice = {0, 2, const_cast<char*>("ni"), const_cast<char*>("ni")};
+            choice.display_code = const_cast<char*>("nǐ");
+            *choices = &choice;
+            *count = 1;
+            return True;
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeCodeChoiceDetails,
+        [](RimeCodeChoiceDetail*, size_t) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoSelectCodeChoice,
+        [](RimeSessionId, size_t from, size_t to, const char* value) -> Bool {
+            return from == 0 && to == 2 && std::string(value) == "ni";
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoEditCandidate,
+        [](RimeSessionId, size_t index, Bool local, const char* command) -> Bool {
+            if (std::strncmp(command, "can_", 4) == 0)
+                return index == 3 && (local ? !std::strcmp(command, "can_auto_delete")
+                                           : !std::strcmp(command, "can_manual_up"));
+            ++*editCount;
+            return index == 3 && !local && std::string(command) == "manual_up";
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetSettings,
+        [](const char* schema, RimeStringList* items) -> Bool {
+            if (std::strcmp(schema, "no_settings") == 0) { *items = {}; return True; }
+            if (std::strcmp(schema, "failed_schema") == 0) return False;
+            static char* groups[] = {const_cast<char*>("input_types")};
+            items->list = groups; items->size = 1; return True;
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeStringList,
+        [](RimeStringList*) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetSettingInfo,
+        [](const char*, const char*, char* label, size_t, Bool* fixed) -> Bool {
+            std::strcpy(label, "输入方式");
+            *fixed = False;
+            return True;
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetSetting,
+        [](RimeSessionId, const char*, const char*, RimeSettingMode* mode,
+           RimeSettingValue** out, size_t* count) -> Bool {
+            static RimeSettingValue type{const_cast<char*>("$flypy"), const_cast<char*>("小鹤"), True};
+            *mode = kRimeSettingSingle; *out = &type; *count = 1; return True;
+        });
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeSettingValues,
+        [](RimeSettingValue*, size_t) {});
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoSelectSetting,
+        [](RimeSessionId session, const char* schema, const char* group,
+           const char* const* values, size_t count) -> Bool {
+            return !session && std::string(schema) == "test" && std::string(group) == "input_types" &&
+                count == 1 && std::string(values[0]) == "$flypy";
+        });
     Engine engine(&a);
     engine.start("shared", temporary.path().string());
     CHECK(engine.nativeSettingsAvailable());
@@ -2228,7 +2216,6 @@ void testEvoNativeExtensions() {
     CHECK(!engine.action(7, edit.revision, 15, 2, "manual_up").handled && edits == 2);
     engine.stop();
 }
-#endif
 
 }
 void testStrokeContract();
@@ -2248,9 +2235,7 @@ int main(int argc, char** argv) {
         if (argc != 1) { std::cerr << "usage: engine-test [--statistics|--stroke]\n"; return 2; }
         testSchemaPrivacySurvivesOrdinaryEditors(); testStartInChineseResetsRestoredAscii();
         testStrokeContract();
-#ifdef RIME_EVO_SETTINGS
         testEvoNativeExtensions();
-#endif
         testSupplementaryConfigsSkipSuccessfulDeployment();
         testRejectedSchemaPreservesAsciiMode();
         testPositionedCodeChoices();

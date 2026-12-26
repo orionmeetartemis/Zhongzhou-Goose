@@ -852,13 +852,20 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun recordStatisticsCommit(event: FcitxEvent.CommitStringEvent, accepted: Boolean) {
-        if (!accepted || event.inputSession == 0L || !FcitxDaemon.isCurrentInputSession(event.inputSession)) return
+        if (event.inputSession == 0L || !FcitxDaemon.isCurrentInputSession(event.inputSession)) return
         val data = event.statistics?.takeUnless { it.command } ?: return
         val store = activeStatistics() ?: return
         try {
-            store.recordCommit(data.schemaId, data.schemaName, event.data.text, data.codeLength,
-                wallTimeMs = data.wallTimeMs, monotonicTimeMs = data.monotonicTimeMs, expectedEpoch = data.epoch,
-                composing = data.composing)
+            if (accepted) {
+                store.recordCommit(data.schemaId, data.schemaName, event.data.text, data.codeLength,
+                    wallTimeMs = data.wallTimeMs, monotonicTimeMs = data.monotonicTimeMs, expectedEpoch = data.epoch,
+                    composing = data.composing)
+            } else {
+                // Rime has already advanced its composition state even when the editor rejects the text.
+                store.recordCommitState(data.schemaId, data.schemaName,
+                    wallTimeMs = data.wallTimeMs, monotonicTimeMs = data.monotonicTimeMs, expectedEpoch = data.epoch,
+                    composing = data.composing)
+            }
         } catch (_: Exception) { /* Never retry or alter an already delivered commit. */ }
     }
 

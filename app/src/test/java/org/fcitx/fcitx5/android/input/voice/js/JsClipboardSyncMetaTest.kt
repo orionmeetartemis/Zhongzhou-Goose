@@ -6,9 +6,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JsClipboardSyncMetaTest {
@@ -34,7 +37,8 @@ class JsClipboardSyncMetaTest {
         val parsed = JsClipboardSyncMeta.parse(valid, settings)
         assertNotNull(parsed)
         assertEquals("default", parsed!!.id)
-        assertEquals(setOf("clipboard.read", "clipboard.write", "network.request", "network.lan", "media.read"), parsed.permissions)
+        assertEquals(setOf("clipboard.read", "clipboard.write", "network.request", "network.lan", "media.read", "background.task"), parsed.permissions)
+        assertEquals(setOf("background.task"), parsed.inferredPermissions)
         assertEquals("profile1_endpoint", parsed.endpointSettings.single().key)
         assertEquals(setOf("onStart", "onLocalEntry", "onTick", "onRemoteDeleted", "onStop"), parsed.callbacks)
     }
@@ -45,6 +49,17 @@ class JsClipboardSyncMetaTest {
         assertNull(JsClipboardSyncMeta.parse(unknown, settings))
         val duplicate = valid.replace("\"network.lan\",\"media.read\"", "\"network.lan\",\"network.lan\"")
         assertNull(JsClipboardSyncMeta.parse(duplicate, settings))
+    }
+
+    @Test
+    fun inferredTimerRequestIsNotSerializedAsAnExplicitScriptPermission() {
+        val parsed = requireNotNull(JsClipboardSyncMeta.parse(valid, settings))
+        val permissions = parsed.toJsonObject()["permissions"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+        assertFalse("background.task" in permissions)
+        val explicit = requireNotNull(JsClipboardSyncMeta.parse(
+            valid.replace("\"media.read\"", "\"media.read\",\"background.task\""), settings,
+        ))
+        assertTrue(explicit.inferredPermissions.isEmpty())
     }
 
     @Test

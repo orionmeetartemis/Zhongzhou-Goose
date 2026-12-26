@@ -19,13 +19,23 @@ internal object StatsLimits {
     fun label(value: String) = value.isNotBlank() && value.length <= 64 && value.none(Char::isISOControl)
 }
 
+/** The existing archive field is named postCommitDeletions; it measures non-composing delete keys only. */
+internal val StatsTotals.nonComposingDeletions: Long get() = postCommitDeletions
+
 @Serializable
 internal data class StatsBucket(val day: String, val schemaId: String, var totals: StatsTotals = StatsTotals(),
     val codeLengths: MutableMap<Int, Long> = linkedMapOf(), val wordLengths: MutableMap<Int, Long> = linkedMapOf(),
     val heat: MutableMap<String, Long> = linkedMapOf(), val words: MutableMap<String, Long> = linkedMapOf(),
     val speedTail: MutableList<StatsSpeedSample> = mutableListOf()) {
-    fun key(deletion: Boolean) {
-        totals = totals.copy(keys = StatsLimits.sum(totals.keys, 1), deletions = StatsLimits.sum(totals.deletions, if (deletion) 1 else 0))
+    fun key(deletion: Boolean, composing: Boolean? = null) {
+        // A key and its classification are one observation. Never advance a subset on saturation.
+        if (totals.keys == Long.MAX_VALUE) return
+        totals = totals.copy(keys = totals.keys + 1,
+            deletions = totals.deletions + if (deletion) 1 else 0,
+            classifiedKeys = totals.classifiedKeys + if (composing != null) 1 else 0,
+            composingKeys = totals.composingKeys + if (composing == true) 1 else 0,
+            composingDeletions = totals.composingDeletions + if (deletion && composing == true) 1 else 0,
+            postCommitDeletions = totals.nonComposingDeletions + if (deletion && composing == false) 1 else 0)
     }
     fun heat(label: String) { if (label in heat || heat.size < StatsLimits.MAX_KEYS) increment(heat, label) }
     fun commit(characters: Int, codeLength: Int, text: String?) {
@@ -104,19 +114,30 @@ internal fun combineTotals(values: Iterable<StatsTotals>): StatsTotals {
     var result = StatsTotals()
     values.forEach { next ->
         val peak = if (next.peakCpm > result.peakCpm) next else result
+        val keys = StatsLimits.sum(result.keys, next.keys)
+        val deletions = StatsLimits.sum(result.deletions, next.deletions)
+        // Preserve both saturated totals. Reserve space for deletions in each partition before
+        // fitting the remaining keys; independent saturation can leave more deletions than keys.
+        val composingDeletes = StatsLimits.sum(result.composingDeletions, next.composingDeletions)
+        val nonComposingDeletes = minOf(StatsLimits.sum(result.nonComposingDeletions, next.nonComposingDeletions),
+            deletions - composingDeletes)
+        val unknownDeletes = deletions - composingDeletes - nonComposingDeletes
+        val classified = minOf(StatsLimits.sum(result.classifiedKeys, next.classifiedKeys), keys - unknownDeletes)
+        val composing = minOf(StatsLimits.sum(result.composingKeys, next.composingKeys), classified - nonComposingDeletes)
         result = StatsTotals(StatsLimits.sum(result.characters, next.characters), StatsLimits.sum(result.commits, next.commits),
-            StatsLimits.sum(result.keys, next.keys), StatsLimits.sum(result.deletions, next.deletions),
+            keys, deletions,
             StatsLimits.sum(result.totalCodeLength, next.totalCodeLength), StatsLimits.sum(result.activeMillis, next.activeMillis),
-            StatsLimits.sum(result.speedCharacters, next.speedCharacters), peak.peakCpm, peak.peakKps, peak.peakCodeLength)
+            StatsLimits.sum(result.speedCharacters, next.speedCharacters), peak.peakCpm, peak.peakKps, peak.peakCodeLength,
+            classified, composing, composingDeletes, nonComposingDeletes)
     }
     return result
 }
 
 @Serializable
-internal data class StatsArchive(val format: String = "zhongzhou-input-statistics", val version: Int = 1,
+internal data class StatsArchive(val format: String = "zhongzhou-input-statistics", val version: Int = 2,
     val schemas: List<StatsSchema>, val buckets: List<StatsBucket>, val layouts: Map<String, StatsLayout> = emptyMap()) {
     fun validate() {
-        require(format == "zhongzhou-input-statistics" && version == 1) { "Unsupported input statistics format" }
+        require(format == "zhongzhou-input-statistics" && version in 1..2) { "Unsupported input statistics format" }
         require(schemas.size <= StatsLimits.MAX_SCHEMAS && schemas.map { it.id }.distinct().size == schemas.size)
         schemas.forEach { require(StatsLimits.schema(it.id) && it.name.length <= 128 && it.careerCharacters >= 0) }
         val ids = schemas.map { it.id }.toSet()
@@ -126,6 +147,15 @@ internal data class StatsArchive(val format: String = "zhongzhou-input-statistic
             val t = bucket.totals
             require(listOf(t.characters, t.commits, t.keys, t.deletions, t.totalCodeLength, t.activeMillis, t.speedCharacters).all { it >= 0 })
             require(t.deletions <= t.keys && t.speedCharacters <= t.characters)
+            require(listOf(t.classifiedKeys, t.composingKeys, t.composingDeletions, t.nonComposingDeletions).all { it >= 0 })
+            require(t.classifiedKeys <= t.keys && t.composingKeys <= t.classifiedKeys)
+            require(t.composingDeletions <= t.composingKeys && t.composingDeletions <= t.deletions)
+            require(t.nonComposingDeletions <= t.deletions - t.composingDeletions)
+            require(t.nonComposingDeletions <= t.classifiedKeys - t.composingKeys)
+            require(t.deletions - t.composingDeletions - t.nonComposingDeletions <= t.keys - t.classifiedKeys)
+            // Version 1 did not observe composition attribution. Do not manufacture history.
+            if (version == 1) require(t.classifiedKeys == 0L && t.composingKeys == 0L &&
+                t.composingDeletions == 0L && t.nonComposingDeletions == 0L)
             require(listOf(t.peakCpm, t.peakKps, t.peakCodeLength).all { it.isFinite() && it >= 0 })
             require(bucket.codeLengths.size <= StatsLimits.MAX_CODE_LENGTH + 1 && bucket.codeLengths.keys.all { it in 0..StatsLimits.MAX_CODE_LENGTH })
             require(bucket.wordLengths.size <= StatsLimits.MAX_COMMIT_UNITS && bucket.wordLengths.keys.all { it in 1..StatsLimits.MAX_COMMIT_UNITS })

@@ -59,14 +59,23 @@ data class StatsRange(val fromDay: String? = null, val untilDay: String? = null)
 data class StatsTotals(val characters: Long = 0, val commits: Long = 0, val keys: Long = 0,
     val deletions: Long = 0, val totalCodeLength: Long = 0, val activeMillis: Long = 0,
     val speedCharacters: Long = 0, val peakCpm: Double = 0.0, val peakKps: Double = 0.0,
-    val peakCodeLength: Double = 0.0) {
+    val peakCodeLength: Double = 0.0,
+    /** Keys observed with correction classification; older records intentionally default to zero. */
+    val classifiedKeys: Long = 0, val composingKeys: Long = 0,
+    val composingDeletions: Long = 0, val postCommitDeletions: Long = 0) {
     val averageCpm: Double get() = if (activeMillis > 0) speedCharacters * 60_000.0 / activeMillis else 0.0
     val averageCodeLength: Double get() = if (characters > 0) totalCodeLength.toDouble() / characters else 0.0
     val deletionRatio: Double get() = if (keys > 0) deletions.toDouble() / keys else 0.0
+    /** A key-operation ratio, not text accuracy. No denominator means no measured rate. */
+    val correctionRatio: Double? get() = if (composingKeys > 0) composingDeletions.toDouble() / composingKeys else null
+    val unclassifiedDeletions: Long get() = (deletions - composingDeletions - postCommitDeletions).coerceAtLeast(0)
+    val unclassifiedKeys: Long get() = (keys - classifiedKeys).coerceAtLeast(0)
 }
 
 @Serializable data class StatsSchema(val id: String, val name: String, val careerCharacters: Long = 0)
 @Serializable data class StatsDay(val day: String, val totals: StatsTotals)
+/** The same day buckets before combining schemes, used for correctly weighted correction trends. */
+data class StatsSchemaDay(val schemaId: String, val day: String, val totals: StatsTotals)
 /**
  * One keycap of the keyboard snapshot.
  *
@@ -80,4 +89,5 @@ data class StatsTotals(val characters: Long = 0, val commits: Long = 0, val keys
 data class StatsSnapshot(val range: StatsRange, val schemaId: String?, val schemas: List<StatsSchema>,
     val totals: StatsTotals, val daily: List<StatsDay>, val codeLengths: Map<Int, Long>,
     val wordLengths: Map<Int, Long>, val keyHeatmap: Map<String, Long>, val words: Map<String, Long>,
-    val careerCharacters: Long = 0, val layout: StatsLayout? = null, val recordingEpoch: Long = 0)
+    val careerCharacters: Long = 0, val layout: StatsLayout? = null, val recordingEpoch: Long = 0,
+    val schemaDaily: List<StatsSchemaDay> = emptyList())

@@ -12,8 +12,8 @@ import kotlinx.coroutines.withTimeout
 
 /** Source size, JS heap, host buffers and transport messages have independent budgets. */
 internal object JsVoiceRuntime {
-    const val MEMORY_BYTES = 32L * 1024 * 1024
-    const val INITIALIZATION_MS = 2_000L
+    const val MEMORY_BYTES = 16L * 1024 * 1024
+    const val INITIALIZATION_MS = 1_500L
     const val APP_CALLBACK_MS = 180_000L
     const val APP_CONTINUOUS_JS_MS = 1_500L
     const val BINARY_BYTES = 4 * 1024 * 1024

@@ -2,10 +2,10 @@
   "version": 1,
   "skill": "zhongzhou-goose-layout",
   "files": {
-    "SKILL.md": "958ebf6c832c80f999fb518b9cb336603537f855d2977d5cdbc9ad9e0368b008",
+    "SKILL.md": "5ee3a80e1e01a46039045c68d46c67833c0ea91fea7f4ecc387dd48d34e582f9",
     "references/actions.md": "f1898e75e37f134afda38e58e3d8ca149c8ea16eff19e59ec754a8eed9e42d87",
-    "references/configuration.md": "68ddfa4ce3984bbe25ca11f32f158d233ae8ffbf1ab53f2e0d5dd569e13310b0",
-    "references/format.md": "8f3e7c301efaf60cc4465d1ddfdbf79132b2db299b8f907077a3431d90b7e26d",
+    "references/configuration.md": "ac12f5feec578dd669630afe2723d58076f3d9f511e006f49bc5046da005f9ee",
+    "references/format.md": "ba9a610e811636c92ca6fef5a4960bde4421ab393d9ad953c7dbdc4a288c247d",
     "references/keys.md": "b8d1c0638d3c08114ea473e64f4935a3338aa5dbd48da8eb59b40cf12e904e8e",
     "references/sources.md": "d12ddb8695cba1d6bec8bcf978266f8b7968f0d3c5fd2910032d8254241b21a5",
     "references/special-layouts.md": "4c856c9837be703dcaa30dc7596595bc942a27f8ea4cbb3083b4f4fc2f03ed9d",

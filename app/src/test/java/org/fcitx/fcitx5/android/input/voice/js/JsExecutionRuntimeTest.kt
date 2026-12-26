@@ -22,7 +22,7 @@ class JsExecutionRuntimeTest {
     @Test fun initializationAndAsyncWallBudgetsStayIndependent() {
         val js = JsVoiceRuntime.create()
         try {
-            assertEquals(2_000L, js.evaluationTimeoutMillis)
+            assertEquals(JsVoiceRuntime.INITIALIZATION_MS, js.evaluationTimeoutMillis)
             assertEquals(1_500L, JsVoiceRuntime.APP_CONTINUOUS_JS_MS)
             JsVoiceRuntime.prepareAppCallbacks(js)
             assertEquals(180_000L, js.evaluationTimeoutMillis)

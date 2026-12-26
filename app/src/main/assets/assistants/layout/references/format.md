@@ -104,6 +104,8 @@ Rows    := [ [ Key, Key, ... ], ... ]
 
 `pin_last_key:true` 只在 left/right 启用 T9。T9 的符号列表和引擎音节共用上部滚动区，底部按 `t9.keys` 顺序显示独立功能键。普通 `aux_bar.keys` 继续独立保存，启用 T9 不会迁移它们；关闭 T9 后恢复普通辅助栏路径。top/bottom/above_preedit 继续使用普通辅助键，保留的 T9 字段在这些位置不启用。([P13](<sources.md#p13>))
 
+应用内布局助手可写同一 owner 的 `position`、`size_percent`、`tab_visible_count`、`pin_last_key`（`set_aux_bar`）与普通 `aux_bar.keys`（`set_aux_keys`、`insert_aux_key`、`delete_aux_key`），不能写 `t9` 的符号、颜色与功能键；它不会从普通 `auxKeys` 推断或迁移 T9 内容。没有配置的 owner 需先建配置再改键，否则键不会保存。详见[助手范围](<configuration.md#assistant-scope>)。
+
 | t9 内字段 | 规范值与行为 |
 | --- | --- |
 | symbols | 字符串数组，每项一个完整符号，可多字符、可重复；读取时 trim 并去空项；缺省使用内置符号，显式 `[]` 保持空列表 |

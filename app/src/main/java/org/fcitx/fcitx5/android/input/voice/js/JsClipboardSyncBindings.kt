@@ -443,8 +443,10 @@ internal class JsClipboardSyncBindings(private val access: JsClipboardSyncBindin
     private fun backgroundEvery(value: String): String {
         before(JS_CLIPBOARD_SYNC_BACKGROUND_PERMISSION, "background")
         val milliseconds = value.toLongOrNull() ?: throw IllegalArgumentException("Invalid interval")
-        require(milliseconds in MIN_INTERVAL_MS..MAX_INTERVAL_MS) { "Interval exceeds its limit" }
-        val handle = access.background?.every(milliseconds) ?: unavailable("Background adapter")
+        // The reference host clamps the interval into its supported range instead of rejecting,
+        // so an out-of-range script value still schedules rather than failing the sync round.
+        val clamped = milliseconds.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+        val handle = access.background?.every(clamped) ?: unavailable("Background adapter")
         requireResourceId(handle)
         ensureSourceCurrent(); access.ensureCurrent()
         return handle

@@ -47,6 +47,27 @@ class StatsDataTest {
         assertEquals(Long.MAX_VALUE, bucket.words["中"])
     }
 
+    @Test fun saturatedKeysAndDeletionPartitionsStillRoundTrip() {
+        val max = Long.MAX_VALUE
+        val bucket = StatsBucket("2026-11-07", "wx", StatsTotals(keys = max - 1, deletions = max - 1,
+            classifiedKeys = max - 1, composingKeys = max - 1, composingDeletions = max - 1))
+        bucket.key(true, false)
+        val full = bucket.totals
+        assertEquals(max, full.keys)
+        assertEquals(1L, full.nonComposingDeletions)
+        for (state in listOf(true, false, null)) bucket.key(true, state)
+        assertEquals(full, bucket.totals)
+        val unknown = StatsTotals(keys = max, deletions = max)
+        val composing = StatsTotals(keys = max, classifiedKeys = max, composingKeys = max)
+        for (totals in listOf(full, combineTotals(listOf(full, full)), combineTotals(listOf(composing, unknown)),
+            combineTotals(listOf(composing, full)))) {
+            assertEquals(max, totals.keys)
+            assertEquals(max, totals.deletions)
+            val archive = StatsArchive(schemas = listOf(StatsSchema("wx", "万象")), buckets = listOf(bucket.copy(totals = totals)))
+            assertEquals(archive, StatsArchive.decode(StatsArchive.json.encodeToString(archive)))
+        }
+    }
+
     @Test fun wordAndHeatMapsRespectTheirCapacityLimits() {
         val bucket = StatsBucket("2026-11-07", "wanxiang")
         repeat(600) { index -> bucket.commit(1, 2, (0x4e00 + index).toChar().toString()); bucket.heat("K$index") }

@@ -52,10 +52,10 @@ internal data class JsVoicePluginMeta(
         const val DEFAULT_SAMPLE_RATE = 16000
 
         /**
-         * 本宿主的插件源码上限（256 KiB）。这既是 QuickJS 求值预算，也是「用户导入一个文件」的
+         * 本宿主的插件源码上限（2 MiB）。这既是 QuickJS 求值预算，也是「用户导入一个文件」的
          * 合理体积上限——超过它更可能是选错了文件（APK、压缩包），早点拒绝比求值崩掉好解释。
          */
-        const val MAX_SCRIPT_BYTES = 256 * 1024
+        const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024
 
         /** 域名归一化后可接受的形状：允许 IP 与单段主机名（自建服务常是 http://192.168.x.x:port）。 */
         private val HOST_PATTERN = Regex("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$")

@@ -397,19 +397,52 @@ internal object JsApps {
                 engine.hostAsyncFunction("__n_appEditor") { args -> withContext(Dispatchers.Main.immediate) {
                     requireNotNull(editor).call(args.getOrNull(0).toString(), args.getOrNull(1).toString())
                 } }
+                val clipboardManager = service.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val mediaTarget = JsClipboardSyncMediaPublish.production(service, clipboardManager)
+                val requireClipboardWriteCurrent = {
+                    synchronized(this@Session) {
+                        requirePermission(JS_APP_CLIPBOARD_WRITE_PERMISSION)
+                        ensureCurrent()
+                        check(activeSession === this@Session) { "App session ended" }
+                    }
+                }
+                val appMediaTarget = object : JsClipboardSyncMediaPublish.Target {
+                    override suspend fun stage(bytes: ByteArray, displayName: String, mimeType: String): String {
+                        requireClipboardWriteCurrent()
+                        return mediaTarget.stage(bytes, displayName, mimeType).also { requireClipboardWriteCurrent() }
+                    }
+                    override suspend fun recordInHistory(uri: String, mimeType: String, local: Boolean, sensitive: Boolean): String? {
+                        requireClipboardWriteCurrent()
+                        return mediaTarget.recordInHistory(uri, mimeType, local, sensitive).also { requireClipboardWriteCurrent() }
+                    }
+                    override suspend fun setPrimaryClip(uri: String, title: String, sensitive: Boolean) {
+                        withContext(Dispatchers.Main.immediate) {
+                            requireClipboardWriteCurrent()
+                            mediaTarget.setPrimaryClip(uri, title, sensitive)
+                        }
+                    }
+                }
                 val clipboardWriter = JsAppClipboardWriter(
                     sessionLock = this,
                     requirePermission = ::requirePermission,
                     ensureCurrent = ::ensureCurrent,
                     isCurrentSession = { activeSession === this@Session },
-                    writePrimaryClip = { clip ->
-                        (service.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                            .setPrimaryClip(clip)
+                    writePrimaryClip = { clip -> clipboardManager.setPrimaryClip(clip) },
+                    publishMediaImpl = { bytes, mimeType, displayName ->
+                        JsClipboardSyncMediaPublish.publish(appMediaTarget, bytes, mimeType, displayName, sensitive = true)
                     },
                 )
                 engine.hostAsyncFunction("__n_appClipboardWrite") { args ->
                     val text = args.getOrNull(0)?.toString().orEmpty()
                     withContext(Dispatchers.Main.immediate) { clipboardWriter.publishText(text) }
+                    null
+                }
+                engine.hostAsyncFunction("__n_appClipboardMedia") { args ->
+                    requireClipboardWriteCurrent()
+                    val bytes = appBase64Decode(appText(args, 0), JsClipboardSyncMediaPublish.MAX_BYTES)
+                    val mimeType = args.getOrNull(1)?.toString()
+                    val displayName = args.getOrNull(2)?.toString()
+                    withContext(Dispatchers.Main.immediate) { clipboardWriter.publishMedia(bytes, mimeType, displayName) }
                     null
                 }
                 engine.hostFunction("__n_appCredentials") {
@@ -456,6 +489,19 @@ internal object JsApps {
                 engine.hostFunction("__n_appLanClose") { args -> appLanClose(appText(args, 0)) }
                 engine.hostFunction("__n_appBackgroundWake") { appBackgroundWake() }
                 engine.hostFunction("__n_appCryptoHash") { args -> appCryptoHash(appText(args, 0), appText(args, 1)) }
+                engine.hostFunction("__n_appCryptoSecret") { args ->
+                    appCryptoSecret(
+                        operation = appText(args, 0),
+                        secretField = appText(args, 1),
+                        saltBase64 = appText(args, 2),
+                        // foxy falls back to 100000 rounds and 256 bits for anything that is
+                        // not a number; out-of-range numbers are then clamped in the derivation.
+                        rounds = appText(args, 3).toIntOrNull() ?: 100_000,
+                        keyLengthBits = appText(args, 4).toIntOrNull() ?: 256,
+                        username = appText(args, 5),
+                        saltText = appText(args, 6),
+                    )
+                }
                 engine.hostFunction("__n_appHttpStream") { args ->
                     requirePermission("network.request")
                     streams.start(Json.parseToJsonElement(args[0].toString()).jsonObject)
@@ -860,6 +906,41 @@ internal object JsApps {
                 "sha256base64" -> JsClipboardSyncCrypto.sha256Base64(text)
                 else -> throw IllegalArgumentException("Unsupported hash")
             }
+        }
+
+        private fun appCryptoSecret(
+            operation: String,
+            secretField: String,
+            saltBase64: String,
+            rounds: Int,
+            keyLengthBits: Int,
+            username: String,
+            saltText: String,
+        ): String {
+            requirePermission("credentials.list")
+            ensureCurrent()
+            check(activeSession === this@Session) { "App session ended" }
+            check(fields.any { it.key == secretField && it.isSecret }) { "Secret field is not declared" }
+            val secretFor: (String) -> String? = { field ->
+                ensureCurrent()
+                check(activeSession === this@Session) { "App session ended" }
+                check(field == secretField && fields.any { it.key == field && it.isSecret }) { "Secret field is not declared" }
+                JsVoiceSettingsStore.secret(spec.id, field).also {
+                    ensureCurrent()
+                    check(activeSession === this@Session) { "App session ended" }
+                }
+            }
+            val result = when (operation.trim().lowercase(java.util.Locale.ROOT)) {
+                "sha3_512secret" -> JsClipboardSyncCrypto.sha3_512Secret(secretField, secretFor)
+                "derivepbkdf2" -> JsClipboardSyncCrypto.derivePbkdf2(
+                    secretField, saltBase64, rounds, keyLengthBits, username, saltText, secretFor
+                )
+                else -> throw IllegalArgumentException("Unsupported secret crypto")
+            }
+            requirePermission("credentials.list")
+            ensureCurrent()
+            check(activeSession === this@Session) { "App session ended" }
+            return result
         }
 
         private fun appBase64Decode(value: String, maxBytes: Int): ByteArray {

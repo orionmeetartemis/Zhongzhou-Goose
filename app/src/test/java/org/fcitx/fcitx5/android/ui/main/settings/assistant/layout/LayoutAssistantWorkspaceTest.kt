@@ -585,6 +585,40 @@ class LayoutAssistantWorkspaceTest {
         assertTrue(runCatching { proposal.apply() }.isFailure)
     }
 
+    @Test fun auxBarEditsReviewTheConfiguredBarAndItsKeys() = runWorkspaceTest {
+        val initial = initial()
+        val bar = AuxBarConfig(AuxBarPosition.Top, 15f)
+        val document = initial.document.copy(
+            heights = mapOf("other" to 40), landscapeHeights = mapOf("other" to 30),
+            auxConfigs = mapOf("rime" to bar))
+        var current = initial.copy(document = document)
+        var preview: LayoutDocument? = null
+        val workspace = newWorkspace(context, { true }, { current }, { _, next -> preview = next; View(context) }, { _, _ -> fail("Review must not apply") })
+        val patch = Json.parseToJsonElement("""{"message":"keys","operations":[{"type":"set_aux_keys","keys":[{"type":"SpaceKey","displayText":"aux"}]},{"type":"set_aux_bar","sizePercent":22}]}""").jsonObject
+        val proposal = workspace.propose(patch, workspace.capture())!!
+        val changes = changedJsonLines(proposal.diff)
+        assertTrue(changes.any { it.startsWith('+') && it.contains("\"auxKeys\": [") })
+        assertTrue(changes.any { it.startsWith('+') && it.contains("\"sizePercent\": 22.0") })
+        assertTrue(proposal.diff.contains("\"auxConfig\": {"))
+        assertEquals("aux", preview!!.auxKeys.getValue("rime")[0]["displayText"])
+        assertEquals(22f, preview!!.auxConfigs.getValue("rime")!!.sizePercent)
+        assertEquals(40, preview!!.heights["other"])
+        assertEquals(bar, current.document.auxConfigs.getValue("rime"))
+        assertTrue(current.document.auxKeys.isEmpty())
+    }
+
+    @Test fun auxBarContextExposesTheEditableBarAndLocalFingerprintTracksItsKeys() = runWorkspaceTest {
+        val bar = AuxBarConfig(AuxBarPosition.Left, 18f, pinLastKey = true)
+        val key = mapOf<String, Any?>("type" to "SpaceKey", "displayText" to "aux")
+        val document = initial().document.copy(auxConfigs = mapOf("rime" to bar), auxKeys = mapOf("rime" to listOf(key)))
+        val state = initial().copy(document = document)
+        val metadata = state.context().getValue("metadata").jsonObject
+        assertEquals("rime", metadata.getValue("auxOwner").jsonPrimitive.content)
+        assertEquals(18f, metadata.getValue("auxConfig").jsonObject.getValue("sizePercent").jsonPrimitive.float)
+        assertEquals(1, metadata.getValue("auxKeys").jsonArray.size)
+        assertNotEquals(state.fingerprint(), state.copy(document = document.copy(auxKeys = emptyMap())).fingerprint())
+    }
+
     @Test fun bundledGrammarAlwaysIncludesTheSkillAndReadRequestsCannotTraverseTheFilesystem() = runWorkspaceTest {
         val workspace = newWorkspace(context, { true }, { initial() }, { _, _ -> View(context) }, { _, _ -> fail("No apply") })
         val prompt = workspace.systemPrompt()

@@ -272,9 +272,7 @@ Java_org_fcitx_directrime_Native_selectBuiltin(JNIEnv* env, jobject) {
     try {
         if (engineStarted) throw std::logic_error("请先停止当前 Rime 引擎再切换");
         direct_rime::selectBuiltinEngine();
-#ifdef RIME_EVO_CODE_CHOICES
         return direct_rime::evoExtensions(direct_rime::selectedRimeApi());
-#endif
     } catch (const std::exception& e) { error(env, e); }
     return JNI_FALSE;
 }

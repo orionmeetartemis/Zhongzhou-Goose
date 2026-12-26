@@ -4,6 +4,9 @@ package org.fcitx.fcitx5.android.ui.main.settings.assistant.layout
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.core.KeyCodec
 import org.fcitx.fcitx5.android.input.editing.TextEditingLayoutLoader
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
+import org.fcitx.fcitx5.android.input.keyboard.CandidateFilterMode
 import org.fcitx.fcitx5.android.input.editing.TextEditingLayoutResolver
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
 import org.fcitx.fcitx5.android.input.voice.js.JsAppButtonBinding
@@ -23,6 +26,8 @@ internal object LayoutAssistantPatch {
     private val gridFields = setOf("column", "columnSpan", "rowSpan")
     private val dualSwipe = setOf("MacroKey", "StickyModifierKey", "CapsKey", "LayoutSwitchKey", "SymbolKey", "ReturnKey", "BackspaceKey")
     private val appIds = setOf("undo", "redo", "cursor_move", "floating_toggle", "split_keyboard", "clipboard", "voice_input", "theme_toggle", "random_theme", "language_switch", "theme", "icon_theme", "input_method_options", "switch_input_method", "rime_schema_menu", "reload_config", "virtual_keyboard", "one_handed_keyboard", "edit_text_keyboard_layout", "text_keyboard_layout_file_select", "text_keyboard_layout_profiles", "ai_assistant", "js_tools", "browse_user_data_dir", "settings_global_options", "settings_input_methods", "settings_candidates_window", "settings_clipboard", "settings_symbol", "settings_input_stats", "settings_js_plugins", "settings_scheme_updates", "settings_data_backup", "settings_advanced", "settings_developer", "settings_about", "settings_license", "edit_fontset", "more")
+    private const val MAX_AUX_KEYS = 64
+    private const val DEFAULT_AUX_SIZE_PERCENT = 15f
     private val modifierNames = setOf("Ctrl_L", "Ctrl_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R", "Meta_L", "Meta_R", "Super_L", "Super_R", "Hyper_L", "Hyper_R", "Mode_switch", "ISO_Level3_Shift", "ISO_Level5_Shift")
 
     fun apply(base: LayoutDocument, entryKey: String, operations: JsonArray, isTextEditingLayout: Boolean = defaultTextEditingEntry(entryKey), jsAppActionIds: Set<String> = emptySet(), menus: () -> LayoutMenuTargets = { LayoutMenuTargets() }): Result {
@@ -33,6 +38,9 @@ internal object LayoutAssistantPatch {
         val editing = isTextEditingLayout || rows.flatten().any { key -> gridFields.any { it in key } }
         val heights = base.heights.toMutableMap()
         val landscape = base.landscapeHeights.toMutableMap()
+        val auxConfigs = base.auxConfigs.toMutableMap()
+        val auxKeys = base.auxKeys.mapValues { (_, keys) -> keys.map { copyMap(it) }.toMutableList() }.toMutableMap()
+        val touchedAux = mutableSetOf<String>()
         val changes = mutableListOf<String>()
         operations.forEachIndexed { index, element ->
             val op = element as? JsonObject ?: error("Operation "+index+" must be an object")
@@ -140,11 +148,82 @@ internal object LayoutAssistantPatch {
                     else destination[owner] = integer(value, "value").also { require(it in 10..90) { "Height must be 10–90" } }
                     changes += "set_height: "+owner+" / "+string(op["orientation"], "orientation")+" = "+value
                 }
+                "set_aux_bar" -> {
+                    allowed("position", "sizePercent", "tabVisibleCount", "pinLastKey", "clear")
+                    val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
+                    if (op["clear"] == JsonPrimitive(true)) {
+                        require(op.keys.none { it != "type" && it != "clear" }) { "clear cannot be combined with other fields" }
+                        if (owner == LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)) auxConfigs.remove(owner)
+                        else auxConfigs[owner] = null
+                        auxKeys.remove(owner)
+                        touchedAux += owner
+                        changes += "set_aux_bar: "+owner+" — cleared"
+                    } else {
+                        require(op.containsKey("position") || op.containsKey("sizePercent") || op.containsKey("tabVisibleCount") || op.containsKey("pinLastKey")) { "set_aux_bar needs a field or clear" }
+                        val current = auxConfigs[owner]
+                        val position = if (op.containsKey("position")) auxPosition(op["position"]) else current?.position ?: AuxBarPosition.Top
+                        val sizePercent = if (op.containsKey("sizePercent")) auxSizePercent(op["sizePercent"], position) else current?.sizePercent ?: DEFAULT_AUX_SIZE_PERCENT
+                        val tabVisibleCount = if (op.containsKey("tabVisibleCount")) auxTabVisibleCount(op["tabVisibleCount"]) else current?.tabVisibleCount ?: AuxBarConfig.DEFAULT_TAB_VISIBLE_COUNT
+                        val pinLastKey = if (op.containsKey("pinLastKey")) boolean(op["pinLastKey"], "pinLastKey") else current?.pinLastKey ?: false
+                        val next = AuxBarConfig(
+                            position = position,
+                            sizePercent = sizePercent,
+                            tabVisibleCount = tabVisibleCount,
+                            pinLastKey = pinLastKey,
+                            filterMode = current?.filterMode ?: CandidateFilterMode.PINYIN,
+                            t9 = current?.t9?.immutableCopy(),
+                            codeChoiceFullWidthBottomRow = current?.codeChoiceFullWidthBottomRow,
+                            fixedSymbols = current?.fixedSymbols?.toList()
+                        )
+                        require(!next.pinLastKey || next.position == AuxBarPosition.Left || next.position == AuxBarPosition.Right) { "T9 needs the auxiliary bar on the left or right" }
+                        auxConfigs[owner] = next
+                        touchedAux += owner
+                        changes += "set_aux_bar: "+owner+" — "+describeAux(next)
+                    }
+                }
+                "set_aux_keys" -> {
+                    allowed("keys")
+                    val owner = requireAuxOwner(auxConfigs, entryKey)
+                    val supplied = op["keys"] as? JsonArray ?: error("keys must be an array")
+                    require(supplied.size in 1..MAX_AUX_KEYS) { "The auxiliary bar needs 1–"+MAX_AUX_KEYS+" keys" }
+                    val previous = auxKeys[owner].orEmpty()
+                    auxKeys[owner] = supplied.mapIndexed { index, element ->
+                        newKey(element, previous.getOrNull(index), base, entryKey, false, jsAppActionIds, menus)
+                    }.toMutableList()
+                    touchedAux += owner
+                    changes += "set_aux_keys: "+owner+" — "+supplied.size+" keys"
+                }
+                "insert_aux_key" -> {
+                    allowed("index", "key")
+                    val owner = requireAuxOwner(auxConfigs, entryKey)
+                    val keys = auxKeys.getOrPut(owner) { mutableListOf() }
+                    require(keys.size < MAX_AUX_KEYS) { "The auxiliary bar supports at most "+MAX_AUX_KEYS+" keys" }
+                    val index = integer(op["index"], "index").also {
+                        require(it in 0..keys.size) { "Auxiliary key index is outside the bar" }
+                    }
+                    keys.add(index, newKey(op["key"], keys.getOrNull(index), base, entryKey, false, jsAppActionIds, menus))
+                    touchedAux += owner
+                    changes += "insert_aux_key: "+owner+" — "+index
+                }
+                "delete_aux_key" -> {
+                    allowed("index")
+                    val owner = requireAuxOwner(auxConfigs, entryKey)
+                    val keys = auxKeys[owner]?.takeIf { it.isNotEmpty() } ?: error("The auxiliary bar has no keys for this entry")
+                    require(keys.size > 1) { "The auxiliary bar cannot be left without keys; clear it instead" }
+                    val index = integer(op["index"], "index").also {
+                        require(it in 0..keys.lastIndex) { "Auxiliary key index is outside the bar" }
+                    }
+                    keys.removeAt(index)
+                    auxKeys[owner] = keys
+                    touchedAux += owner
+                    changes += "delete_aux_key: "+owner+" — "+index
+                }
                 else -> error("Unknown layout operation: "+type)
             }
             require(rows.isNotEmpty() && rows.all { it.isNotEmpty() }) { "The result cannot have empty rows" }
             require(rows.all { row -> row.drop(1).none { it["splitRowDisabled"] == true } }) { "splitRowDisabled belongs on the first key" }
             require(rows.size <= 64 && rows.all { it.size <= 64 } && rows.sumOf { it.size } <= 1024) { "Layout exceeds the size limit" }
+            require(touchedAux.all { auxKeys[it].let { keys -> keys == null || keys.size in 1..MAX_AUX_KEYS } }) { "The auxiliary bar supports 1–"+MAX_AUX_KEYS+" keys" }
         }
         require(rows.isNotEmpty() && rows.all { it.isNotEmpty() }) { "The result cannot have empty rows" }
         require(toJson(rows).toString().length <= 256 * 1024) { "The target entry exceeds the context size limit" }
@@ -154,7 +233,8 @@ internal object LayoutAssistantPatch {
             val parsed = TextEditingLayoutLoader.fromRows(rows)
             require(parsed != null && parsed.rows.map { it.size } == rows.map { it.size }) { "Invalid text-editing keys or overlapping/out-of-bounds grid cells" }
         }
-        return Result(base.copy(entries = base.entries + (entryKey to rows), heights = heights, landscapeHeights = landscape), changes)
+        require(toJson(auxKeys.filterKeys { it in touchedAux }).toString().length <= 256 * 1024) { "The auxiliary bar exceeds the context size limit" }
+        return Result(base.copy(entries = base.entries + (entryKey to rows), heights = heights, landscapeHeights = landscape, auxConfigs = auxConfigs, auxKeys = auxKeys), changes)
     }
 
     private fun newKey(value: JsonElement?, old: Map<String, Any?>?, base: LayoutDocument, entry: String, editing: Boolean, jsAppActionIds: Set<String>, menus: () -> LayoutMenuTargets): MutableMap<String, Any?> {
@@ -328,6 +408,38 @@ internal object LayoutAssistantPatch {
             else -> error("Unknown KeyRef field")
         }
     }
+
+    private fun requireAuxOwner(configs: Map<String, AuxBarConfig?>, entryKey: String): String {
+        val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
+        require(configs[owner] != null) { "Configure the auxiliary bar before editing its keys" }
+        return owner
+    }
+
+    private fun auxPosition(value: JsonElement?): AuxBarPosition = when (val name = string(value, "position")) {
+        "top" -> AuxBarPosition.Top
+        "bottom" -> AuxBarPosition.Bottom
+        "left" -> AuxBarPosition.Left
+        "right" -> AuxBarPosition.Right
+        "above_preedit" -> AuxBarPosition.AbovePreedit
+        else -> error("Unknown auxiliary bar position: "+name)
+    }
+
+    private fun auxSizePercent(value: JsonElement?, position: AuxBarPosition): Float {
+        if (position == AuxBarPosition.AbovePreedit) return 0f
+        val size = (value as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull ?: error("sizePercent must be numeric")
+        require(size.isFinite()) { "sizePercent must be finite" }
+        return size.coerceIn(5f, 95f)
+    }
+
+    private fun auxTabVisibleCount(value: JsonElement?): Float {
+        val count = (value as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull ?: error("tabVisibleCount must be numeric")
+        require(count.isFinite()) { "tabVisibleCount must be finite" }
+        return AuxBarConfig.normalizeTabVisibleCount(count)
+    }
+
+    private fun describeAux(config: AuxBarConfig): String = config.position.name.lowercase()+" / "+config.sizePercent+"% / tabs "+config.tabVisibleCount+(if (config.pinLastKey) " / t9" else "")
+
+    private fun boolean(value: JsonElement?, name: String): Boolean = (value as? JsonPrimitive)?.booleanOrNull ?: error(name+" must be true or false")
 
     private fun number(value: Any?, name: String, min: Double, max: Double) {
         val n = (value as? Number)?.toDouble() ?: error(name+" must be numeric")

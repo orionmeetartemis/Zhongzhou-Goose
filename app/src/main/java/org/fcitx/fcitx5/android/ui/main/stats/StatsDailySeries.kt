@@ -31,3 +31,28 @@ internal object StatsDailySeries {
         return totals
     }
 }
+internal data class StatsCorrectionPoint(val day: String, val schemaId: String, val rate: Double?, val deletions: Long)
+internal data class StatsCalendarCell(val day: String?, val characters: Long, val today: Boolean = false)
+
+internal object StatsCorrectionSeries {
+    fun build(days: List<org.fcitx.fcitx5.android.data.stats.StatsSchemaDay>): List<StatsCorrectionPoint> = days
+        .groupBy { it.schemaId to it.day }.map { (key, rows) ->
+            val totals = org.fcitx.fcitx5.android.data.stats.combineTotals(rows.map { it.totals })
+            StatsCorrectionPoint(key.second, key.first, totals.correctionRatio, totals.composingDeletions)
+        }.sortedWith(compareBy<StatsCorrectionPoint> { it.day }.thenBy { it.schemaId })
+}
+
+internal object StatsCalendarSeries {
+    fun month(days: List<org.fcitx.fcitx5.android.data.stats.StatsDay>, year: Int, month: Int, today: String): List<StatsCalendarCell> {
+        val first = java.time.LocalDate.of(year, month, 1)
+        val start = first.minusDays((first.dayOfWeek.value - 1).toLong())
+        val end = first.withDayOfMonth(first.lengthOfMonth())
+        val count = ((end.toEpochDay() - start.toEpochDay() + 1 + 6) / 7) * 7
+        val values = days.associate { it.day to it.totals.characters }
+        return (0 until count.toInt()).map { offset -> start.plusDays(offset.toLong()).let { date ->
+            val key = date.toString()
+            if (date.monthValue != month) StatsCalendarCell(null, 0)
+            else StatsCalendarCell(key, values[key] ?: 0, key == today)
+        } }
+    }
+}

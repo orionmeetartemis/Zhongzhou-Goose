@@ -8,6 +8,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.graphics.drawable.GradientDrawable
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.view.Gravity
@@ -15,7 +16,9 @@ import android.content.res.ColorStateList
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.shape.ShapeAppearanceModel
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -36,6 +39,7 @@ import org.fcitx.fcitx5.android.utils.Locales
 import org.fcitx.fcitx5.android.utils.settingsColor
 import java.io.File
 import java.text.NumberFormat
+import java.time.YearMonth
 import java.util.UUID
 
 /** Independently implemented dashboard with shared Material colors and original input boundaries. */
@@ -48,6 +52,10 @@ class InputStatsActivity : SettingsUiActivity() {
     private var settingsExpanded: Boolean? = null
     private var data: StatsSnapshot? = null
     private var today: StatsSnapshot? = null
+    private var calendarMonth = YearMonth.now()
+    private var calendarDays: List<StatsDay> = emptyList()
+    private var trendPage = 0
+    private var trendPoints: List<StatsCorrectionPoint> = emptyList()
     private var loading: Job? = null
     private var actionBusy = false
     private val periodTitles = intArrayOf(R.string.stats_today,R.string.stats_week,R.string.stats_month,R.string.stats_year,R.string.stats_all)
@@ -81,6 +89,8 @@ class InputStatsActivity : SettingsUiActivity() {
         super.onCreate(savedInstanceState)
         period = savedInstanceState?.getInt("period",0)?.coerceIn(0,4) ?: 0
         schema = savedInstanceState?.getString("schema")
+        savedInstanceState?.getString("calendarMonth")?.let { calendarMonth = YearMonth.parse(it) }
+        trendPage = savedInstanceState?.getInt("trendPage") ?: 0
         if (savedInstanceState?.containsKey("settingsExpanded") == true) settingsExpanded=savedInstanceState.getBoolean("settingsExpanded")
         val toolbar = MaterialToolbar(this).apply { setTitle(R.string.stats_short_title); setNavigationIcon(R.drawable.ic_baseline_arrow_back_24) }
         content = column().apply { setPadding(dp(16),dp(12),dp(16),dp(24)) }
@@ -96,7 +106,10 @@ class InputStatsActivity : SettingsUiActivity() {
     }
     override fun onResume() { super.onResume(); if (::content.isInitialized) refresh() }
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("period",period); outState.putString("schema",schema); super.onSaveInstanceState(outState)
+        outState.putInt("period",period); outState.putString("schema",schema)
+        outState.putString("calendarMonth", calendarMonth.toString())
+        outState.putInt("trendPage", trendPage)
+        super.onSaveInstanceState(outState)
         settingsExpanded?.let { outState.putBoolean("settingsExpanded",it) }
     }
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -136,21 +149,35 @@ class InputStatsActivity : SettingsUiActivity() {
         return true
     }
     private fun range() = when (period) { 0 -> StatsRange.today(); 1 -> StatsRange.week(); 2 -> StatsRange.month(); 3 -> StatsRange.year(); else -> StatsRange.all() }
+
     private fun refresh() {
         loading?.cancel()
         loading=lifecycleScope.launch {
             try {
                 val expectedPeriod=period; var expectedSchema=schema
+                val month = calendarMonth
                 val selectedRange=range()
                 var next=store.snapshot(selectedRange,expectedSchema)
-                if (period!=expectedPeriod || schema!=expectedSchema) return@launch
+                if (period != expectedPeriod || schema != expectedSchema || month != calendarMonth) return@launch
                 if (expectedSchema!=null && next.schemas.none { it.id==expectedSchema }) {
                     schema=null; expectedSchema=null
                     next=store.snapshot(selectedRange,null)
                 }
                 val todayData=if (expectedPeriod==0) next else store.snapshot(StatsRange.today(),expectedSchema)
-                if (period!=expectedPeriod || schema!=expectedSchema) return@launch
-                data=next; today=todayData; render(next)
+                // The calendar follows the scheme, but browsing a month never changes report or clear scope.
+                val start = month.atDay(1).toString()
+                val days = if (selectedRange.contains(start) && selectedRange.contains(month.atEndOfMonth().toString())) {
+                    next.daily
+                } else {
+                    store.snapshot(StatsRange(start, month.plusMonths(1).atDay(1).toString()), expectedSchema).daily
+                }
+                val measured = withContext(Dispatchers.Default) {
+                    StatsCorrectionSeries.build(next.schemaDaily).filter { it.rate != null }
+                }
+                if (period != expectedPeriod || schema != expectedSchema || month != calendarMonth) return@launch
+                if (data != null && (data?.range != next.range || data?.schemaId != next.schemaId)) trendPage = 0
+                trendPoints = measured
+                data=next; today=todayData; calendarDays=days; render(next)
             } catch (error: CancellationException) { throw error } catch (error: Exception) { showError(error) }
             finally { invalidateOptionsMenu() }
         }
@@ -212,7 +239,13 @@ class InputStatsActivity : SettingsUiActivity() {
                 }
             },block())
         }
-        modules(s).take(8).forEach { content.addView(it,block()) }
+        modules(s).dropLast(1).forEachIndexed { index, module ->
+            content.addView(module,block())
+            if (index == 0) {
+                content.addView(calendarPanel(), block())
+                content.addView(correctionTrend(s), block())
+            }
+        }
         if (s.daily.size>1) content.addView(section(R.string.stats_trend,StatsChartView(this).apply {
             emptyText=getString(R.string.stats_empty); setDistribution(StatsDailySeries.build(s.daily,period))
         }),block())
@@ -227,9 +260,144 @@ class InputStatsActivity : SettingsUiActivity() {
         scroll.post { scroll.scrollTo(0,offset) }
         invalidateOptionsMenu()
     }
+    private fun correctionMetrics(totals: StatsTotals) = listOf(
+        R.string.stats_composing_correction_rate to (totals.correctionRatio?.let(::percent)
+            ?: getString(R.string.stats_correction_unmeasured)),
+        R.string.stats_composing_deletions to count(totals.composingDeletions),
+        R.string.stats_composing_keys to count(totals.composingKeys),
+        R.string.stats_post_commit_deletions to count(totals.postCommitDeletions)
+    )
+
+    private fun pager(label: String, previous: View, next: View) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        addView(previous)
+        addView(text(label, true).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(next)
+    }
+
+    private fun correctionTrend(s: StatsSnapshot): View {
+        val points = trendPoints
+        if (points.isEmpty()) return section(R.string.stats_correction_trend, text(R.string.stats_correction_trend_empty))
+        val panel = column()
+        val pageSize = 7
+        val pageCount = (points.size + pageSize - 1) / pageSize
+        trendPage = trendPage.coerceIn(0, pageCount - 1)
+        // Page zero is the most recent full window. Never build one view per historical bucket.
+        fun showPage() {
+            panel.removeAllViews()
+            panel.addView(text(R.string.stats_correction_trend_hint))
+            if (pageCount > 1) {
+                val previous = EditorUi.icon(this, R.drawable.ic_baseline_keyboard_arrow_left_24, R.string.stats_trend_previous) {
+                    trendPage++; showPage()
+                }.apply { isEnabled = trendPage < pageCount - 1 }
+                val next = EditorUi.icon(this, R.drawable.ic_baseline_keyboard_arrow_right_24, R.string.stats_trend_next) {
+                    trendPage--; showPage()
+                }.apply { isEnabled = trendPage > 0 }
+                panel.addView(pager(getString(R.string.stats_trend_page, pageCount - trendPage, pageCount), previous, next), gap())
+            }
+            val end = points.size - trendPage * pageSize
+            for (point in points.subList(maxOf(0, end - pageSize), end)) {
+                val rate = point.rate ?: continue
+                val name = s.schemas.firstOrNull { it.id == point.schemaId }?.name ?: point.schemaId
+                panel.addView(text(getString(R.string.stats_correction_trend_row, point.day, name, percent(rate),
+                    count(point.deletions))), gap(12))
+                panel.addView(LinearProgressIndicator(this).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    max = 1000
+                    trackThickness = dp(4)
+                    trackCornerRadius = dp(2)
+                    setIndicatorColor(settingsColor(androidx.appcompat.R.attr.colorPrimary))
+                    trackColor = settingsColor(com.google.android.material.R.attr.colorSurfaceContainerHighest)
+                    setProgressCompat((rate * max).toInt(), false)
+                }, gap(4))
+            }
+        }
+        showPage()
+        return section(R.string.stats_correction_trend, panel)
+    }
+
+    private fun calendarPanel(): View {
+        val month = calendarMonth
+        val cells = StatsCalendarSeries.month(calendarDays, month.year, month.monthValue,
+            StatsRange.day(System.currentTimeMillis()))
+        val maximum = cells.maxOf { it.characters }
+        val primary = settingsColor(androidx.appcompat.R.attr.colorPrimary)
+        val surface = settingsColor(com.google.android.material.R.attr.colorSurfaceContainer)
+        val onPrimary = settingsColor(com.google.android.material.R.attr.colorOnPrimary)
+        val onSurface = settingsColor(com.google.android.material.R.attr.colorOnSurface)
+        fun heat(fraction: Float) = if (fraction <= 0f) surface
+            else ColorUtils.blendARGB(surface, primary, .18f + .82f * fraction)
+        fun week() = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        fun slot() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) }
+        fun move(delta: Long) {
+            val target = month.plusMonths(delta)
+            if (target.year !in 1..9998 || actionBusy) return
+            calendarMonth = target
+            refresh()
+        }
+        val panel = column()
+        panel.addView(pager(getString(R.string.stats_calendar_month, month.year, month.monthValue),
+            EditorUi.icon(this, R.drawable.ic_baseline_keyboard_arrow_left_24, R.string.stats_calendar_previous) { move(-1) },
+            EditorUi.icon(this, R.drawable.ic_baseline_keyboard_arrow_right_24, R.string.stats_calendar_next) { move(1) }))
+        panel.addView(text(R.string.stats_calendar_hint), gap())
+        val header = week()
+        for (day in resources.getStringArray(R.array.stats_calendar_weekdays)) {
+            header.addView(text(day).apply { gravity = Gravity.CENTER }, slot())
+        }
+        panel.addView(header, gap(12))
+        for (days in cells.chunked(7)) {
+            val row = week()
+            for (cell in days) {
+                val date = cell.day
+                if (date == null) {
+                    row.addView(View(this), slot())
+                    continue
+                }
+                val shade = heat(cell.characters.toFloat() / maximum.coerceAtLeast(1))
+                val ink = if (ColorUtils.calculateContrast(onPrimary, shade) > ColorUtils.calculateContrast(onSurface, shade))
+                    onPrimary else onSurface
+                val marker = getString(R.string.stats_calendar_day_marker, date, count(cell.characters))
+                row.addView(StatsTypography.text(this, date.takeLast(2).toInt().toString(), StatsTypography.Role.BODY, ink).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(40)
+                    contentDescription = if (cell.today) getString(R.string.stats_calendar_today_marker, marker) else marker
+                    TooltipCompat.setTooltipText(this, contentDescription)
+                    background = GradientDrawable().apply {
+                        setColor(shade)
+                        cornerRadius = dp(8).toFloat()
+                        if (cell.today) setStroke(dp(2), ink)
+                    }
+                }, slot())
+            }
+            panel.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (maximum == 0L) {
+            panel.addView(text(R.string.stats_calendar_empty), gap())
+        } else {
+            val legend = week().apply { gravity = Gravity.CENTER_VERTICAL }
+            legend.addView(text(R.string.stats_calendar_legend_low))
+            for (step in 0..4) {
+                legend.addView(View(this).apply { setBackgroundColor(heat(step / 4f)) },
+                    LinearLayout.LayoutParams(0, dp(12), 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
+            }
+            legend.addView(text(getString(R.string.stats_calendar_legend_high, count(maximum))))
+            panel.addView(legend, gap())
+        }
+        return section(R.string.stats_calendar, panel)
+    }
+
     private fun modules(s: StatsSnapshot, sharedImage: Boolean = false): List<View> = listOf(
-        section(R.string.stats_overview,metrics(listOf(R.string.stats_commits to count(s.totals.commits),
-            R.string.stats_characters to count(s.totals.characters),R.string.stats_keys to count(s.totals.keys),R.string.stats_corrections to percent(s.totals.deletionRatio)))),
+        section(R.string.stats_overview,column().apply {
+            addView(metrics(listOf(R.string.stats_commits to count(s.totals.commits),
+                R.string.stats_characters to count(s.totals.characters),R.string.stats_keys to count(s.totals.keys),R.string.stats_corrections to percent(s.totals.deletionRatio))))
+            addView(metrics(correctionMetrics(s.totals)), gap(14))
+            addView(text(R.string.stats_correction_scope_hint), gap())
+            addView(text(R.string.stats_post_commit_deletions_hint), gap(4))
+        }),
         section(R.string.stats_speed_section,column().apply {
             addView(StatsMetricGrid(this@InputStatsActivity,2).apply {
                 addView(speedMetric(R.string.stats_peak,s.totals.peakCpm,
@@ -382,7 +550,11 @@ class InputStatsActivity : SettingsUiActivity() {
         for ((label,value) in listOf(R.string.stats_characters to count(s.totals.characters),R.string.stats_commits to count(s.totals.commits),
             R.string.stats_keys to count(s.totals.keys),R.string.stats_corrections to percent(s.totals.deletionRatio),
             R.string.stats_peak to getString(R.string.stats_cpm,decimal(s.totals.peakCpm)),R.string.stats_average to getString(R.string.stats_cpm,decimal(s.totals.averageCpm)),
-            R.string.stats_career_chars to count(s.careerCharacters))) append(getString(label)).append(": ").append(value).append('\n')
+            R.string.stats_career_chars to count(s.careerCharacters)) + correctionMetrics(s.totals)) {
+            append(getString(label)).append(": ").appendLine(value)
+        }
+        appendLine(getString(R.string.stats_correction_scope_hint))
+        appendLine(getString(R.string.stats_post_commit_deletions_hint))
     }
     private fun confirm(title: Int,message: String,block: suspend () -> Unit) =
         MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message).setNegativeButton(android.R.string.cancel,null)

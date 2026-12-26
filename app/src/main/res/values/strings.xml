@@ -1465,7 +1465,7 @@
     <string name="js_voice_import_dialog_rejected_hosts">已忽略的非法域名：%1$s</string>
     <string name="js_voice_import_dialog_replace">已有同 ID 插件；导入会覆盖它，并保留已保存的设置。</string>
     <string name="js_voice_import_success">已导入 %1$s</string>
-    <string name="js_voice_import_failed_too_large">脚本过大（上限 256 KiB）</string>
+    <string name="js_voice_import_failed_too_large">脚本过大（上限 2 MiB）</string>
     <string name="js_voice_import_failed_load">脚本无法运行：%1$s</string>
     <string name="js_voice_import_failed_no_plugin">没有找到 foxy.plugin.register() 调用</string>
     <string name="js_voice_import_failed_no_asr">脚本没有声明支持的语音、应用、服务、剪贴板同步或设置项</string>

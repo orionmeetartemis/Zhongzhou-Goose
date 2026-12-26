@@ -70,6 +70,8 @@ var __hasSettings = typeof __n_appSettings === "function";
 var __hasAppLan = typeof __n_appLanIdentity === "function";
 var __hasBackgroundWake = typeof __n_appBackgroundWake === "function";
 var __hasCryptoHash = typeof __n_appCryptoHash === "function";
+var __hasAppCryptoSecret = typeof __n_appCryptoSecret === "function";
+var __hasAppClipboardMedia = typeof __n_appClipboardMedia === "function";
 var __hasAppSleep = typeof __n_appSleep === "function";
 var foxy = {
   locale: __native.locale(),
@@ -146,6 +148,7 @@ var foxy = {
       if (!app || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(app.id) ||
           typeof app.onOpen !== "function" || __apps[app.id]) throw new Error("Invalid or duplicate app ID");
       __apps[app.id] = app;
+      return app;
     }
   },
   editor: {
@@ -267,7 +270,7 @@ var foxy = {
   capabilities: {
     locale: true,
     plugin: { register: true },
-    app: { register: true, sleep: __hasAppApi || __isServiceSession, clipboard: { publishText: __hasAppApi } },
+    app: { register: true, sleep: __hasAppApi || __isServiceSession, clipboard: { publishText: __hasAppApi, publishMedia: __hasAppClipboardMedia } },
     service: { register: true },
     services: { list: true, call: __hasServiceCall },
     ui: {
@@ -303,7 +306,7 @@ var foxy = {
       onEnd: __hasAppApi, onError: __hasAppApi
     },
     audio: { wavBase64: true },
-    crypto: { hmacSha1Base64: __hasVoiceApi, sha256: __hasCryptoHash, sha256Base64: __hasCryptoHash },
+    crypto: { hmacSha1Base64: __hasVoiceApi, sha256: __hasCryptoHash, sha256Base64: __hasCryptoHash, sha3_512Secret: __hasAppCryptoSecret, derivePbkdf2: __hasAppCryptoSecret },
     lan: __hasAppLan ? {
       identity: true, udpOpen: true, udpSend: true, listen: true, connect: true, startTls: true,
       readLine: true, watchLines: true, sendLine: true, readBytes: true, serveBytes: true,
@@ -321,7 +324,11 @@ var foxy = {
 };
 // The App host performs the permission and live-session checks immediately before publishing.
 if (__hasAppApi) foxy.app.clipboard = {
-  publishText: function (text) { return __n_appClipboardWrite(__str(text)); }
+  publishText: function (text) { return __n_appClipboardWrite(__str(text)); },
+  publishMedia: function (bytesBase64, mimeType, name) {
+    if (!__hasAppClipboardMedia) throw new Error("Clipboard media is unavailable");
+    return __n_appClipboardMedia(__str(bytesBase64), __str(mimeType), __str(name));
+  }
 };
 if (__isAppSession) {
   foxy.clipboard = foxy.app.clipboard;
@@ -370,6 +377,16 @@ if (__hasCryptoHash) {
   foxy.crypto = foxy.crypto || {};
   foxy.crypto.sha256 = function (text) { return __n_appCryptoHash("sha256", __str(text)); };
   foxy.crypto.sha256Base64 = function (text) { return __n_appCryptoHash("sha256Base64", __str(text)); };
+}
+if (__hasAppCryptoSecret) {
+  foxy.crypto = foxy.crypto || {};
+  foxy.crypto.sha3_512Secret = function (secretField) {
+    return __n_appCryptoSecret("sha3_512Secret", __str(secretField));
+  };
+  foxy.crypto.derivePbkdf2 = function (secretField, saltBase64, rounds, keyLengthBits, username, saltText) {
+    return __n_appCryptoSecret("derivePbkdf2", __str(secretField), __str(saltBase64), __str(rounds),
+      __str(keyLengthBits), __str(username), __str(saltText));
+  };
 }
 if (typeof __n_storageGet !== "function" || typeof __n_storageSet !== "function" ||
     typeof __n_storageRemove !== "function") delete foxy.storage;

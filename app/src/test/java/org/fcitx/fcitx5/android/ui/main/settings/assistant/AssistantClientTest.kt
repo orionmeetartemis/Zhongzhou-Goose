@@ -199,6 +199,51 @@ class AssistantClientTest {
         } finally { server.shutdown() }
     }
 
+    @Test fun truncatedChatStreamKeepsItsReadableFragmentOnTokenLimit() = runBlocking {
+        val (server, transport) = server()
+        try {
+            // The model was cut off mid-JSON, but the message it had already produced is still readable.
+            val fragment = "{\"message\":\"已完成一半的说明"
+            val event = { delta: JsonObject, stop: String? ->
+                buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject {
+                    put("delta", delta)
+                    if (stop != null) put("finish_reason", stop)
+                }) }) }.toString()
+            }
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: " + event(buildJsonObject { put("content", fragment) }, null) + "\n\n" +
+                    "data: " + event(buildJsonObject { }, "length") + "\n\n"))
+            val previews = mutableListOf<String>()
+            val error = runCatching { withTimeout(5_000) { AssistantClient(transport, { "fixture-secret" }, { true }).complete(
+                AssistantConnection(server.url("/v1").toString(), "model"), "contract",
+                listOf(AssistantMessage("user", "request"))) { previews += it }
+            } }.exceptionOrNull()
+            assertTrue(error is AssistantFailure)
+            assertEquals("response_token_limit", (error as AssistantFailure).reason)
+            assertEquals("已完成一半的说明", error.displayText)
+            assertEquals("已完成一半的说明", previews.last())
+            val body = server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertEquals(AssistantProtocol.MAX_OUTPUT_TOKENS,
+                Json.parseToJsonElement(body).jsonObject.getValue("max_tokens").jsonPrimitive.int)
+        } finally { server.shutdown() }
+    }
+
+    @Test fun truncatedChatStreamWithoutMessageJsonHasNoDisplayText() = runBlocking {
+        val (server, transport) = server()
+        try {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sse("chat", "{\"operations\":", finish = false) +
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"[{\\\"path\\\":\\\"a\\\"}\"},\"finish_reason\":\"length\"}]}\n\n"))
+            val error = runCatching { withTimeout(5_000) { AssistantClient(transport, { "fixture-secret" }, { true }).complete(
+                AssistantConnection(server.url("/v1").toString(), "model"), "contract",
+                listOf(AssistantMessage("user", "request"))) { }
+            } }.exceptionOrNull()
+            assertTrue(error is AssistantFailure)
+            assertEquals("response_token_limit", (error as AssistantFailure).reason)
+            assertNull(error.displayText)
+        } finally { server.shutdown() }
+    }
+
     @Test fun errorsNeverIncludeAnEchoedCredentialOrRemoteBody() = runBlocking {
         val (server, transport) = server()
         try {

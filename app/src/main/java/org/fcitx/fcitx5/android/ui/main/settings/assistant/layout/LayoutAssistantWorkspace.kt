@@ -107,7 +107,7 @@ internal data class LayoutAssistantState(
             put("baseLandscapeHeight", document.landscapeHeights[base]?.let(::JsonPrimitive) ?: JsonNull)
             put("auxOwner", owner)
             put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
-                put("position", config.position.name); put("sizePercent", config.sizePercent)
+                put("position", config.position.name.lowercase()); put("sizePercent", config.sizePercent)
                 put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)
             } } ?: JsonNull)
             put("auxKeys", LayoutAssistantPatch.toJson(document.auxKeys[owner].orEmpty()))
@@ -300,6 +300,11 @@ internal class LayoutAssistantWorkspace(
             put("heightOwner", owner)
             put("height", document.heights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("landscapeHeight", document.landscapeHeights[owner]?.let(::JsonPrimitive) ?: JsonNull)
+            put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
+                put("position", config.position.name.lowercase()); put("sizePercent", config.sizePercent)
+                put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)
+            } } ?: JsonNull)
+            put("auxKeys", LayoutAssistantPatch.toJson(document.auxKeys[owner].orEmpty()))
         }
         return AssistantUnifiedDiff.stableJson(value)
     }

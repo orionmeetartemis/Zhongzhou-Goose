@@ -30,15 +30,19 @@ class AssistantProtocolTest {
                     val entries = body.getValue("messages").jsonArray
                     assertEquals(4, entries.size)
                     assertEquals("system", entries.first().jsonObject.getValue("role").jsonPrimitive.content)
+                    // Without an explicit budget most compatible gateways cut long replies far too early.
+                    assertEquals(AssistantProtocol.MAX_OUTPUT_TOKENS, body.getValue("max_tokens").jsonPrimitive.int)
                 }
                 "responses" -> {
                     assertFalse(body.getValue("store").jsonPrimitive.boolean)
                     assertEquals("contract", body.getValue("instructions").jsonPrimitive.content)
                     assertEquals(3, body.getValue("input").jsonArray.size)
+                    assertEquals(AssistantProtocol.MAX_OUTPUT_TOKENS, body.getValue("max_output_tokens").jsonPrimitive.int)
                 }
                 "anthropic" -> {
                     assertEquals("contract", body.getValue("system").jsonPrimitive.content)
                     assertEquals(8192, body.getValue("max_tokens").jsonPrimitive.int)
+                    assertEquals(AssistantProtocol.MAX_OUTPUT_TOKENS, body.getValue("max_tokens").jsonPrimitive.int)
                     assertEquals(3, body.getValue("messages").jsonArray.size)
                 }
             }

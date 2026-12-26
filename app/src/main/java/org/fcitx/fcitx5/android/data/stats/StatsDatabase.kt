@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 
 /** All calls are made by InputStats' IO worker. Nothing opens the database on an input thread. */
-internal class StatsDatabase(context: Context, name: String = "input-statistics.db") : SQLiteOpenHelper(StatsStorageContext(context), name, null, 1) {
+internal class StatsDatabase(context: Context, name: String = "input-statistics.db") : SQLiteOpenHelper(StatsStorageContext(context), name, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, words INTEGER NOT NULL)")
         db.execSQL("INSERT INTO settings VALUES (1,0,0)")
@@ -18,7 +18,11 @@ internal class StatsDatabase(context: Context, name: String = "input-statistics.
         db.execSQL("CREATE TABLE buckets (day TEXT NOT NULL, schema_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(day,schema_id))")
         db.execSQL("CREATE TABLE layouts (schema_id TEXT PRIMARY KEY, data TEXT NOT NULL)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unsupported statistics database version")
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        check(oldVersion == 1 && newVersion == 2) { "Unsupported statistics database version" }
+        // Buckets are JSON values: new fields decode to zero. Leave version-1 rows untouched
+        // so historical deletion totals remain unattributed instead of guessing composition.
+    }
 
     fun settings(): Pair<Boolean, Boolean> = readableDatabase.rawQuery("SELECT enabled,words FROM settings WHERE id=1", null).use {
         check(it.moveToFirst()); (it.getInt(0) != 0) to (it.getInt(1) != 0)

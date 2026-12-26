@@ -28,6 +28,23 @@ class JsVoiceBudgetTest {
         queue.close()
     }
 
+    @Test fun quickJsResourceAndInitializationBudgetsMatchFoxyAppLimits() {
+        assertEquals(16L * 1024 * 1024, JsVoiceRuntime.MEMORY_BYTES)
+        assertEquals(1_500L, JsVoiceRuntime.INITIALIZATION_MS)
+        assertEquals(1_500L, JsVoiceRuntime.APP_CONTINUOUS_JS_MS)
+        assertEquals(180_000L, JsVoiceRuntime.APP_CALLBACK_MS)
+
+        val js = JsVoiceRuntime.create()
+        try {
+            assertEquals(JsVoiceRuntime.MEMORY_BYTES, js.memoryLimit)
+            assertEquals(JsVoiceRuntime.INITIALIZATION_MS, js.evaluationTimeoutMillis)
+            JsVoiceRuntime.prepareAppCallbacks(js)
+            assertEquals(JsVoiceRuntime.APP_CALLBACK_MS, js.evaluationTimeoutMillis)
+        } finally {
+            js.close()
+        }
+    }
+
     @Test fun compressedResponseCannotExpandBeyondResponseBudget() {
         val output = ByteArrayOutputStream()
         GZIPOutputStream(output).use { it.write(ByteArray(JsVoiceRuntime.RESPONSE_BYTES + 1)) }

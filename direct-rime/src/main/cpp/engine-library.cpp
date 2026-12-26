@@ -232,9 +232,7 @@ EngineLibraryInfo validate(RimeApi* api) {
     capability(RIME_API_AVAILABLE(api, find_module), "modules");
     const auto tabs = legacyTabs(api);
     capability(tabs.read && tabs.free && tabs.select && tabs.clear, "input-tabs");
-#ifdef RIME_EVO_CODE_CHOICES
     capability(evoExtensions(api), "evo-extensions");
-#endif
     return result;
 }
 

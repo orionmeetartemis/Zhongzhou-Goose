@@ -47,7 +47,9 @@ internal class AssistantHistory(context: Context, kind: String) {
 }
 
 internal object AssistantHistoryCodec {
-    const val MAX_MESSAGES = 24
+    // Multi-round layout proposals and read round-trips need a longer visible transcript; a raised output
+    // token limit also makes each turn longer.
+    const val MAX_MESSAGES = 40
     const val MAX_CHARS = 64 * 1024
     // The transcript is rebuilt from history when streaming finishes. Keep every accepted reply intact.
     private const val MAX_ITEM = AssistantProtocol.MAX_MESSAGE

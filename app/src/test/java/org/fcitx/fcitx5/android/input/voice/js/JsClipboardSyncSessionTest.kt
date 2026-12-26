@@ -90,7 +90,7 @@ class JsClipboardSyncSessionTest {
     }
 
     @Test fun missingOptionalCallbackIsAnInertNullResult() = runBlocking {
-        val descriptor = declaration.copy(callbacks = setOf("onStart", "onStop"))
+        val descriptor = declaration.copy(permissions = emptySet(), inferredPermissions = emptySet(), callbacks = setOf("onStart", "onStop"))
         val source = source("delete __clipboardSyncs[0].onTick; delete __clipboardSyncs[0].onLocalEntry; delete __clipboardSyncs[0].onRemoteDeleted;")
         val session = JsClipboardSyncSession.open(source, descriptor, emptySet(), "en", ensureCurrent = {})
         try { assertEquals(JsonNull, session.dispatch(JsClipboardSyncSession.Callback.ON_TICK)) }
@@ -333,8 +333,9 @@ class JsClipboardSyncSessionTest {
 
     private fun args(vararg values: String) = JsonArray(values.map(::JsonPrimitive))
 
-    private val declaration = JsClipboardSyncMeta("default", "Sync fixture", emptySet(), emptyList(),
-        setOf("onStart", "onStop", "onLocalEntry", "onTick", "onRemoteDeleted"))
+    private val declaration = JsClipboardSyncMeta("default", "Sync fixture", setOf("background.task"), emptyList(),
+        setOf("onStart", "onStop", "onLocalEntry", "onTick", "onRemoteDeleted"),
+        inferredPermissions = setOf("background.task"))
 
     private fun source(extra: String = ""): String = """
         var order = [];

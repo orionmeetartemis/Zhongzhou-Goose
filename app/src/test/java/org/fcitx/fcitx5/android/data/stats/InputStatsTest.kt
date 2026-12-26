@@ -321,6 +321,78 @@ class InputStatsTest {
         }
     }
 
+    @Test fun filteredCandidateCommitsOnlyTransitionCompositionInTheCurrentEpoch() = runBlocking {
+        useStats { stats ->
+            stats.setEnabled(true)
+            val stale = stats.recordingEpoch
+            stats.setWordFrequencyEnabled(true)
+            assertTrue(stats.recordKey("wx", "万象", "a", composing = true, wallTimeMs = wall, monotonicTimeMs = 1))
+            // Candidate tap: no corresponding key. A mixed commit ends the previous composition.
+            assertFalse(stats.recordCommit("wx", "万象", "abc中文", 3, wallTimeMs = wall, monotonicTimeMs = 2))
+            assertFalse(stats.recordCommit("wx", "万象", "x", 1, wallTimeMs = wall, monotonicTimeMs = 3,
+                expectedEpoch = stale, composing = true))
+            assertTrue(stats.recordKey("wx", "万象", "Backspace", true, wallTimeMs = wall, monotonicTimeMs = 4))
+            val afterTap = stats.snapshot().totals
+            assertEquals(1L, afterTap.nonComposingDeletions)
+            assertEquals(0L, afterTap.composingDeletions)
+
+            // A release can also commit a non-Han string and leave a new composition active.
+            assertFalse(stats.recordCommit("wx", "万象", "x", 1, wallTimeMs = wall, monotonicTimeMs = 5, composing = true))
+            assertTrue(stats.recordKey("wx", "万象", "Backspace", true, wallTimeMs = wall, monotonicTimeMs = 6))
+            assertFalse(stats.recordCommit("other", "其他", "abc中文", 3, wallTimeMs = wall, monotonicTimeMs = 7))
+            val result = stats.snapshot()
+            assertEquals(3L, result.totals.keys)
+            assertEquals(1L, result.totals.nonComposingDeletions)
+            assertEquals(1L, result.totals.composingDeletions)
+            assertEquals(0L, result.totals.commits)
+            assertEquals(0L, result.totals.characters)
+            assertEquals("wx", result.schemas.single().id)
+            assertTrue(result.words.isEmpty() && result.wordLengths.isEmpty() && result.codeLengths.isEmpty())
+            assertFalse(stats.exportJson().contains("abc中文"))
+        }
+    }
+
+    @Test fun rejectedCommitStateKeepsTheNextBackspaceOutOfCodeCorrections() = runBlocking {
+        useStats { stats ->
+            stats.setEnabled(true)
+            stats.setWordFrequencyEnabled(true)
+            assertTrue(stats.recordKey("wx", "万象", "a", composing = true, wallTimeMs = wall, monotonicTimeMs = 1))
+            // The service uses this state-only path when the editor rejects a commit.
+            assertTrue(stats.recordCommitState("wx", "万象", wallTimeMs = wall, monotonicTimeMs = 2, composing = false))
+            assertTrue(stats.recordKey("wx", "万象", "Backspace", isDeletion = true, wallTimeMs = wall, monotonicTimeMs = 3))
+            val result = stats.snapshot()
+            assertEquals(2L, result.totals.keys)
+            assertEquals(1L, result.totals.deletions)
+            assertEquals(0L, result.totals.composingDeletions)
+            assertEquals(1L, result.totals.nonComposingDeletions)
+            assertEquals(0L, result.totals.commits)
+            assertEquals(0L, result.totals.characters)
+            assertTrue(result.words.isEmpty())
+        }
+    }
+
+    @Test fun sensitiveEventsFailClosedAndLeaveFollowingDeletionsUnclassified() = runBlocking {
+        useStats { stats ->
+            stats.setEnabled(true)
+            assertTrue(stats.recordKey("wx", "万象", "a", composing = true, wallTimeMs = wall, monotonicTimeMs = 1))
+            assertFalse(stats.recordKey("wx", "万象", "b", composing = false, sensitive = true, wallTimeMs = wall, monotonicTimeMs = 2))
+            assertTrue(stats.recordKey("wx", "万象", "Backspace", isDeletion = true, wallTimeMs = wall, monotonicTimeMs = 3))
+            assertTrue(stats.recordKey("wx", "万象", "c", composing = true, wallTimeMs = wall, monotonicTimeMs = 10))
+            assertFalse(stats.recordCommit("wx", "万象", "秘密", 2, sensitive = true, wallTimeMs = wall, monotonicTimeMs = 11, composing = false))
+            assertTrue(stats.recordKey("wx", "万象", "Backspace", isDeletion = true, wallTimeMs = wall, monotonicTimeMs = 12))
+            val result = stats.snapshot()
+            assertEquals(4L, result.totals.keys)
+            assertEquals(2L, result.totals.deletions)
+            assertEquals(2L, result.totals.classifiedKeys)
+            assertEquals(2L, result.totals.composingKeys)
+            assertEquals(0L, result.totals.composingDeletions)
+            assertEquals(0L, result.totals.nonComposingDeletions)
+            assertEquals(0L, result.totals.commits)
+            assertEquals(0L, result.totals.characters)
+            assertFalse(stats.exportJson().contains("秘密"))
+        }
+    }
+
     @Test fun batchLimitsAndDroppedSidecarsReportCountsWithoutAddingKeys() = runBlocking {
         useStats { stats ->
             stats.setEnabled(true)

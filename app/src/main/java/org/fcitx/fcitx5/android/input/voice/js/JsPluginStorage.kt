@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.dokar.quickjs.QuickJs
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.fcitx.fcitx5.android.utils.appContext
 
 /** Persistent JSON values owned by one stable plugin ID, with per-key and per-plugin limits. */
@@ -12,7 +13,7 @@ internal object JsPluginStorage {
     private const val PREFS_NAME = "js_plugin_storage"
     private const val PREFIX = "p:"
     const val MAX_KEY_LENGTH = 64
-    const val MAX_VALUE_BYTES = 16 * 1024
+    const val MAX_VALUE_LENGTH = 16_384
     const val MAX_PLUGIN_BYTES = 1024 * 1024
     const val MAX_PLUGIN_KEYS = 256
     private val lock = Any()
@@ -39,8 +40,13 @@ internal object JsPluginStorage {
         val ownerPrefix = prefix(pluginId)
         val fullKey = checkedKey(pluginId, key)
         val valueBytes = json.toByteArray(Charsets.UTF_8).size
-        require(valueBytes <= MAX_VALUE_BYTES) { "Plugin storage value exceeds its limit" }
-        Json.parseToJsonElement(json)
+        val element = Json.parseToJsonElement(json)
+        // foxy measures the raw string a plugin hands over, so the per-value limit applies to
+        // the plugin-visible value: a string is measured by its own UTF-16 length, not by the
+        // quotes and escapes JSON.stringify adds around it. A plugin string of exactly 16,384
+        // units fits, matching the reference host; other JSON values use their encoded length.
+        val measured = (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.length ?: json.length
+        require(measured <= MAX_VALUE_LENGTH) { "Plugin storage value exceeds its limit" }
         synchronized(lock) {
             val preferences = prefs(context)
             val entries = preferences.all.entries.filter { it.key.startsWith(ownerPrefix) && it.value is String }

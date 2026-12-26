@@ -780,7 +780,9 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
                         retry.setOnClickListener { if (gate.current(ticket)) send(user, display ?: previousExplanation) }
                         viewport.post { if (gate.current(ticket)) viewport.smoothScrollTo(0, retry.bottom) }
                     }
-                    if (current && display != null) status.setText(R.string.assistant_explanation_only)
+                    if (current && display != null) status.setText(
+                        if (failure?.reason == "response_token_limit") R.string.assistant_error_response_token_limit
+                        else R.string.assistant_explanation_only)
                     else showError(error)
                 }
             } finally {

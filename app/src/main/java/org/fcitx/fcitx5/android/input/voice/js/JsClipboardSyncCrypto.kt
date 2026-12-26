@@ -345,7 +345,9 @@ internal object JsClipboardSyncCrypto {
         // The reference implementation clamps instead of rejecting, so out-of-range script values
         // still derive a key rather than failing a whole sync round.
         val safeRounds = rounds.coerceIn(1, MAX_DERIVE_ROUNDS)
-        val safeBits = (keyLengthBits.coerceIn(MIN_DERIVE_BITS, MAX_DERIVE_BITS) / 8) * 8
+        // The reference host does not round the bit length down to whole bytes; the provider
+        // implementations in use derive floor(bits/8) bytes for unaligned lengths instead.
+        val safeBits = keyLengthBits.coerceIn(MIN_DERIVE_BITS, MAX_DERIVE_BITS)
         // Each character is at least one UTF-8 byte, so the character bound is checked first to
         // keep an oversized script value from being copied before the byte bound rejects it.
         require(username.length <= MAX_DERIVE_TEXT_BYTES && saltText.length <= MAX_DERIVE_TEXT_BYTES) {

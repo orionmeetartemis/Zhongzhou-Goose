@@ -68,4 +68,4 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 ## 避免跨格式误用
 
-中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。Foxy 的 `foxy.keyboard-layout`、`layouts/sections/keys/actions/macros/ref` 不是这里的根结构。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。本 skill 同时用于外部 AI 与应用内布局助手。应用内助手随包加载本文件、结构、按键及动作参考；其他参考按需读取。语法规则仍以本 skill 为准；应用内受限变更协议由宿主的 `assistants/layout/system.md` 单独声明，不把它当作磁盘布局 JSON。外部 AI 没有应用会话时继续输出标准布局文件，不伪造宿主操作结果。应用内助手只提交宿主已有操作；辅助栏及 T9 配置须在原生辅助栏设置中修改，具体上下文与操作范围见[助手范围](<references/configuration.md#assistant-scope>)。
+中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。Foxy 的 `foxy.keyboard-layout`、`layouts/sections/keys/actions/macros/ref` 不是这里的根结构。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。本 skill 同时用于外部 AI 与应用内布局助手。应用内助手随包加载本文件、结构、按键及动作参考；其他参考按需读取。语法规则仍以本 skill 为准；应用内受限变更协议由宿主的 `assistants/layout/system.md` 单独声明，不把它当作磁盘布局 JSON。外部 AI 没有应用会话时继续输出标准布局文件，不伪造宿主操作结果。应用内助手只提交宿主已有操作：它可改辅助栏位置、尺寸、显示数量、`pin_last_key` 与普通 `aux_bar.keys`，T9 符号、配色与 `t9.keys` 仍须在原生辅助栏设置中修改，具体上下文与操作范围见[助手范围](<references/configuration.md#assistant-scope>)。

@@ -115,6 +115,11 @@ internal class AssistantClient(
                 } catch (failure: AssistantFailure) {
                     if (failure.reason in setOf("network", "response_incomplete", "response_format", "response_limit", "response_token_limit") &&
                         authorized(connection)) publishPreview(force = true)
+                    // A truncated chat/JSON turn still has readable prose; keep it so the panel can record it.
+                    if (failure.reason == "response_token_limit" && failure.displayText == null) {
+                        val kept = AssistantProtocol.messagePreview(decoder.text).takeIf(String::isNotBlank)
+                        if (kept != null) throw AssistantFailure(failure.reason, failure.status, kept)
+                    }
                     throw failure
                 } finally { streams.closeAll() }
             }
@@ -125,6 +130,8 @@ internal class AssistantClient(
 internal object AssistantProtocol {
     const val MAX_RESPONSE = 512 * 1024
     const val MAX_MESSAGE = 32 * 1024
+    // Every protocol must request the same output budget; an absent limit falls back to a small provider default.
+    const val MAX_OUTPUT_TOKENS = 8192
     val protocols = listOf("chat", "responses", "anthropic")
     private val routes = mapOf("chat" to "/chat/completions", "responses" to "/responses", "anthropic" to "/messages")
 
@@ -148,18 +155,20 @@ internal object AssistantProtocol {
         return buildJsonObject {
             put("model", connection.model); put("stream", true)
             when (connection.protocol) {
-                "chat" -> put("messages", buildJsonArray {
-                    add(buildJsonObject { put("role", "system"); put("content", system) })
-                    messages.forEach { item -> add(buildJsonObject { put("role", item.role); put("content", item.text) }) }
-                })
+                "chat" -> {
+                    put("max_tokens", MAX_OUTPUT_TOKENS); put("messages", buildJsonArray {
+                        add(buildJsonObject { put("role", "system"); put("content", system) })
+                        messages.forEach { item -> add(buildJsonObject { put("role", item.role); put("content", item.text) }) }
+                    })
+                }
                 "responses" -> {
-                    put("store", false); put("max_output_tokens", 8192); put("instructions", system)
+                    put("store", false); put("max_output_tokens", MAX_OUTPUT_TOKENS); put("instructions", system)
                     put("input", buildJsonArray {
                         messages.forEach { item -> add(buildJsonObject { put("role", item.role); put("content", item.text) }) }
                     })
                 }
                 "anthropic" -> {
-                    put("max_tokens", 8192); put("system", system)
+                    put("max_tokens", MAX_OUTPUT_TOKENS); put("system", system)
                     put("messages", buildJsonArray {
                         messages.forEach { item -> add(buildJsonObject { put("role", item.role); put("content", item.text) }) }
                     })

@@ -73,8 +73,8 @@ Android 当前运行契约见[辅助栏与 T9](<format.md#aux-bar>)：纵向辅�
 <a id="assistant-scope"></a>
 ## 应用内布局助手的上下文与操作范围
 
-应用内助手每次绑定一个 profile、编辑条目和当前普通/分体目标。上下文提供当前 Rows、`entryKey`、layout/subMode、`variant`（`docked` 或 `split`）、方向、合成态、文本编辑状态、选中键、可用条目列表及高度元数据。分体目标的 `entryKey` 指向分体 Rows，`auxOwner` 则归一到与普通排列共用的 owner。辅助栏元数据只向模型提供 owner、`position`、`sizePercent`、`tabVisibleCount`、`pinLastKey` 和普通 `auxKeys`；`auxKeys` 不含 T9 功能键。`filterMode` 和所有 owner 的 `t9` 内容仅参与源指纹检查，不在模型上下文中。不能根据省略字段推断当前过滤方式、T9 符号、颜色、功能键或隐藏的配置。([P14](<sources.md#p14>))
+应用内助手每次绑定一个 profile、编辑条目和当前普通/分体目标。上下文提供当前 Rows、`entryKey`、layout/subMode、`variant`（`docked` 或 `split`）、方向、合成态、文本编辑状态、选中键、可用条目列表及高度元数据。分体目标的 `entryKey` 指向分体 Rows，`auxOwner` 则归一到与普通排列共用的 owner。辅助栏元数据只向模型提供 owner、`position`、`sizePercent`、`tabVisibleCount`、`pinLastKey`、普通 `auxKeys`，以及当前 owner 是否已有辅助栏配置（`auxConfig` 为 `null` 表示没有）；`auxKeys` 不含 T9 功能键。`filterMode` 和所有 owner 的 `t9` 内容仅参与源指纹检查，不在模型上下文中。不能根据省略字段推断当前过滤方式、T9 符号、颜色、功能键或隐藏的配置。([P14](<sources.md#p14>))
 
-布局助手的操作是 `update_key`、`insert_key`、`delete_key`、`move_key`、`replace_row`、`insert_row`、`delete_row`、`replace_rows` 与 `set_height` 的横竖屏高度；它没有操作来新增、修改或清除辅助栏配置、普通辅助栏键或 T9 字段。其上下文中出现普通 `auxKeys` 也不表示可由提案编辑。需要更改辅助栏时，从布局编辑器打开原生辅助栏设置；需要编辑 T9 符号、颜色或功能键，先在该设置里启用纵向辅助栏 T9，再使用提供的内容编辑入口。不能让布局助手写出超出当前宿主操作集的提案，也不能将模型未收到的 owner 状态当作已读取。([P14](<sources.md#p14>))
+布局助手的操作是 `update_key`、`insert_key`、`delete_key`、`move_key`、`replace_row`、`insert_row`、`delete_row`、`replace_rows`、`set_height` 的横竖屏高度，以及面向辅助栏的 `set_aux_bar`、`set_aux_keys`、`insert_aux_key`、`delete_aux_key`。这四项只写 owner 的 `aux_bar` 配置与普通 `aux_bar.keys`：位置、尺寸、`tab_visible_count`、`pin_last_key` 可用 `set_aux_bar` 修改或清除，普通辅助键可整体替换、插入、删除。T9 的 `symbols`、颜色、`background_color_ref` 等引用和 `t9.keys` 功能键不在操作集内，宿主也不会从普通 `auxKeys` 推断它们；需要编辑这些内容时仍从布局编辑器打开原生辅助栏设置，先启用纵向辅助栏 T9 再使用符号、配色与功能键入口。宿主拒绝给子布局写入无配置的孤立 `aux_bar.keys`（那会改变回退语义），因此先 `set_aux_bar` 再改键。不能让布局助手写出超出当前宿主操作集的提案，也不能将模型未收到的 owner 状态当作已读取。([P14](<sources.md#p14>))
 
 外部 AI 若获得用户提供的完整 JSON，可以按本 skill 生成标准 `aux_bar.t9` 内容；生成或修改文件本身不表示应用内助手已写入、预览、保存或启用该配置。文件是否生效仍须通过相应的编辑器/保存流程验证。

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "engine.h"
-
-#ifdef RIME_EVO_CODE_CHOICE_GRAPH
+#include "rime-extensions.h"
 #include <algorithm>
 #include <iterator>
 #include <memory>
@@ -38,20 +37,22 @@ std::vector<Tab> readTabs(const RimeCodeChoiceGraph& graph, std::string_view raw
 }  // namespace
 
 bool hasCodeChoiceGraph(RimeApi* api) {
-    return RIME_API_AVAILABLE(api, get_code_choice_graph) && RIME_API_AVAILABLE(api, free_code_choice_graph) &&
-           RIME_API_AVAILABLE(api, set_input_with_caret) && RIME_API_AVAILABLE(api, get_input) &&
-           RIME_API_AVAILABLE(api, get_caret_pos);
+    const auto evo = evoApi(api);
+    return evo.get_code_choice_graph && evo.free_code_choice_graph && evo.set_input_with_caret &&
+           RIME_API_AVAILABLE(api, get_input) && RIME_API_AVAILABLE(api, get_caret_pos);
 }
 
 std::vector<Tab> Engine::positionedTabs(ChoiceRefresh refresh) {
+    const auto evo = evoApi(api_);
     const bool readOnly = refresh == ChoiceRefresh::Display;
     const auto options = optionsRevision_.load();
     if (options != picker_.optionsRevision) picker_ = {};
     RimeCodeChoiceGraph graph{};
-    std::unique_ptr<RimeCodeChoiceGraph, decltype(api_->free_code_choice_graph)> owner(&graph, api_->free_code_choice_graph);
+    std::unique_ptr<RimeCodeChoiceGraph, decltype(evo.free_code_choice_graph)> owner(
+        &graph, evo.free_code_choice_graph);
     // Most layouts have no code choices. Avoid copying the raw input for them.
     const bool initial = picker_.selected.empty() && (!readOnly || picker_.input.empty());
-    if (initial && (!api_->get_code_choice_graph(session_, 0, &graph) || !graph.num_nodes)) {
+    if (initial && (!evo.get_code_choice_graph(session_, 0, &graph) || !graph.num_nodes)) {
         picker_ = {};
         return {};
     }
@@ -86,7 +87,7 @@ std::vector<Tab> Engine::positionedTabs(ChoiceRefresh refresh) {
         // After our own edit at the caret there is no suffix to query. On an
         // engine event also check whether a Chinese candidate confirmed a prefix.
         if (initial || from < caret || refresh == ChoiceRefresh::Context) {
-            if (!initial && !api_->get_code_choice_graph(session_, from, &graph)) {
+            if (!initial && !evo.get_code_choice_graph(session_, from, &graph)) {
                 picker_ = {};
                 return {};
             }
@@ -100,6 +101,7 @@ std::vector<Tab> Engine::positionedTabs(ChoiceRefresh refresh) {
 }
 
 bool Engine::applyCodeChoice(const Tab& choice) {
+    const auto evo = evoApi(api_);
     const auto caret = api_->get_caret_pos(session_);
     const char* input = api_->get_input(session_);
     if (!input || picker_.input != input || caret != picker_.caret ||
@@ -119,7 +121,7 @@ bool Engine::applyCodeChoice(const Tab& choice) {
     const PickedCode step{choice.start, end, usesFollowingByte};
     auto& selected = picker_.selected;
     if (selected.size() == selected.capacity()) selected.reserve(2 * selected.size() + 1);
-    if (!api_->set_input_with_caret(session_, finalInput.c_str(), newCaret)) return false;
+    if (!evo.set_input_with_caret(session_, finalInput.c_str(), newCaret)) return false;
     const auto first = std::find_if(selected.begin(), selected.end(),
         [&](const PickedCode& item) { return item.end > choice.start; });
     const auto after = std::find_if(first, selected.end(),
@@ -135,4 +137,3 @@ bool Engine::applyCodeChoice(const Tab& choice) {
     return true;
 }
 }  // namespace direct_rime
-#endif

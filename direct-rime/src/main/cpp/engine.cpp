@@ -715,9 +715,7 @@ void Engine::initialize(bool fullCheck) {
       api_->join_maintenance_thread();
       const auto result = maintenanceResult_.load();
       bool failed = result == MaintenanceResult::Failed || (fullCheck && !launched);
-#ifdef RIME_EVO_CODE_CHOICES
       if (evoExtensions(api_) && launched) failed = result != MaintenanceResult::Succeeded;
-#endif
       deployFailed_.store(failed);
     // A workspace deployment compiles the enabled schemas. The resource manager also
     // needs the real, reconciled declarations of inactive schemas sharing a build
@@ -744,19 +742,17 @@ void Engine::initialize(bool fullCheck) {
         // The joined workspace deployment has already checked these configs.
         // Only its actual successful schema IDs are authoritative; never guess
         // from enabled IDs, output mtimes or existing compiled files.
-#ifdef RIME_SCHEMA_PREWARM
-        if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
-            RIME_API_AVAILABLE(api_, free_deployment_result)) {
+        const auto evo = evoApi(api_);
+        if (evoExtensions(api_) && evo.get_deployment_result && evo.free_deployment_result) {
             RimeDeploymentResult deployment{};
-            if (api_->get_deployment_result(&deployment)) {
-                ScopeExit cleanup([&] { api_->free_deployment_result(&deployment); });
+            if (evo.get_deployment_result(&deployment)) {
+                ScopeExit cleanup([&] { evo.free_deployment_result(&deployment); });
                 if (deployment.success) {
                     for (size_t i = 0; i < deployment.successful_schemas.size; ++i)
                         files.erase(safe(deployment.successful_schemas.list[i]) + ".schema.yaml");
                 }
             }
         }
-#endif
         // Older engines without a deployment result retain the previous
         // incremental configuration-check path for all candidates.
         for (const auto& name : files)
@@ -1034,13 +1030,12 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         // A filtered index refers to the frontend's page. Resolve it to a global Rime index.
         const auto target = filtered ? *mapped : static_cast<size_t>(index);
         const bool pageLocal = !filtered && action == 14;
-#ifdef RIME_CANDIDATE_EDIT_ACTIONS
         if (evoExtensions(api_)) {
-            handled = candidateEditAvailable() && api_->edit_candidate(session_, target, pageLocal, value.c_str());
+            handled = candidateEditAvailable() &&
+                evoApi(api_).edit_candidate(session_, target, pageLocal, value.c_str());
             if (handled) clearStroke();
             break;
         }
-#endif
         // Legacy schema bindings act on the highlighted candidate.
         std::istringstream parsed(value);
         int sym = 0, mask = 0;
@@ -1406,18 +1401,16 @@ bool Engine::deploymentUsable() {
 }
 void Engine::acceptUsableDeployment() {
     if (!deployFailed_.load()) return;
-#if defined(RIME_SCHEMA_PREWARM) && defined(RIME_DEPLOYMENT_FAILURE_SCOPE)
-    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
-        RIME_API_AVAILABLE(api_, free_deployment_result) &&
-        RIME_API_AVAILABLE(api_, deployment_has_other_failure) &&
-        RIME_API_AVAILABLE(api_, get_initial_schema)) {
-        if (api_->deployment_has_other_failure()) return;
+    const auto evo = evoApi(api_);
+    if (evoExtensions(api_) && evo.get_deployment_result && evo.free_deployment_result &&
+        evo.deployment_has_other_failure && evo.get_initial_schema) {
+        if (evo.deployment_has_other_failure()) return;
         RimeDeploymentResult result{};
-        if (!api_->get_deployment_result(&result)) return;
-        ScopeExit cleanup([&] { api_->free_deployment_result(&result); });
+        if (!evo.get_deployment_result(&result)) return;
+        ScopeExit cleanup{[&] { evo.free_deployment_result(&result); }};
         char schema[1024]{};
         if (result.success || !result.failed_schemas.size ||
-            !api_->get_initial_schema(schema, sizeof(schema))) return;
+            !evo.get_initial_schema(schema, sizeof(schema))) return;
         const auto contains = [&](const RimeStringList& list) {
             for (size_t i = 0; i < list.size; ++i)
                 if (safe(list.list[i]) == schema) return true;
@@ -1429,7 +1422,6 @@ void Engine::acceptUsableDeployment() {
         deployDegraded_.store(true);
         return;
     }
-#endif
     if (!deploymentUsable()) return;
     // Keep the engine: a single failed dictionary unit must not make an otherwise usable
     // plan unusable. The warning state is queryable by the frontend for its UI.
@@ -1474,20 +1466,18 @@ bool Engine::hasDeployedSchema(const std::string& schema) {
 std::vector<std::string> Engine::prewarmAssets(Bool (*cancelled)(void*), void* userdata) {
     owner();
     if (cancelled && cancelled(userdata)) return {};
-#ifdef RIME_EVO_INTERRUPTIBLE_PREWARM
-    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, prewarm_schema_interruptible) &&
-        RIME_API_AVAILABLE(api_, free_string_list)) {
+    const auto evo = evoApi(api_);
+    if (evoExtensions(api_) && evo.prewarm_schema_interruptible && evo.free_string_list) {
         if (!started_ || api_->is_maintenance_mode() || deployFailed_.load()) return {};
         RimeStringList paths{};
         const auto schema = currentSchema();
-        if (!api_->prewarm_schema_interruptible(schema.empty() ? nullptr : schema.c_str(),
-                                                &paths, True, cancelled, userdata)) return {};
-        ScopeExit cleanup([&] { api_->free_string_list(&paths); });
+        if (!evo.prewarm_schema_interruptible(schema.empty() ? nullptr : schema.c_str(),
+                                               &paths, True, cancelled, userdata)) return {};
+        ScopeExit cleanup{[&] { evo.free_string_list(&paths); }};
         std::vector<std::string> result;
         for (size_t i = 0; i < paths.size; ++i) result.push_back(safe(paths.list[i]));
         return result;
     }
-#endif
     (void)userdata;
 
     std::vector<std::string> result;
@@ -1641,13 +1631,12 @@ std::vector<std::string> Engine::options() {
     return result;
 }
 void Engine::setOption(const std::string& option, bool value) {
-#ifdef RIME_SCHEMA_SWITCH_SELECTION
-    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, select_switch)) {
-        if (!api_->select_switch(session_, option.c_str(), value))
+    const auto evo = evoApi(api_);
+    if (evoExtensions(api_) && evo.select_switch) {
+        if (!evo.select_switch(session_, option.c_str(), value))
             api_->set_option(session_, option.c_str(), value);
         return;
     }
-#endif
     api_->set_option(session_, option.c_str(), value);
     if (saveableOption(option)) rememberOption(option, value);
 }
@@ -1832,17 +1821,15 @@ std::string Engine::schemaSelection() {
     }
     // Only report failures attributed to specific schemas by this EVO deployment.
     std::set<std::string> failed;
-#if defined(RIME_SCHEMA_PREWARM) && defined(RIME_DEPLOYMENT_FAILURE_SCOPE)
-    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_deployment_result) &&
-        RIME_API_AVAILABLE(api_, free_deployment_result)) {
+    const auto evo = evoApi(api_);
+    if (evoExtensions(api_) && evo.get_deployment_result && evo.free_deployment_result) {
         RimeDeploymentResult deployment{};
-        if (api_->get_deployment_result(&deployment)) {
-            ScopeExit cleanup([&] { api_->free_deployment_result(&deployment); });
+        if (evo.get_deployment_result(&deployment)) {
+            ScopeExit cleanup{[&] { evo.free_deployment_result(&deployment); }};
             const auto& ids = deployment.failed_schemas;
             for (size_t i = 0; ids.list && i < ids.size; ++i) failed.insert(safe(ids.list[i]));
         }
     }
-#endif
     std::ostringstream result;
     if (api->get_available_schema_list(settings, &available)) {
         ScopeExit availableCleanup([&] { api->schema_list_destroy(&available); });
@@ -1878,12 +1865,11 @@ std::string Engine::currentSchema() {
     // var/previously_selected_schema from user.yaml; only when that is absent does it activate
     // the first schema of schema_list.
     if (!started_ || api_->is_maintenance_mode()) return {};
-#ifdef RIME_SCHEMA_PREWARM
-    if (evoExtensions(api_) && RIME_API_AVAILABLE(api_, get_initial_schema)) {
+    const auto evo = evoApi(api_);
+    if (evoExtensions(api_) && evo.get_initial_schema) {
         char schema[1024]{};
-        return api_->get_initial_schema(schema, sizeof(schema)) ? safe(schema) : std::string{};
+        return evo.get_initial_schema(schema, sizeof(schema)) ? safe(schema) : std::string{};
     }
-#endif
     RimeSchemaList list{};
     if (!api_->get_schema_list(&list)) return {};
     ScopeExit cleanup([&] { api_->free_schema_list(&list); });

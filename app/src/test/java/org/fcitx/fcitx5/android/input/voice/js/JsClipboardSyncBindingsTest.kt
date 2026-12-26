@@ -82,6 +82,34 @@ class JsClipboardSyncBindingsTest {
         } finally { js.close() }
     }
 
+    @Test fun backgroundIntervalIsClampedIntoTheReferenceRange() = runBlocking {
+        val js = JsVoiceRuntime.create()
+        val intervals = mutableListOf<Long>()
+        try {
+            JsVoiceStubNatives.install(js, "en", JsHostSession.CLIPBOARD_SYNC)
+            JsVoiceRuntime.initialize(js, JsVoicePrelude.SOURCE)
+            JsVoiceRuntime.prepareAppCallbacks(js)
+            val bindings = installJsClipboardSyncBindings(js, JsClipboardSyncBindingAccess(
+                ensureCurrent = {},
+                requirePermission = {},
+                background = object : JsClipboardSyncBackgroundAdapter {
+                    override suspend fun sleep(milliseconds: Long) {}
+                    override fun every(milliseconds: Long): String {
+                        intervals += milliseconds
+                        return "timer-" + intervals.size
+                    }
+                },
+            ))
+            try {
+                // The reference host clamps instead of rejecting, so both a too-fast and a
+                // too-slow interval still schedule, at the nearest supported boundary.
+                JsVoiceRuntime.withAppExecution(js) { js.evaluate<Any?>("foxy.background.every(5)") }
+                JsVoiceRuntime.withAppExecution(js) { js.evaluate<Any?>("foxy.background.every(99999999999)") }
+                JsVoiceRuntime.withAppExecution(js) { js.evaluate<Any?>("foxy.background.every(60000)") }
+                assertEquals(listOf(1_000L, 86_400_000L, 60_000L), intervals)
+            } finally { bindings.close() }
+        } finally { js.close() }
+    }
     @Test fun quickJsFacadeLoadsAndStorageRoundTrips() = runBlocking {
         val js = JsVoiceRuntime.create()
         var stored: String? = null

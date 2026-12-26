@@ -104,7 +104,9 @@ class JsClipboardSyncCryptoTest {
     }
 
     @Test fun pbkdf2ClampsKeyLengthIntoRange() {
-        // Bits are clamped to 128..512, then truncated to a whole byte count.
+        // Bits are clamped to 128..512 without further rounding; the providers in use derive
+        // floor(bits/8) bytes for unaligned lengths and PBKDF2 output is prefix-stable, so the
+        // byte count below is the whole observable contract.
         assertEquals(16, Base64.getDecoder().decode(derive(keyLengthBits = 0)).size)
         assertEquals(16, Base64.getDecoder().decode(derive(keyLengthBits = 64)).size)
         assertEquals(16, Base64.getDecoder().decode(derive(keyLengthBits = 127)).size)

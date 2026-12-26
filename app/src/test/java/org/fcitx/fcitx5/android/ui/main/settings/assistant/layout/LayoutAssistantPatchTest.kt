@@ -2,6 +2,8 @@
 package org.fcitx.fcitx5.android.ui.main.settings.assistant.layout
 
 import kotlinx.serialization.json.*
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.MacroStep
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDocument
@@ -219,5 +221,53 @@ class LayoutAssistantPatchTest {
         assertFalse(next.landscapeHeights.containsKey(entry))
         val invalid = operations("""[{"type":"insert_key","row":0,"column":1,"key":{"type":"StickyModifierKey","modifier":"ctrl"}}]""")
         assertTrue(runCatching { LayoutAssistantPatch.apply(document(), "rime", invalid, isTextEditingLayout = true) }.isFailure)
+    }
+
+    private fun barred() = document().copy(auxConfigs = mapOf("rime" to AuxBarConfig(AuxBarPosition.Top, 15f)))
+
+    @Test fun auxBarKeysNeedAConfiguredBarAndStayOneDimensional() {
+        val base = barred()
+        val next = apply(base, """[{"type":"set_aux_keys","keys":[{"type":"SpaceKey","displayText":"a"},{"type":"ReturnKey"}]}]""")
+        assertEquals(2, next.auxKeys.getValue("rime").size)
+        assertEquals("a", next.auxKeys.getValue("rime")[0]["displayText"])
+        assertTrue(base.auxKeys.isEmpty())
+        val inserted = apply(base.copy(auxKeys = next.auxKeys), """[{"type":"insert_aux_key","index":1,"key":{"type":"CommaKey"}}]""")
+        assertEquals(listOf("SpaceKey", "CommaKey", "ReturnKey"), inserted.auxKeys.getValue("rime").map { it["type"] })
+        val deleted = apply(inserted, """[{"type":"delete_aux_key","index":1}]""")
+        assertEquals(listOf("SpaceKey", "ReturnKey"), deleted.auxKeys.getValue("rime").map { it["type"] })
+        rejected(document(), """[{"type":"set_aux_keys","keys":[{"type":"SpaceKey"}]}]""")
+        rejected(document(), """[{"type":"insert_aux_key","index":0,"key":{"type":"SpaceKey"}}]""")
+        rejected(base.copy(auxKeys = mapOf("rime" to listOf(key()))), """[{"type":"delete_aux_key","index":0}]""")
+        rejected(base, """[{"type":"set_aux_keys","keys":[]}]""")
+        rejected(base, """[{"type":"set_aux_keys","keys":[{"type":"SpaceKey","unknown":"x"}]}]""")
+        rejected(base, """[{"type":"insert_aux_key","index":99,"key":{"type":"SpaceKey"}}]""")
+        rejected(base, """[{"type":"set_aux_keys","row":0,"keys":[{"type":"SpaceKey"}]}]""")
+    }
+
+    @Test fun auxBarConfigurationCreatesUpdatesAndClearsTheSavedOwner() {
+        val created = apply(document(), """[{"type":"set_aux_bar","position":"bottom","sizePercent":22,"tabVisibleCount":4.5}]""")
+        assertEquals(AuxBarPosition.Bottom, created.auxConfigs.getValue("rime")!!.position)
+        assertEquals(22f, created.auxConfigs.getValue("rime")!!.sizePercent)
+        assertEquals(4.5f, created.auxConfigs.getValue("rime")!!.tabVisibleCount)
+        val kept = apply(created, """[{"type":"set_aux_bar","position":"right"}]""")
+        assertEquals(AuxBarPosition.Right, kept.auxConfigs.getValue("rime")!!.position)
+        assertEquals(22f, kept.auxConfigs.getValue("rime")!!.sizePercent)
+        rejected(created, """[{"type":"set_aux_bar","position":"top","pinLastKey":true}]""")
+        assertNull(apply(created, """[{"type":"set_aux_bar","clear":true}]""").auxConfigs["rime"])
+        rejected(created, """[{"type":"set_aux_bar"}]""")
+        rejected(created, """[{"type":"set_aux_bar","clear":true,"position":"top"}]""")
+    }
+
+    @Test fun auxBarClearKeepsTheInheritanceMarkerForSublayouts() {
+        val entry = "rime:__layer__:number:__variant__:split"
+        val owner = "rime:__layer__:number"
+        val base = document(entry = entry).copy(
+            auxConfigs = mapOf(owner to AuxBarConfig(AuxBarPosition.Left, 15f)),
+            auxKeys = mapOf(owner to listOf(key())))
+        val cleared = apply(base, """[{"type":"set_aux_bar","clear":true}]""", entry)
+        assertTrue(cleared.auxConfigs.containsKey(owner))
+        assertNull(cleared.auxConfigs[owner])
+        assertFalse(cleared.auxKeys.containsKey(owner))
+        assertEquals(AuxBarPosition.Left, base.auxConfigs.getValue(owner)!!.position)
     }
 }

@@ -43,8 +43,8 @@ class MainServiceJsProviderTest {
               onTick() { foxy.storage.set('tick', true); }
             });
         """.trimIndent()
-        val meta = JsClipboardSyncMeta("provider", "provider", setOf("clipboard.read"), emptyList(),
-            setOf("onLocalEntry", "onTick"))
+        val meta = JsClipboardSyncMeta("provider", "provider", setOf("clipboard.read", "background.task"), emptyList(),
+            setOf("onLocalEntry", "onTick"), inferredPermissions = setOf("background.task"))
         val plugin = JsVoicePluginMeta("syncfixture", "Fixture", "1", emptyList(), emptyList(), emptyList(),
             clipboardSync = listOf(meta))
         assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(plugin, "fixture.js", 1L), source))

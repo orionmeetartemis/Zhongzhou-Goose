@@ -41,13 +41,15 @@ class JsPluginStorageTest {
             JsPluginStorage.set("js:storage-limit", "k".repeat(JsPluginStorage.MAX_KEY_LENGTH + 1), "null", context)
         }
         val atValueLimit = buildString {
-            append(34.toChar()); append("x".repeat(JsPluginStorage.MAX_VALUE_BYTES - 2)); append(34.toChar())
+            append(34.toChar()); append("x".repeat(JsPluginStorage.MAX_VALUE_LENGTH - 2)); append(34.toChar())
         }
-        assertEquals(JsPluginStorage.MAX_VALUE_BYTES, atValueLimit.toByteArray(Charsets.UTF_8).size)
+        assertEquals(JsPluginStorage.MAX_VALUE_LENGTH, atValueLimit.length)
         JsPluginStorage.set("js:storage-limit", "at-limit", atValueLimit, context)
-        val tooManyUtf8Bytes = buildString { append(34.toChar()); append("界".repeat(5_461)); append(34.toChar()) }
+        // The value limit measures string content now, so the oversized case has to exceed
+        // the limit in UTF-16 content units rather than in encoded JSON length.
+        val tooLongJson = buildString { append(34.toChar()); append("界".repeat(JsPluginStorage.MAX_VALUE_LENGTH + 1)); append(34.toChar()) }
         assertThrows(IllegalArgumentException::class.java) {
-            JsPluginStorage.set("js:storage-limit", "too-large", tooManyUtf8Bytes, context)
+            JsPluginStorage.set("js:storage-limit", "too-large", tooLongJson, context)
         }
 
         val owner = "js:storage-aggregate"
@@ -68,6 +70,57 @@ class JsPluginStorageTest {
         JsPluginStorage.set(owner, lastKey, replacement, context)
         assertThrows(IllegalArgumentException::class.java) {
             JsPluginStorage.set(owner, aggregateKey(64), "null", context)
+        }
+    }
+
+    @Test fun singleValueLimitMeasuresStringContentLikeTheReferenceHost() {
+        val owner = "js:storage-limit"
+        // foxy measures the raw string a plugin hands over, so the quotes and escapes the host
+        // adds around that string are framing rather than payload: exactly 16,384 UTF-16 units
+        // of content fit even though the stored JSON text is two characters longer.
+        val exactAscii = JsonPrimitive("a".repeat(JsPluginStorage.MAX_VALUE_LENGTH)).toString()
+        assertEquals(16_386, exactAscii.length)
+        JsPluginStorage.set(owner, "ascii-limit", exactAscii, context)
+        assertEquals(exactAscii, JsPluginStorage.get(owner, "ascii-limit", context))
+
+        val tooLongAscii = JsonPrimitive("a".repeat(JsPluginStorage.MAX_VALUE_LENGTH + 1)).toString()
+        assertThrows(IllegalArgumentException::class.java) {
+            JsPluginStorage.set(owner, "ascii-too-long", tooLongAscii, context)
+        }
+
+        // The bound counts UTF-16 units of content, never bytes: BMP text passes even when its
+        // UTF-8 encoding is beyond the limit, because that is what the reference host accepts.
+        val bmpJson = JsonPrimitive("界".repeat(6_000)).toString()
+        assertTrue(bmpJson.toByteArray(Charsets.UTF_8).size > JsPluginStorage.MAX_VALUE_LENGTH)
+        JsPluginStorage.set(owner, "bmp", bmpJson, context)
+        assertEquals(bmpJson, JsPluginStorage.get(owner, "bmp", context))
+
+        // Surrogate pairs count as the two UTF-16 units they are made of.
+        val emojiAtLimit = JsonPrimitive("😀".repeat(JsPluginStorage.MAX_VALUE_LENGTH / 2)).toString()
+        JsPluginStorage.set(owner, "emoji-limit", emojiAtLimit, context)
+        assertEquals(emojiAtLimit, JsPluginStorage.get(owner, "emoji-limit", context))
+
+        val tooLongEmoji = JsonPrimitive("😀".repeat(JsPluginStorage.MAX_VALUE_LENGTH / 2) + "x").toString()
+        assertThrows(IllegalArgumentException::class.java) {
+            JsPluginStorage.set(owner, "emoji-too-long", tooLongEmoji, context)
+        }
+
+        // Escapes inside the JSON encoding are framing as well: a string of backslashes is
+        // measured by the characters the plugin wrote, not by the doubling JSON applies.
+        val escaped = JsonPrimitive("\\".repeat(JsPluginStorage.MAX_VALUE_LENGTH)).toString()
+        assertEquals(JsPluginStorage.MAX_VALUE_LENGTH * 2 + 2, escaped.length)
+        JsPluginStorage.set(owner, "escaped-limit", escaped, context)
+        assertEquals(escaped, JsPluginStorage.get(owner, "escaped-limit", context))
+
+        // Structured values have no content form the plugin could have written directly, so
+        // they are still measured by their encoded JSON length.
+        val objectAtLimit = "{\"k\":\"" + "x".repeat(JsPluginStorage.MAX_VALUE_LENGTH - 8) + "\"}"
+        assertEquals(16_384, objectAtLimit.length)
+        JsPluginStorage.set(owner, "object-limit", objectAtLimit, context)
+        val objectTooLong = "{\"k\":\"" + "x".repeat(JsPluginStorage.MAX_VALUE_LENGTH - 7) + "\"}"
+        assertEquals(16_385, objectTooLong.length)
+        assertThrows(IllegalArgumentException::class.java) {
+            JsPluginStorage.set(owner, "object-too-long", objectTooLong, context)
         }
     }
 

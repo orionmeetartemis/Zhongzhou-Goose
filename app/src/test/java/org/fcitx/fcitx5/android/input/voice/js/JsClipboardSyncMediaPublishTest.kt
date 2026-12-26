@@ -246,4 +246,25 @@ class JsClipboardSyncMediaPublishTest {
         assertEquals(listOf("stage"), target.steps)
         assertNull(target.publishedUri)
     }
+
+    @Test
+    fun wildcardImageTypeIsAcceptedAsGenericImageMarker() {
+        // Peers mark images whose concrete type is unknown as image/*, and the reference host
+        // does not constrain the type at all. The image/ prefix already allows every image
+        // subtype, so accepting the wildcard widens nothing; other wildcards stay refused.
+        assertEquals("image/*", JsClipboardSyncMediaPublish.normalizeMimeType("image/*"))
+        assertTrue(JsClipboardSyncMediaPublish.isAllowedMimeType("image/*"))
+        val target = RecordingTarget()
+        publish(target, mimeType = "image/*", displayName = "screenshot.png")
+        assertEquals("image/*", target.stagedMime)
+        assertEquals("screenshot.png", target.stagedName)
+        assertEquals(listOf("stage", "history", "clip"), target.steps)
+        for (rejected in listOf("application/*", "text/*", "*/png", "*")) {
+            val refused = RecordingTarget()
+            val failure = runCatching { publish(refused, mimeType = rejected) }.exceptionOrNull()
+            assertNotNull("mime must be refused: " + rejected, failure)
+            assertTrue(failure is IllegalArgumentException)
+            assertTrue(refused.steps.isEmpty())
+        }
+    }
 }

@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.ui.main.stats
 
 import org.fcitx.fcitx5.android.data.stats.StatsDay
+import org.fcitx.fcitx5.android.data.stats.StatsSchemaDay
 import org.fcitx.fcitx5.android.data.stats.StatsTotals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,5 +66,26 @@ class StatsDailySeriesTest {
             val finalBarSize = if (yearCount % yearsPerBar == 0) yearsPerBar else yearCount % yearsPerBar
             assertEquals(days.takeLast(finalBarSize).sumOf { it.totals.characters }, series.values.last())
         }
+    }
+    @Test fun monthCalendarUsesMondayWeeksAndMarksEmptyDaysWithoutInventingCounts() {
+        val days = listOf(day(LocalDate.of(2026, 11, 2), 8), day(LocalDate.of(2026, 11, 30), 3))
+        val cells = StatsCalendarSeries.month(days, 2026, 11, "2026-11-02")
+        assertEquals(42, cells.size)
+        assertEquals("2026-11-02", cells[7].day)
+        assertEquals(8L, cells[7].characters)
+        assertTrue(cells[7].today)
+        assertEquals(0L, cells[8].characters)
+        assertEquals("2026-11-30", cells[35].day)
+        assertEquals(null, cells[36].day)
+    }
+
+    @Test fun correctionSeriesKeepsSchemesSeparateAndSkipsUnmeasuredRates() {
+        val series = StatsCorrectionSeries.build(listOf(
+            StatsSchemaDay("a", "2026-11-01", StatsTotals(keys=4, deletions=1, classifiedKeys=4, composingKeys=2, composingDeletions=1)),
+            StatsSchemaDay("b", "2026-11-01", StatsTotals(keys=2, deletions=1))))
+        assertEquals(2, series.size)
+        assertEquals(0.5, series[0].rate!!, 0.001)
+        assertEquals(1L, series[0].deletions)
+        assertEquals(null, series[1].rate)
     }
 }

@@ -14,8 +14,8 @@ import java.io.File
 /** Optional local statistics. Input callers only enqueue bounded values; one IO worker owns storage. */
 class InputStats internal constructor(private val context: Context, databaseName: String = "input-statistics.db") {
     private sealed interface Command {
-        data class KeyBatch(val entries: List<StatsKeySample>, val epoch: Long) : Command
-        data class Commit(val id: String, val name: String, val count: Int, val codeLength: Int, val words: String?, val wall: Long, val mono: Long, val epoch: Long, val composing: Boolean) : Command
+        data class KeyBatch(val entries: List<StatsKeySample>, val epoch: Long, val correctionRevision: Long) : Command
+        data class Commit(val id: String, val name: String, val count: Int, val codeLength: Int, val words: String?, val wall: Long, val mono: Long, val epoch: Long, val composing: Boolean, val correctionRevision: Long) : Command
         data class Heat(val id: String, val name: String, val label: String, val wall: Long, val epoch: Long) : Command
         data object EndSession : Command
         class Task(val epoch: Long, val run: suspend () -> Unit) : Command
@@ -29,6 +29,9 @@ class InputStats internal constructor(private val context: Context, databaseName
     @Volatile var recordingEpoch: Long = 0
         private set
     private var appliedEpoch = 0L
+    private var correctionRevision = 0L
+    private var appliedCorrectionRevision = 0L
+    private val corrections = StatsCorrectionTracker()
     private var enabledRevision = 0L
     private var wordsRevision = 0L
     private var pendingEvents = 0
@@ -100,12 +103,23 @@ class InputStats internal constructor(private val context: Context, databaseName
                     // Already accepted records before that barrier still belong to the old state.
                     if (epoch != null && epoch != appliedEpoch) continue
                     try {
+                        val revision = when (command) {
+                            is Command.KeyBatch -> command.correctionRevision
+                            is Command.Commit -> command.correctionRevision
+                            else -> null
+                        }
+                        if (revision != null && revision != appliedCorrectionRevision) {
+                            corrections.reset(); appliedCorrectionRevision = revision
+                        }
                         when (command) {
                             is Command.KeyBatch -> command.entries.forEach(::key)
                             is Command.Commit -> commit(command)
                             is Command.Heat -> bucket(command.id, command.name, command.wall).heat(command.label)
-                            Command.EndSession -> finishSession()
-                            is Command.Task -> { appliedEpoch = maxOf(appliedEpoch, command.epoch); command.run() }
+                            Command.EndSession -> { corrections.reset(); finishSession() }
+                            is Command.Task -> {
+                                if (command.epoch != appliedEpoch) corrections.reset()
+                                appliedEpoch = maxOf(appliedEpoch, command.epoch); command.run()
+                            }
                         }
                         sinceFlush = if (dirty.isEmpty() && !schemaDirty) 0 else sinceFlush + weight
                         if (sinceFlush >= 64) { flush(); sinceFlush = 0 }
@@ -120,14 +134,14 @@ class InputStats internal constructor(private val context: Context, databaseName
     fun recordKey(schemaId: String, schemaName: String, keyId: String, isDeletion: Boolean = false,
         composing: Boolean = false, sensitive: Boolean = false, wallTimeMs: Long = System.currentTimeMillis(),
         monotonicTimeMs: Long = SystemClock.elapsedRealtime(), expectedEpoch: Long = recordingEpoch): Boolean {
-        if (!accepting || sensitive) return false
+        if (!accepting) return false
         return recordKeys(listOf(StatsKeySample(schemaId, schemaName, keyId, isDeletion, composing, wallTimeMs, monotonicTimeMs)), expectedEpoch, sensitive)
     }
 
     fun recordKeys(entries: List<StatsKeySample>, expectedEpoch: Long = recordingEpoch, sensitive: Boolean = false): Boolean =
         record(sensitive, expectedEpoch, entries.size) {
             if (entries.any { !valid(it.schemaId, it.schemaName, it.wallTimeMs) || it.monotonicTimeMs < 0 || !StatsLimits.label(it.keyId) }) null
-            else Command.KeyBatch(entries.toList(), expectedEpoch)
+            else Command.KeyBatch(entries.toList(), expectedEpoch, correctionRevision)
         }
 
     fun recordDropped(count: Long, expectedEpoch: Long = recordingEpoch): Boolean = synchronized(enqueueLock) {
@@ -136,14 +150,34 @@ class InputStats internal constructor(private val context: Context, databaseName
         true
     }
 
-    /** codeLength already includes the commit-trigger key. Mixed or non-Han commits are not counted. */
+    /**
+     * Returns whether the commit counted toward Han statistics. Candidate taps and key releases
+     * may have no DOWN event, so even a filtered commit must deliver its post-operation state.
+     * codeLength already includes the commit-trigger key.
+     */
     fun recordCommit(schemaId: String, schemaName: String, text: String, codeLength: Int,
         sensitive: Boolean = false, wallTimeMs: Long = System.currentTimeMillis(),
         monotonicTimeMs: Long = SystemClock.elapsedRealtime(), expectedEpoch: Long = recordingEpoch,
-        composing: Boolean = false): Boolean = record(sensitive, expectedEpoch) {
-        val count = StatsText.characters(text)
-        if (!valid(schemaId, schemaName, wallTimeMs) || monotonicTimeMs < 0 || count == 0 || codeLength !in 0..StatsLimits.MAX_CODE_LENGTH) null
-        else Command.Commit(schemaId, schemaName, count, codeLength, text.takeIf { acceptingWords }, wallTimeMs, monotonicTimeMs, expectedEpoch, composing)
+        composing: Boolean = false): Boolean {
+        var count = 0
+        return record(sensitive, expectedEpoch) {
+            if (!valid(schemaId, schemaName, wallTimeMs) || monotonicTimeMs < 0 || text.isEmpty()) return@record null
+            if (codeLength in 0..StatsLimits.MAX_CODE_LENGTH) count = StatsText.characters(text)
+            Command.Commit(schemaId, schemaName, count, codeLength, text.takeIf { count > 0 && acceptingWords },
+                wallTimeMs, monotonicTimeMs, expectedEpoch, composing, correctionRevision)
+        } && count > 0
+    }
+
+    /**
+     * Returns whether a state-only commit notification was accepted. Editor-rejected commits
+     * still carry Rime's post-operation composition state, but their text must neither count nor enter vocabulary.
+     */
+    fun recordCommitState(schemaId: String, schemaName: String, sensitive: Boolean = false,
+        wallTimeMs: Long = System.currentTimeMillis(), monotonicTimeMs: Long = SystemClock.elapsedRealtime(),
+        expectedEpoch: Long = recordingEpoch, composing: Boolean = false): Boolean = record(sensitive, expectedEpoch) {
+        if (!valid(schemaId, schemaName, wallTimeMs) || monotonicTimeMs < 0) null
+        else Command.Commit(schemaId, schemaName, 0, 0, null,
+            wallTimeMs, monotonicTimeMs, expectedEpoch, composing, correctionRevision)
     }
 
     /** Heat counts actual soft-key presses; it is separate from admitted Rime DOWN events. */
@@ -163,7 +197,14 @@ class InputStats internal constructor(private val context: Context, databaseName
 
     private fun valid(id: String, name: String, wall: Long) = StatsLimits.schema(id) && name.length <= 128 && wall in 0..253402214400000L
     private inline fun record(sensitive: Boolean, expectedEpoch: Long, weight: Int = 1, make: () -> Command?): Boolean = synchronized(enqueueLock) {
-        if (!accepting || sensitive || expectedEpoch != recordingEpoch) return false
+        if (!accepting || expectedEpoch != recordingEpoch) return false
+        if (sensitive) {
+            // Sensitive input is privacy-isolated and sessions are recreated across its boundary.
+            // Carrying even memory-only composition state could attribute a later ordinary key to
+            // that isolated session; the revision gap fails closed and leaves it unclassified.
+            correctionRevision++
+            return false
+        }
         if (weight <= 0) return false
         if (weight > StatsLimits.MAX_PENDING || pendingEvents > StatsLimits.MAX_PENDING - weight) {
             dropped(weight.toLong())
@@ -173,6 +214,7 @@ class InputStats internal constructor(private val context: Context, databaseName
         if (commands.trySend(event).isSuccess) { pendingEvents += weight; endAtQueueTail = false; true } else false
     }
     private fun dropped(count: Long) {
+        correctionRevision++
         rejected = StatsLimits.sum(rejected, count)
         mutableSettings.value = mutableSettings.value.copy(rejectedEvents = rejected)
     }
@@ -219,7 +261,8 @@ class InputStats internal constructor(private val context: Context, databaseName
             rows.groupBy { it.day }.toSortedMap().map { (day, buckets) -> StatsDay(day, combineTotals(buckets.map { it.totals })) },
             counts { it.codeLengths }, counts { it.wordLengths }, counts { it.heat }, counts { it.words }, career,
             database.layouts().let { if (schemaId != null) it[schemaId] else if (it.size == 1) it.values.single() else null },
-            recordingEpoch = appliedEpoch)
+            recordingEpoch = appliedEpoch,
+            schemaDaily = rows.map { StatsSchemaDay(it.schemaId, it.day, it.totals) })
     }
 
     /** Removes selected daily records; the lifetime character counter is intentionally retained. */
@@ -313,16 +356,23 @@ class InputStats internal constructor(private val context: Context, databaseName
         val active = session ?: SpeedSession(event.schemaId, bucket.day, event.monotonicTimeMs, event.monotonicTimeMs, event.composing).also { session = it }
         active.keys = StatsLimits.sum(active.keys, 1); active.lastKey = event.monotonicTimeMs; active.composing = event.composing
         lastArrival = SystemClock.elapsedRealtime()
-        bucket.key(event.isDeletion)
+        bucket.key(event.isDeletion, corrections.key(event.schemaId, bucket.day, event.monotonicTimeMs, event.composing))
     }
     private fun commit(event: Command.Commit) {
-        val bucket = bucket(event.id, event.name, event.wall)
-        if (session?.let { it.id != event.id || it.day != bucket.day || event.mono < it.first } == true) finishSession()
-        val active = session ?: SpeedSession(event.id, bucket.day, event.mono, event.mono, false).also { session = it }
+        val bucket = if (event.count > 0) bucket(event.id, event.name, event.wall) else null
+        val day = bucket?.day ?: StatsRange.day(event.wall)
+        if (session?.let { it.id != event.id || it.day != day || event.mono < it.first } == true) finishSession()
+        corrections.observe(event.id, day, event.mono, event.composing)
+        lastArrival = SystemClock.elapsedRealtime()
+        if (bucket == null) {
+            // State only: no text, new speed segment, schema, histogram or commit counters.
+            session?.composing = event.composing
+            return
+        }
+        val active = session ?: SpeedSession(event.id, day, event.mono, event.mono, false).also { session = it }
         active.characters = StatsLimits.sum(active.characters, event.count.toLong())
         active.codes = StatsLimits.sum(active.codes, event.codeLength.toLong())
         active.lastCommit = event.mono; active.committedKeys = active.keys; active.composing = event.composing
-        lastArrival = SystemClock.elapsedRealtime()
         bucket.commit(event.count, event.codeLength, event.words)
         val schema = schemaCache.getValue(event.id)
         schemaCache[event.id] = schema.copy(careerCharacters = StatsLimits.sum(schema.careerCharacters, event.count.toLong()))
@@ -350,6 +400,7 @@ class InputStats internal constructor(private val context: Context, databaseName
     }
     private fun requireAvailable() = check(available) { mutableSettings.value.error ?: "Input statistics storage is unavailable" }
     private fun fail(error: Exception) {
+        corrections.reset()
         synchronized(enqueueLock) { accepting = false; acceptingWords = false; recordingEpoch++ }
         appliedEpoch = recordingEpoch
         mutableSettings.value = mutableSettings.value.copy(loaded = true, enabled = false,

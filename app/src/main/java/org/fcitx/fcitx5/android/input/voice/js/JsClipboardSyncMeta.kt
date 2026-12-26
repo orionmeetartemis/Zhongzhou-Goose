@@ -21,6 +21,8 @@ internal data class JsClipboardSyncMeta(
     val permissions: Set<String>,
     val endpointSettings: List<JsClipboardSyncEndpointSetting>,
     val callbacks: Set<String>,
+    /** Host-inferred requests, not grants; preserved separately for declaration provenance. */
+    val inferredPermissions: Set<String> = emptySet(),
 ) {
     companion object {
         private val ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -98,7 +100,14 @@ internal data class JsClipboardSyncMeta(
             // Also accept existing providers with a managed start/stop pair and no local input.
             require("onLocalEntry" in callbacks || ("onStart" in callbacks && "onStop" in callbacks))
 
-            return JsClipboardSyncMeta(id, label, permissions.toSet(), settings, callbacks)
+            // Foxy 947's clipboard-sync.js registers onTick and starts background.every in
+            // onStart, but omits background.task. Treat declaring onTick as a request for
+            // host-scheduled work. This is intentionally a callback-based policy, not source
+            // regex matching or a plugin-ID exemption. The existing permission screen displays
+            // this effective set, and Store still requires fresh source-bound user approval.
+            val inferred = if ("onTick" in callbacks && "background.task" !in permissions)
+                setOf("background.task") else emptySet()
+            return JsClipboardSyncMeta(id, label, permissions.toSet() + inferred, settings, callbacks, inferred)
         }
 
         private fun validCondition(root: JsonObject, declaredSettings: Set<String>): Boolean {
@@ -130,7 +139,9 @@ internal data class JsClipboardSyncMeta(
 internal fun JsClipboardSyncMeta.toJsonObject(): JsonObject = buildJsonObject {
     put("id", id)
     put("label", label)
-    put("permissions", buildJsonArray { permissions.sorted().forEach { add(JsonPrimitive(it)) } })
+    // Persist the original declaration, not a claim that the script explicitly requested the
+    // inferred permission. Parsing recomputes the same effective requests from callbacks.
+    put("permissions", buildJsonArray { (permissions - inferredPermissions).sorted().forEach { add(JsonPrimitive(it)) } })
     put("endpointSettings", buildJsonArray {
         endpointSettings.forEach { setting ->
             add(buildJsonObject {

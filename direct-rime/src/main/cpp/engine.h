@@ -50,9 +50,7 @@ struct EngineLog {
     void (*write)(RimeLogLevel, const char*) = nullptr;
 #endif
 };
-#ifdef RIME_EVO_CODE_CHOICE_GRAPH
 bool hasCodeChoiceGraph(RimeApi* api);
-#endif
 
 class Engine {
 public:
@@ -148,7 +146,6 @@ private:
     void prepareCodeChoices();
     void clearCodeChoices();
     bool readCodeChoices(const Snapshot& snapshot, std::vector<Tab>& tabs, ChoiceRefresh refresh);
-#ifdef RIME_EVO_CODE_CHOICE_GRAPH
     bool applyCodeChoice(const Tab& choice);
     std::vector<Tab> positionedTabs(ChoiceRefresh refresh);
     struct PickedCode {
@@ -162,7 +159,6 @@ private:
         std::vector<PickedCode> selected;
         std::vector<Tab> tabs;
     } picker_;
-#endif
     bool selectCodeChoice(int index);
     void initialize(bool fullCheck);
     void acceptUsableDeployment();
