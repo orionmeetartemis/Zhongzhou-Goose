@@ -111,6 +111,14 @@
         }
       ]
     ],
+    "九键": {
+      "__meta__": {"candidate_filter_mode": "pinyin"},
+      "default": [[
+        {"type":"MacroKey","label":"abc","sharedLetters":["a","b","c"]},
+        {"type":"SpaceKey"},
+        {"type":"BackspaceKey"}
+      ]]
+    },
     "wanxiang_t9": {
       "default": [
         [
@@ -163,7 +171,18 @@
       ],
       "__meta__": {
         "keyboard_height_percent": 38,
-        "keyboard_height_percent_landscape": 46
+        "keyboard_height_percent_landscape": 46,
+        "candidate_filter_mode": "stroke",
+        "aux_bar": {
+          "position": "left",
+          "size_percent": 15,
+          "pin_last_key": true,
+          "keys": [{"type":"BackspaceKey"}],
+          "t9": {
+            "symbols": ["，", "。"],
+            "keys": [{"type":"ReturnKey"}]
+          }
+        }
       }
     },
     "__layer__:数字": {
@@ -252,9 +271,7 @@
       "__meta__": {
         "keyboard_height_percent": 32,
         "aux_bar": {
-          "position": "above_preedit",
-          "tab_visible_count": 6.5,
-          "pin_last_key": true
+          "position": "above_preedit"
         }
       }
     }

@@ -21,16 +21,21 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 class SubModeManager(
     private val fcitxConnection: FcitxConnection,
     private val allImesFromJson: Array<InputMethodEntry>,
-    private val entries: Map<String, List<List<Map<String, Any?>>>>
+    private val entries: Map<String, List<List<Map<String, Any?>>>>,
+    private val ownerKeys: () -> Set<String> = { entries.keys },
 ) {
 
     var nameToIdMap: Map<String, String> = emptyMap()
         private set
 
+    // Distinct IDs may have the same published name. Keep both rows for the rename chooser.
+    var enabledSchemas: List<Pair<String, String>> = emptyList()
+        private set
+
     /** 显示方案名只用于界面，编辑/新建统一使用文件中已有的键或方案 ID。 */
     fun resolveStorageLabel(layoutName: String, displayLabel: String?): String? =
         LayoutJsonUtils.resolveSubLayoutStorageLabel(
-            entries.keys,
+            ownerKeys(),
             layoutName,
             displayLabel,
             displayLabel?.trim()?.let { nameToIdMap[it] }
@@ -41,17 +46,20 @@ class SubModeManager(
 
     companion object {
         /** Direct Rime 的方案 ID 在 name 中，longText 通常与显示名称相同。 */
-        internal fun resolveSchemaNameToIdMap(actions: Array<Action>, currentLabel: String): Map<String, String> {
+        internal fun resolveSchemaNameToIdMap(actions: Array<Action>, currentLabel: String): Map<String, String> =
+            schemaOptions(actions, currentLabel).toMap()
+
+        internal fun schemaOptions(actions: Array<Action>, currentLabel: String): List<Pair<String, String>> {
             val menu = SubModeMenuResolver.pickSchemeMenu(actions, currentLabel)
                 ?.let { SubModeMenuResolver.takeItemsBeforeSeparator(it) }
                 ?.drop(1)
-                ?: return emptyMap()
+                ?: return emptyList()
             return menu.mapNotNull { item ->
                 val label = SubModeMenuResolver.toMenuLabel(item) ?: return@mapNotNull null
                 val id = item.name.trim().ifEmpty { item.longText.trim() }
                     .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 label to id
-            }.toMap()
+            }.distinct()
         }
 
         /** 已按 ID 配置的子布局只列其实际键，不能再添加一个指向同一份配置的方案名。 */
@@ -160,7 +168,7 @@ class SubModeManager(
         // 编辑器据此既能查看/编辑主题自带的数字层，又不会把它误当成输入方案。
         // 分体排列（__variant__:）仍不单独列出：它是子布局的属性。
         val layerLabels = linkedSetOf<String>()
-        entries.keys.mapNotNull { key ->
+        ownerKeys().mapNotNull { key ->
             LayoutJsonUtils.parseEntryKey(key)?.takeIf { it.layoutName == layoutName }?.subLayout
         }.forEach { subModeLabel ->
             if (subModeLabel.isNotEmpty() && subModeLabel != "default") {
@@ -173,7 +181,7 @@ class SubModeManager(
         }
 
         // 从 displayText 收集
-        val rows = entries[layoutName] ?: return labels.toList()
+        val rows = entries[layoutName].orEmpty()
 
         rows.forEach { row ->
             row.forEach { key ->
@@ -249,7 +257,8 @@ class SubModeManager(
                 val actions = statusAreaActionsCached
                 val fromStatusMenu = extractLabelsFromStatusArea(actions, currentLabel)
 
-                nameToIdMap = resolveSchemaNameToIdMap(actions, currentLabel)
+                enabledSchemas = schemaOptions(actions, currentLabel)
+                nameToIdMap = enabledSchemas.toMap()
 
                 val baseLabels = when {
                     fromStatusMenu.isNotEmpty() -> fromStatusMenu

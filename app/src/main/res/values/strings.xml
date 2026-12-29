@@ -114,9 +114,17 @@
     <string name="text_editing_cursor_prompt_selecting">触控板选取中提示</string>
     <string name="text_editing_cursor_prompt_release_selection">触控板结束选取提示</string>
     <string name="text_editing_prompt_default">留空则使用内置提示文字</string>
-    <string name="text_editing_edit_layout">编辑文本编辑布局</string>
-    <string name="text_editing_edit_layout_summary">常规风格优先打开指定或自动匹配布局，无匹配时使用通用 text_editor；Foxy 始终固定使用 text_editor 底栏。</string>
-    <string name="text_keyboard_layout_copy_source_text_editor">text_editor（文本编辑）</string>
+    <string name="text_editing_foxy_custom_bar">Foxy 底栏：text_editor</string>
+    <string name="text_editing_foxy_builtin_bar">Foxy 底栏：内置六键</string>
+    <string name="layout_template_new">从模板新建布局…</string>
+    <string name="layout_template_title">在「%1$s」中新建布局</string>
+    <string name="layout_template_number">数字键盘（数字）</string>
+    <string name="layout_template_editor">常规编辑面板（editor）</string>
+    <string name="layout_template_foxy">Foxy 底栏（text_editor）</string>
+    <string name="layout_template_exists">%1$s · 已存在</string>
+    <string name="layout_template_created">已新建「%1$s」草稿，保存后写入「%2$s」，不更改布局选择。</string>
+    <string name="layout_template_failed">未能新建布局，请检查套装文件。</string>
+    <string name="text_keyboard_layout_copy_source_text_editor">text_editor（Foxy 底栏）</string>
     <string name="text_editing_abc">ABC</string>
     <string name="text_editing_select_all_short">全选</string>
     <string name="text_editing_cut">剪切</string>
@@ -335,6 +343,11 @@
     <string name="theme_batch_delete_unavailable">内置皮肤不能删除</string>
     <string name="theme_batch_import_hint">可导入 ZIP 或 TGSKIN 主题文件</string>
     <string name="theme_bundle_imported">已导入主题集「%1$s」</string>
+    <string name="theme_bundle_choose">选择「%1$s」要安装的组件</string>
+    <string name="theme_bundle_both">外观和图标主题</string>
+    <string name="theme_bundle_appearance">仅外观主题</string>
+    <string name="theme_bundle_icons">仅图标主题</string>
+    <string name="theme_bundle_icons_installed">已安装图标主题「%1$s」，可在「图标主题」中启用</string>
     <string name="theme_bundle_imported_reused">已复用已有主题集「%1$s」</string>
     <string name="theme_file_operation_error">%1$s：%2$s</string>
     <string name="theme_pair_invalid_name">皮肤对名称无效，请缩短名称或移除斜杠、冒号等字符</string>
@@ -358,7 +371,7 @@
     <string name="theme_batch_select_all">全选</string>
     <string name="theme_batch_clear_selection">取消全选</string>
     <string name="theme_batch_delete_confirm_message">将删除 %1$d 个浅/深色皮肤变体。删除后无法撤销。</string>
-    <string name="theme_batch_import_summary">成功导入 %1$d 个配色，%2$d 个文件失败。</string>
+    <string name="theme_batch_import_summary">成功导入 %1$d 个文件，%2$d 个文件失败。</string>
     <string name="theme_name">主题名称</string>
     <string name="theme_copy_name">%1$s 副本</string>
     <string name="theme_copy_short_name">主题副本</string>
@@ -966,9 +979,6 @@
     <string name="text_keyboard_layout_layout_name">布局名称</string>
     <string name="text_keyboard_layout_layout_name_hint">例如：rime、pinyin</string>
     <string name="numeric_layout_override_title">数字键盘布局</string>
-    <string name="wanxiang_number_sidebar">固定显示左侧运算符栏</string>
-    <string name="wanxiang_number_operators">运算符（每行一项）</string>
-    <string name="wanxiang_number_pad">万象数字盘</string>
     <string name="numeric_layout_override_builtin">内置数字键盘</string>
     <string name="numeric_layout_override_unavailable">%1$s（当前配置中不可用）</string>
     <string name="numeric_layout_override_auto" tools:ignore="MissingTranslation">自动（跟随键盘布局）</string>
@@ -1669,6 +1679,11 @@
     <string name="clipboard_category_bar_expand">展开剪贴板分类栏</string>
     <string name="clipboard_category_bar_collapse">收起剪贴板分类栏</string>
     <string name="theme_standalone_bar">独立圆角顶栏背景</string>
+    <string name="theme_toolbar_background_choose">选择工具栏 PNG</string>
+    <string name="theme_toolbar_background_clear">清除贴图</string>
+    <string name="theme_toolbar_background_preview">工具栏背景预览</string>
+    <string name="theme_toolbar_background_invalid">请选择宽高均不超过 2048 像素、大小不超过 16 MB 的有效 PNG 图片。</string>
+    <string name="theme_toolbar_background_expired">临时图片已失效，已恢复原工具栏背景。请重新选图。</string>
     <string name="theme_bar_surface_image">使用整条顶栏贴图</string>
     <string name="theme_color_backspace_text">退格键文字</string>
     <string name="theme_color_backspace_icon">退格键图标</string>
@@ -1699,8 +1714,6 @@
     <string name="shared_key_members">共键字母（按顺序，用空格分隔）</string>
     <string name="shared_key_members_invalid">请输入 1～4 个互不重复的英文字母</string>
     <string name="code_choice_readable">EVO 拼音筛选使用可读标签</string>
-    <string name="code_choice_sidebar">左侧 EVO 拼音选择器</string>
-    <string name="code_choice_full_width">底部键行占用完整宽度</string>
     <string name="user_dictionaries">用户词管理</string>
     <string name="user_dictionaries_backup">备份</string>
     <string name="user_dictionaries_backup_done">已备份到 %1$s</string>

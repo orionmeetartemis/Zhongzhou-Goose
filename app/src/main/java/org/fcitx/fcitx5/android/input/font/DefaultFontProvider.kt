@@ -34,23 +34,20 @@ class DefaultFontProvider : FontProviderApi {
     private var fontConfigRead = false
     private var nextFontConfigReadAt = 0L
 
-    // Typefaces currently served to the UI. This map is never emptied while a fontset
-    // reload is in flight: the reload builds a fresh map on the worker thread and swaps
-    // it in atomically once complete. Views created between clearCache() and the swap
-    // therefore keep resolving to the previous custom fonts instead of falling back to
-    // the system default (which used to bake "lost font" rows into the reusable rows
-    // cache when a layout reload happened during the reload window).
+    // In-place config edits keep the current data until the next successful load.
+    // A selection change instead replaces the entire set before any theme listeners run.
     @Volatile
     private var servedFontTypefaceMap: MutableMap<String, Typeface?> = mutableMapOf()
+    // Reused views may pass their previously applied custom face as `current` after a switch.
+    // Weak keys avoid keeping old font files mapped once those views are gone.
+    private val previouslyServed = java.util.WeakHashMap<Typeface, Unit>()
     private val cachedTypefaceByPaths = mutableMapOf<List<String>, Typeface?>()
     private val retryableFontKeys = mutableMapOf<String, Int>()
     private var configReadRetriesLeft = MAX_CONFIG_READ_RETRIES
     @Volatile
     private var cachedFontSizeMap: MutableMap<String, Float>? = null
-    @Volatile
-    private var isLoading = false
-    private var preloadPending = false
-    private var cacheGeneration = 0L
+    private var loadingGeneration: Long? = null
+    @Volatile private var cacheGeneration = 0L
 
     // Revision of the served font data: **typefaces and sizes**. It only changes when the
     // served content actually changes (a publish with different content, e.g. after a fontset
@@ -73,7 +70,6 @@ class DefaultFontProvider : FontProviderApi {
     override fun clearCache() {
         synchronized(this) {
             cacheGeneration++
-            if (isLoading) preloadPending = true
             cachedFontConfig = null
             fontConfigRead = false
             nextFontConfigReadAt = 0L
@@ -88,16 +84,43 @@ class DefaultFontProvider : FontProviderApi {
         }
     }
 
-    /**
-     * Preload fonts asynchronously to avoid blocking UI thread.
-     * Call this when keyboard is about to show.
-     */
+    /** FontSets already resolved this profile. Never merge with the previous role maps. */
+    internal fun applySelection(snapshot: FontSets.Snapshot) {
+        val callbacks = synchronized(this) {
+            clearCache()
+            loadingGeneration = null
+            val faces = mutableMapOf<String, Typeface?>().apply { putAll(snapshot.typefaces) }
+            val sizes = snapshot.config.sizes.mapKeysTo(mutableMapOf()) { (key, _) -> "${key}_size" }
+            publishLocked(faces, sizes)
+            fontConfigRead = true
+            preloadCallbacks.toList().also { preloadCallbacks.clear() } to faces.toMutableMap()
+        }
+        callbacks.first.forEach { it(callbacks.second) }
+    }
+
+    private fun publishLocked(fresh: MutableMap<String, Typeface?>, freshSizes: MutableMap<String, Float>) {
+        val fontsChanged = servedFontTypefaceMap != fresh
+        val sizesChanged = cachedFontSizeMap.orEmpty() != freshSizes
+        if (cachedFontSizeMap == null || sizesChanged) cachedFontSizeMap = freshSizes
+        if (fontsChanged || sizesChanged) {
+            // Swap before bumping the revision: a reader that sees the
+            // new revision must never be able to rebuild rows from the
+            // previous data and cache them under the new revision.
+            if (fontsChanged) {
+                servedFontTypefaceMap.values.forEach { if (it != null) previouslyServed[it] = Unit }
+                fresh.values.forEach { if (it != null) previouslyServed.remove(it) }
+                servedFontTypefaceMap = fresh
+            }
+            fontGeneration++
+        }
+    }
+
+    /** Preload fonts asynchronously without blocking view creation. */
     fun preloadFontsAsync(onComplete: ((MutableMap<String, Typeface?>) -> Unit)? = null) {
         var settledSnapshot: MutableMap<String, Typeface?>? = null
         val generationOrNull: Long? = synchronized(this) {
-            if (isLoading) {
+            if (loadingGeneration != null) {
                 onComplete?.let(preloadCallbacks::add)
-                preloadPending = true
                 null
             } else if (SystemClock.elapsedRealtime() < nextFontConfigReadAt) {
                 null
@@ -109,7 +132,7 @@ class DefaultFontProvider : FontProviderApi {
                 null
             } else {
                 onComplete?.let(preloadCallbacks::add)
-                isLoading = true
+                loadingGeneration = cacheGeneration
                 cacheGeneration
             }
         }
@@ -122,13 +145,14 @@ class DefaultFontProvider : FontProviderApi {
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val startedAt = SystemClock.elapsedRealtime()
             try {
-                val (activeGeneration, config) = fontConfigSnapshot()
-                val keys = config?.paths?.keys?.filterNot { it.endsWith("_size") }.orEmpty()
+                val (activeGeneration, read) = fontConfigSnapshot()
                 if (activeGeneration != generation) return@execute
+                val config = read.getOrNull()
+                val keys = config?.paths?.keys?.filterNot { it.endsWith("_size") }.orEmpty()
                 // Sizes are resolved here but only published together with the typefaces
                 // below: a reader that observes the new revision must never see the new
                 // typefaces with the previous sizes (or a size that no revision accounts for).
-                val freshSizes = config?.let(::resolveFontSizes)
+                val freshSizes = config?.let(::resolveFontSizes) ?: mutableMapOf()
                 // Build the replacement map in isolation; the currently served map stays
                 // untouched so concurrent view creation keeps seeing the old fonts.
                 val fresh = mutableMapOf<String, Typeface?>()
@@ -145,23 +169,15 @@ class DefaultFontProvider : FontProviderApi {
                         if (cacheGeneration != generation) {
                             null
                         } else {
-                            // A failed/absent config read must never wipe already served
-                            // fonts: keep publishing the previous data (and revision) so
-                            // the UI never flashes back to the system default. Only
-                            // publish when a config was resolved, or when nothing has
-                            // ever been served yet (initial empty state).
-                            if (config != null || servedFontTypefaceMap.isEmpty()) {
-                                val fontsChanged = servedFontTypefaceMap != fresh
-                                val sizesChanged = freshSizes != null && cachedFontSizeMap != freshSizes
-                                if (fontsChanged || sizesChanged) {
-                                    // Swap before bumping the revision: a reader that sees the
-                                    // new revision must never be able to rebuild rows from the
-                                    // previous data and cache them under the new revision.
-                                    if (fontsChanged) servedFontTypefaceMap = fresh
-                                    if (sizesChanged) cachedFontSizeMap = freshSizes
-                                    fontGeneration++
-                                }
+                            // A missing fontset.json is a valid empty default set. Publish BOTH
+                            // empty maps on a switch to it. Only an actual read/decode failure
+                            // retains the previously served data while retries are pending.
+                            if (read.isSuccess) {
+                                publishLocked(fresh, freshSizes)
                             }
+                            // Settle before handing off callbacks. A late subscriber now
+                            // sees the settled map rather than waiting for a nonexistent load.
+                            loadingGeneration = null
                             preloadCallbacks.toList().also { preloadCallbacks.clear() } to
                                 servedFontTypefaceMap.toMutableMap()
                         }
@@ -175,10 +191,10 @@ class DefaultFontProvider : FontProviderApi {
                 }
             } finally {
                 val retry = synchronized(this) {
-                    val shouldRetry = preloadPending && cacheGeneration != generation
-                    preloadPending = false
-                    isLoading = false
-                    shouldRetry
+                    if (loadingGeneration == generation) {
+                        loadingGeneration = null
+                        cacheGeneration != generation
+                    } else false
                 }
                 if (retry) preloadFontsAsync()
             }
@@ -192,42 +208,35 @@ class DefaultFontProvider : FontProviderApi {
         }
 
     override fun resolveTypeface(key: String, current: Typeface?): Typeface {
-        val resolved = synchronized(this) {
-            servedFontTypefaceMap[key]
-                ?: servedFontTypefaceMap["font"]
+        val fallback = synchronized(this) {
+            servedFontTypefaceMap[key]?.let { return it }
+            servedFontTypefaceMap["font"]?.let { return it }
+            current?.takeUnless { previouslyServed.containsKey(it) } ?: Typeface.DEFAULT
         }
-        if (resolved != null) return resolved
         requestPreloadIfNeeded()
-        return current ?: Typeface.DEFAULT
+        return fallback
     }
 
     private fun requestPreloadIfNeeded() {
         val needsPreload = synchronized(this) {
             (!fontConfigRead || retryableFontKeys.isNotEmpty()) &&
-                !isLoading && SystemClock.elapsedRealtime() >= nextFontConfigReadAt
+                loadingGeneration == null && SystemClock.elapsedRealtime() >= nextFontConfigReadAt
         }
         if (needsPreload) preloadFontsAsync()
     }
 
-    private fun fontConfigSnapshot(): Pair<Long, FontConfig?> {
+    private fun fontConfigSnapshot(): Pair<Long, Result<FontConfig?>> {
         val generation = synchronized(this) {
-            cachedFontConfig?.let { return cacheGeneration to it }
+            cachedFontConfig?.let { return cacheGeneration to Result.success(it) }
             cacheGeneration
         }
         val loaded = readFontConfig()
         return synchronized(this) {
             if (cacheGeneration != generation) {
-                cacheGeneration to null
+                cacheGeneration to Result.success(null)
             } else {
-                val config = cachedFontConfig ?: loaded
-                if (config != null) {
-                    cachedFontConfig = config
-                    fontConfigRead = true
-                    nextFontConfigReadAt = 0L
-                } else if (fontsetConfigAbsent()) {
-                    // No fontset file yet (fresh install): settle on the empty config
-                    // instead of polling forever. Saving the fontset in settings calls
-                    // clearCache() which re-reads the now-existing file.
+                if (loaded.isSuccess) {
+                    cachedFontConfig = loaded.getOrNull()
                     fontConfigRead = true
                     nextFontConfigReadAt = 0L
                 } else if (configReadRetriesLeft > 0) {
@@ -241,30 +250,24 @@ class DefaultFontProvider : FontProviderApi {
                     fontConfigRead = true
                     nextFontConfigReadAt = 0L
                 }
-                generation to config
+                generation to loaded
             }
         }
     }
 
-    private fun readFontConfig(): FontConfig? {
-        val snapshot = ConfigProviders.readFontsetPathMapSnapshot().getOrNull() ?: return null
-        val sourceDir = snapshot.file?.parentFile ?: return null
-        // Named sets and theme-bound profiles keep their JSON in subdirectories, while
-        // imported font files remain in the shared app-owned fonts directory.
-        val fontsDir = if (ConfigProviders.provider === DefaultConfigProvider) {
-            UserConfigFiles.fontsDir() ?: sourceDir
-        } else {
-            sourceDir
+    private fun readFontConfig(): Result<FontConfig?> =
+        ConfigProviders.readFontsetPathMapSnapshot().mapCatching { snapshot ->
+            if (snapshot == null) return@mapCatching null
+            val sourceDir = requireNotNull(snapshot.file?.parentFile)
+            // Named sets and theme-bound profiles keep their JSON in subdirectories, while
+            // imported font files remain in the shared app-owned fonts directory.
+            val fontsDir = if (ConfigProviders.provider === DefaultConfigProvider) {
+                UserConfigFiles.fontsDir() ?: sourceDir
+            } else {
+                sourceDir
+            }
+            FontConfig(snapshot.value, fontsDir, sourceDir)
         }
-        return FontConfig(snapshot.value, fontsDir, sourceDir)
-    }
-
-    /**
-     * True when no fontset file exists at all (fresh install). A missing file is a
-     * settled empty configuration, not a transient failure worth retrying.
-     */
-    private fun fontsetConfigAbsent(): Boolean =
-        ConfigProviders.fontsetFile()?.exists() != true
 
     private fun loadTypeface(
         key: String,

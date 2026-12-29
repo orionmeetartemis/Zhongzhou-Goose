@@ -17,6 +17,8 @@ import android.provider.OpenableColumns
 import android.util.AtomicFile
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import org.fcitx.fcitx5.android.data.BundledPresets
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemeStoragePaths
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
@@ -104,7 +106,8 @@ object FontSets {
         return activeGlobalSetName(context)
     }
 
-    fun boundFontSetNameOrNull(): String? = boundFontSetName
+    /** Only report a resolved binding. Keep the requested name internally for a later install. */
+    fun boundFontSetNameOrNull(): String? = boundFontSetName.takeIf { boundFontSetSnapshot != null }
 
     fun displaySetName(name: String): String =
         if (name == DEFAULT_SET_NAME) "默认" else name
@@ -148,7 +151,6 @@ object FontSets {
 
     fun existingFontSetName(context: Context, setName: String): String? {
         val name = setName.trim()
-        if (fontSetExists(context, name)) return name
         return name.takeIf { fontSetExists(context, it) }
     }
 
@@ -216,7 +218,8 @@ object FontSets {
     private fun resolveNamedSetSnapshotBlocking(context: Context, requestedName: String): Snapshot? {
         ensureEnvironmentPrepared(context)
         val setName = existingFontSetName(context, requestedName) ?: return null
-        val config = runCatching { readFontSetBlocking(context, setName) }.getOrNull() ?: return null
+        val config = runCatching { readFontSetBlocking(context, setName) }.getOrNull()
+            ?: return if (setName == DEFAULT_SET_NAME) Snapshot() else null
         val key = computeSignature(context, setName, config)
         synchronized(resolvedSetCache) {
             resolvedSetCache[setName]?.let { (cachedKey, snap) ->
@@ -241,19 +244,18 @@ object FontSets {
     /** 根据当前激活的键盘皮肤同步字体集绑定（同时向后兼容遗留 `boundFont`）。 */
     fun syncThemeBinding(context: Context, boundFontSet: String?, legacyBoundFont: String? = null) {
         val normalizedSet = boundFontSet?.trim()?.takeIf { it.isNotEmpty() }
-        if (normalizedSet != null) {
-            val resolved = resolveNamedSetSnapshotBlocking(context, normalizedSet)
-            boundFontSetName = existingFontSetName(context, normalizedSet) ?: normalizedSet
+        val resolved = normalizedSet?.let { resolveNamedSetSnapshotBlocking(context, it) }
+        val spec = if (normalizedSet == null) legacyBoundFont?.trim()?.takeIf { it.isNotEmpty() } else null
+        val legacy = resolveBoundFontTypeface(context, spec)
+        synchronized(this) {
+            if (boundFontSetSnapshot !== resolved || boundFontSetName != normalizedSet || themeBoundFontSpec != spec) {
+                revision++
+            }
+            boundFontSetName = normalizedSet
             boundFontSetSnapshot = resolved
-            themeBoundFontSpec = null
-            themeBoundTypeface = null
-            return
+            themeBoundFontSpec = spec
+            themeBoundTypeface = legacy
         }
-        boundFontSetName = null
-        boundFontSetSnapshot = null
-        val normalizedLegacy = legacyBoundFont?.trim()?.takeIf { it.isNotEmpty() }
-        themeBoundFontSpec = normalizedLegacy
-        themeBoundTypeface = resolveBoundFontTypeface(context, normalizedLegacy)
     }
 
     fun prewarmBoundFont(context: Context, spec: String?) {
@@ -385,7 +387,7 @@ object FontSets {
         if (targetName == currentGlobal) {
             globalSetName = currentGlobal
             publish(context, currentGlobal, validated, resolved, forceNotify = boundChanged)
-            ConfigProviders.notifyFontsetChanged()
+            if (isBound || boundFontSetSnapshot == null) ConfigProviders.notifyFontsetChanged()
         } else if (boundChanged) {
             revision++
             main.post { listeners.forEach { it() } }
@@ -435,7 +437,7 @@ object FontSets {
 
     suspend fun renameFontSet(context: Context, oldName: String, newRawName: String): String =
         withContext(dispatcher) {
-            require(oldName != DEFAULT_SET_NAME) { "默认字体集不支持重命名" }
+            require(oldName == oldName.trim() && oldName != DEFAULT_SET_NAME) { "默认字体集不支持重命名" }
             val newName = validateCustomSetName(newRawName)
             if (oldName == newName) return@withContext newName
             require(fontSetExists(context, oldName)) { "原字体集不存在" }
@@ -458,17 +460,18 @@ object FontSets {
                 resolvedSetCache.remove(oldName)
                 resolvedSetCache.remove(newName)
             }
-            if (FontSetPreferences.active(context) == oldName) {
+            val wasGlobal = FontSetPreferences.active(context)?.trim() == oldName
+            if (wasGlobal) {
                 FontSetPreferences.setActive(context, newName)
                 globalSetName = newName
-                ConfigProviders.notifyFontsetChanged()
             }
-            if (boundFontSetName == oldName) {
-                boundFontSetName = newName
-            }
-            main.post {
-                org.fcitx.fcitx5.android.data.theme.ThemeManager.updateBoundFontSetName(oldName, newName)
-            }
+            if (boundFontSetName == oldName) boundFontSetName = newName
+            // The theme manager updates references synchronously and dispatches UI work itself.
+            // A delete immediately following rename must already see the new references.
+            ThemeManager.updateBoundFontSetName(oldName, newName)
+            BundledPresets.markFontSetRemoved(oldName)
+            ConfigProviders.renameThemeFontset(oldName, newName)
+            if (wasGlobal && boundFontSetSnapshot == null) ConfigProviders.notifyFontsetChanged()
             newName
         }
 
@@ -501,31 +504,43 @@ object FontSets {
         }
     }
 
+    /** The editor checks before asking for confirmation; the worker checks again before deletion. */
+    internal fun deletionBlockReason(name: String): String? {
+        val themes = ThemeManager.themesBindingFontSet(name).map { it.name }.distinct()
+        if (themes.isEmpty()) return null
+        return "以下主题仍在使用字体集「${displaySetName(name)}」：\n\n" +
+            themes.joinToString("\n") { "• $it" } +
+            "\n\n请前往「主题管理」，为以上每个主题选择「绑定字体集」→「跟随全局」。全部解绑后即可删除。"
+    }
+
     suspend fun deleteFontSet(context: Context, name: String) = withContext(dispatcher) {
         require(name != DEFAULT_SET_NAME) { "默认字体集不可删除" }
-        require(org.fcitx.fcitx5.android.data.theme.ThemeManager.themesBindingFontSet(name).isEmpty()) {
-            "此字体集仍被主题绑定，请先解除绑定"
-        }
+        require(name.isNotBlank() && name == name.trim()) { "字体集名称无效" }
         val file = configFile(context, name)
+        deletionBlockReason(name)?.let { throw IllegalArgumentException(it) }
         require(file.isFile && file.delete()) { "无法删除字体集" }
+        BundledPresets.markFontSetRemoved(name)
         synchronized(resolvedSetCache) { resolvedSetCache.remove(name) }
-        if (FontSetPreferences.active(context) == name) {
+        val wasGlobal = FontSetPreferences.active(context)?.trim() == name
+        if (wasGlobal) {
             FontSetPreferences.setActive(context, DEFAULT_SET_NAME)
             globalSetName = DEFAULT_SET_NAME
-            publish(context, DEFAULT_SET_NAME, readFontSetBlocking(context, DEFAULT_SET_NAME))
-            ConfigProviders.notifyFontsetChanged()
+            val fallback = runCatching { readFontSetBlocking(context, DEFAULT_SET_NAME) }
+                .onFailure { Timber.w(it, "Default font set could not be loaded") }.getOrDefault(FontSet())
+            publish(context, DEFAULT_SET_NAME, fallback)
+            if (boundFontSetSnapshot == null) ConfigProviders.notifyFontsetChanged()
         }
     }
 
     suspend fun selectGlobalFontSet(context: Context, name: String) = withContext(dispatcher) {
         val target = if (name == DEFAULT_SET_NAME) DEFAULT_SET_NAME else name.trim()
         require(fontSetExists(context, target)) { "字体集不存在：$target" }
-        FontSetPreferences.setActive(context, target)
-        globalSetName = target
         val config = readFontSetBlocking(context, target)
         val resolved = resolve(context, config, target).copy(config = config)
-        publish(context, target, config, resolved, forceNotify = true)
-        ConfigProviders.notifyFontsetChanged()
+        FontSetPreferences.setActive(context, target)
+        globalSetName = target
+        publish(context, target, config, resolved)
+        if (boundFontSetSnapshot == null) ConfigProviders.notifyFontsetChanged()
     }
 
     private fun computeSignature(context: Context, setName: String, config: FontSet): String {
@@ -553,14 +568,24 @@ object FontSets {
         val unchangedContent = !forceNotify && nextSnapshot == globalSnapshot
         globalSnapshot = nextSnapshot
         signature = nextSignature
+        // Keep the latest global snapshot ready for unlinking without disturbing a bound IME.
+        if (boundFontSetSnapshot != null && !forceNotify) return
         revision++
         if (!unchangedContent) {
             main.post { listeners.forEach { it() } }
         }
     }
 
+    /** One entry per selectable filename, even when a skin also ships a private copy. */
+    internal fun availableFontFilesBlocking(context: Context, setName: String? = null): List<String> {
+        val profileDir = setName?.let { themeProfileFile(context, it)?.parentFile }
+        return (directory(context).listFiles().orEmpty().asSequence() + profileDir?.listFiles().orEmpty().asSequence())
+            .filter { it.isFile && FontSet.validFileName(it.name) }
+            .map { it.name }.distinct().sorted().toList()
+    }
+
     suspend fun available(context: Context): List<String> = withContext(dispatcher) {
-        directory(context).listFiles().orEmpty().filter { it.isFile && FontSet.validFileName(it.name) }.map { it.name }.sorted()
+        availableFontFilesBlocking(context)
     }
 
     suspend fun preview(context: Context, config: FontSet, setName: String = DEFAULT_SET_NAME): Snapshot =
@@ -708,11 +733,13 @@ object FontSets {
         val activeName = activeGlobalSetName(context)
         globalSetName = activeName
         val globalConfig = readFontSetBlocking(context, activeName)
-        val boundName = boundFontSetName
+        val (boundName, previous) = synchronized(this) { boundFontSetName to boundFontSetSnapshot }
         val refreshedBound = boundName?.let { resolveNamedSetSnapshotBlocking(context, it) }
-        val boundChanged = boundName == boundFontSetName && refreshedBound != boundFontSetSnapshot
-        if (boundChanged) {
-            boundFontSetSnapshot = refreshedBound
+        val boundChanged = synchronized(this) {
+            if (boundName == boundFontSetName && previous === boundFontSetSnapshot && refreshedBound != previous) {
+                boundFontSetSnapshot = refreshedBound
+                true
+            } else false
         }
         publish(context, activeName, globalConfig, forceNotify = boundChanged)
         if (notifyConfig) ConfigProviders.notifyFontsetChanged()

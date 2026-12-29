@@ -18,10 +18,12 @@ class NumericLayoutResolverTest {
 
     private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
+    private val rows = """[[{"type":"NumPadKey","label":"1","sym":65457}]]"""
+
     private val kitLayout = json(
         """
         {
-          "rime": {"default": [], "__layer__:数字": []},
+          "rime": {"default": [], "__layer__:数字": $rows},
           "text_editor": []
         }
         """.trimIndent()
@@ -96,12 +98,32 @@ class NumericLayoutResolverTest {
     }
 
     @Test
+    fun retiredOverrideMeansAutoEvenIfTheOldTokenIsARealKey() {
+        val restored = json("""{"@wanxiang-number":$rows,"@builtin":$rows,"数字":$rows}""")
+        assertEquals("", NumericLayoutResolver.normalizePreference(" @wanxiang-number "))
+        assertEquals("数字", NumericLayoutResolver.resolve(restored, " @wanxiang-number ", listOf("rime")))
+        assertNull(NumericLayoutResolver.resolve(restored, "@builtin", listOf("rime")))
+        assertNull(NumericLayoutResolver.resolve(json("""{"@wanxiang-number":$rows}"""), "@wanxiang-number", listOf("rime")))
+    }
+
+    @Test
+    fun unusableExplicitAndPreferredLayersFallThroughToAnotherMatchThenBuiltin() {
+        for (bad in listOf("[]", "[[]]", "[1]", "[[null]]", "{}", """{"__variant__:split":$rows}""",
+            """{"__meta__":{"keyboard_height_percent":42}}""", """[[{"type":"PlaceholderKey"}]]""",
+            """[[{"type":"MacroKey"}]]""", """[[{"type":"unknown"}]]""")) {
+            val root = json("""{"broken":$bad,"rime":{"__layer__:数字":$bad,"__layer__:123":$rows}}""")
+            assertEquals(bad, "rime:__layer__:123", NumericLayoutResolver.resolve(root, "broken", listOf("rime")))
+            assertNull(bad, NumericLayoutResolver.resolve(json("""{"数字":$bad}"""), "数字", listOf("rime")))
+        }
+    }
+
+    @Test
     fun ambiguousBasesNeedAPreferredBase() {
         val twoBases = json(
             """
             {
-              "rime": {"default": [], "__layer__:数字": []},
-              "other": {"default": [], "__layer__:123": []}
+              "rime": {"default": [], "__layer__:数字": $rows},
+              "other": {"default": [], "__layer__:123": $rows}
             }
             """.trimIndent()
         )
@@ -127,7 +149,7 @@ class NumericLayoutResolverTest {
               "default": [],
               "rime": {"default": [], "wanxiang_t9": []},
               "text_editor": [],
-              "数字": {"default": [["1"]], "__variant__:split": [["1"]]}
+              "数字": {"default": $rows, "__variant__:split": $rows}
             }
             """.trimIndent()
         )
@@ -145,8 +167,8 @@ class NumericLayoutResolverTest {
         val both = json(
             """
             {
-              "rime": {"default": [], "__layer__:数字": []},
-              "数字": {"default": []}
+              "rime": {"default": [], "__layer__:数字": $rows},
+              "数字": {"default": $rows}
             }
             """.trimIndent()
         )
@@ -159,8 +181,8 @@ class NumericLayoutResolverTest {
             """
             {
               "rime": {"default": []},
-              "other": {"__layer__:数字": []},
-              "数字": {"default": [["1"]]}
+              "other": {"__layer__:数字": $rows},
+              "数字": {"default": $rows}
             }
             """.trimIndent()
         )
@@ -169,7 +191,7 @@ class NumericLayoutResolverTest {
 
     @Test
     fun explicitStandaloneLayoutKeyResolves() {
-        val sandy = json("""{"rime": {"default": []}, "数字": {"default": []}}""")
+        val sandy = json("""{"rime": {"default": []}, "数字": {"default": $rows}}""")
         assertEquals("数字", NumericLayoutResolver.resolve(sandy, "数字", listOf("rime")))
     }
 
@@ -184,7 +206,7 @@ class NumericLayoutResolverTest {
         val many = json(
             """
             {
-              "rime": {"default": [], "__layer__:numpad": [], "__layer__:数字": []}
+              "rime": {"default": [], "__layer__:numpad": $rows, "__layer__:数字": $rows}
             }
             """.trimIndent()
         )

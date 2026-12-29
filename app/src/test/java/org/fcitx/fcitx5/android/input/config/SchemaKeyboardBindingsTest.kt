@@ -14,7 +14,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
@@ -134,9 +133,7 @@ class SchemaKeyboardBindingsTest {
     }
 
     @Test fun presetRenameKeepsUserCopiesAndMigratesOnlyRetiredBindings() {
-        fun migrate() = ReflectionHelpers.callInstanceMethod<Unit>(
-            BundledPresets, "ensureLayoutProfile", ReflectionHelpers.ClassParameter.from(Boolean::class.java, false)
-        )
+        fun migrate() = BundledPresets.ensureLayoutProfile()
         val original = requireNotNull(UserConfigFiles.textKeyboardLayoutJson("蓝狐狸"))
         val renamed = requireNotNull(UserConfigFiles.textKeyboardLayoutJson("普蓝"))
         original.parentFile!!.mkdirs()

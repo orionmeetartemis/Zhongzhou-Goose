@@ -29,6 +29,7 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDataManager
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 import splitties.dimensions.dp
 import org.fcitx.fcitx5.android.utils.settingsColor
@@ -227,6 +228,10 @@ class TextKeyboardLayoutProfileManagerActivity : SettingsUiActivity() {
                 setTextColor(settingsColor(android.R.attr.textColorSecondary))
                 setPadding(dp(16), dp(12), dp(16), dp(8))
             })
+            group.addView(EditorUi.button(this, R.string.layout_template_new, tonal = true) {
+                selected = profile.name
+                openEditor(action = TextKeyboardLayoutEditorActivity.ACTION_CHOOSE_TEMPLATE)
+            }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(4), dp(12), 0) })
             val entries = profile.keys.mapNotNull { key -> LayoutJsonUtils.parseEntryKey(key)?.let { key to it } }
             entries.groupBy { it.second.layoutName }.forEach { (base, layouts) ->
                 layouts.sortedWith(compareBy({ it.second.subLayout != null }, { it.second.subLayout }, { it.second.isSplit }))

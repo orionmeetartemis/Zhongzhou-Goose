@@ -197,6 +197,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
     private var oneShotLayerKey: String? = null
     private val layerHistory = ArrayDeque<String>()
     private var noConfigAuxBarFallbackActive = false
+    private val fontChangeListener: () -> Unit = { preloadFontsForKeyboard() }
     private var fontRefreshPending = false
     private var lastRefreshedFontGeneration = -1L
     private var companionHeightPercentOverride: Int? = null
@@ -300,7 +301,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
      * Call this when keyboard is about to show.
      */
     fun checkAndApplyFontRefresh() {
-        if (FontProviders.checkAndClearRefreshFlag()) {
+        if (FontProviders.checkAndClearRefreshFlag() || lastRefreshedFontGeneration != FontProviders.fontGeneration) {
             // Keep the visible keyboard intact until the new font cache is ready. Rebuilding
             // immediately would force cache-miss lookups onto the first input frame.
             keyboards.values.forEach { it.clearReusableRowsCache() }
@@ -379,10 +380,14 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
 
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
+                FontProviders.addRefreshListener(fontChangeListener)
+                if (lastRefreshedFontGeneration != FontProviders.fontGeneration) preloadFontsForKeyboard()
+                applyPendingFontRefresh()
                 refreshT9Tracking()
             }
 
             override fun onDetachedFromWindow() {
+                FontProviders.removeRefreshListener(fontChangeListener)
                 trackT9Symbols(false)
                 super.onDetachedFromWindow()
             }
@@ -422,6 +427,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         lastPanelData = initialPanelData
         syncCurrentInputMethod(attachIme)
         getOrCreateKeyboard(target)?.let {
+            // A cached numeric/editor keyboard can have been detached during a switch.
+            it.refreshFontsIfStale()
             it.keyActionListener = keyActionListener
             it.popupActionListener = popupActionListener
             it.auxBarListener = { scrollable, pinned ->
@@ -918,6 +925,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // Publish the new input method before resolving the height again: the comparison below
         // relies on currentLayoutHeightPercentOverride() seeing the updated entry.
         syncCurrentInputMethod(ime)
+        // A schema switch may bind an entirely different suite without a file-change event.
+        // Re-resolve the numeric session after publishing the IME, before applying its rows.
+        if (TextKeyboard.isNumericLayoutActive() && TextKeyboard.revalidateNumericLayoutOverride()) {
+            onNumericLayoutOverrideInvalidated()
+        }
         currentKeyboard?.onInputMethodUpdate(ime)
         val heightAfter = TextKeyboard.currentLayoutHeightPercentOverride()
         // Avoid the IME-window height update path when the resolved keyboard height did not

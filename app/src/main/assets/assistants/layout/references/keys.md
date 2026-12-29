@@ -8,7 +8,7 @@
 
 | type | 规范必填/可选专属字段 | 默认 weight | 实际行为 |
 | --- | --- | --- | --- |
-| AlphabetKey | main、alt：非空、各 1 个 UTF-16 code unit；可选 displayText | 0.1 | 点击 main、滑动 alt，均发键事件；多字文本改用宏 |
+| AlphabetKey | main：非空白 1 个 UTF-16 单元；alt 可省略或为空，最长 1 单元；可选 displayText | 0.1 | 点击 main、滑动已配置的 alt，均发键事件；多字文本改用宏 |
 | CapsKey | 可选物理双向滑动宏和标签 | 0.15 | 点击切临时大写，长按/双击锁定；不是任意 tap 容器 |
 | LayoutSwitchKey | label 非空；subLabel 是目标字符串 | 0.15 | 内置切层/窗口，长按有符号/数字菜单；空 subLabel 有内置默认行为 |
 | CommaKey | 无专属必填字段 | 0.1 | 固定逗号，带表情入口 |
@@ -21,7 +21,7 @@
 | MiniSpaceKey | 无专属必填字段 | 0.15 | 发送小空格键 |
 | PlaceholderKey | 可选 main、alt、transparent | 0.1 | 静态装饰/占位，无输入、手势和 popup |
 | StickyModifierKey | modifier：严格小写 ctrl/shift/alt；可选 label、双划和长按宏 | 0.1 | 点击锁存一次修饰状态；不消费自定义 tap |
-| MacroKey | label 非空；tap 动作对象；可选 displayText、双划和长按 | 0.1 | 按相应槽执行宏；缺 tap 会被跳过 |
+| MacroKey | 普通键建议非空 label 和有效 tap；可选 displayText、sharedLetters、双划和长按 | 0.1 | 按相应槽执行宏；缺 tap 且无有效共键成员会被跳过 |
 
 网页表单以 Unicode code point 计数，原生保存以 UTF-16 长度计数。不要将 emoji/非 BMP 字符用作 AlphabetKey.main/alt 的单字符。用 MacroKey 的 `text` 宏步骤输出完整文本。
 
@@ -31,7 +31,8 @@
 | --- | --- |
 | type | 上表 14 个字符串之一 |
 | main / alt | AlphabetKey 实际输入/备选输入；PlaceholderKey 静态显示。非通用提交字段 |
-| displayText | AlphabetKey/MacroKey 显示字符串，或 schema→字符串对象；不改动作 |
+| displayText | AlphabetKey/MacroKey 显示字符串，或方案 ID／名称→字符串对象；不改动作 |
+| sharedLetters | MacroKey 共键成员，1..4 个互不重复的 ASCII 字母字符串，按 trim 和转小写后校验；缺 tap 时点击首字母，空标签可用成员拼接 |
 | label | MacroKey、StickyModifierKey、SpaceKey、LayoutSwitchKey、SymbolKey、NumPadKey 的键面，语义依键型 |
 | subLabel | LayoutSwitchKey 目标；不是所有按键的通用副标签 |
 | modifier | 仅 StickyModifierKey：ctrl/shift/alt；错值使该键被跳过 |
@@ -69,7 +70,9 @@ Monet 后缀字段同时容纳两种引用：`theme:字段名` 读取当前主�
 
 可用 theme 字段名：backgroundColor、barColor、keyboardColor、keyBackgroundColor、keyTextColor、candidateTextColor、candidateLabelColor、candidateCommentColor、altKeyBackgroundColor、altKeyTextColor、accentKeyBackgroundColor、accentKeyTextColor、keyPressHighlightColor、keyShadowColor、popupBackgroundColor、popupTextColor、spaceBarColor、dividerColor、clipboardEntryColor、genericActiveBackgroundColor、genericActiveForegroundColor。前缀和大小写必须准确；不支持 CSS var()/算式。
 
-`iconSlot` 应复制编辑器槽选择器中的真实值，例如 `keys.capslock.none`。它不是 SVG 内容、图片 URL 或新的行为字段；图标主题无该槽时仍按既有图标回退。静态标签、主题字体和图标主题可能共同影响最终键面。
+`iconSlot` 应复制编辑器槽选择器中的真实值，例如 `keys.capslock.none`。它不是 SVG、图片 URL、键底文件或行为字段。小写 a…z 的槽是 `keys.letter.lowercase.a` … `keys.letter.lowercase.z`，大写 A…Z 沿用 `keys.letter.a` … `keys.letter.z`；槽名后缀始终是小写。小写图标未配置时回退同字母旧槽，不批量替换旧槽或自定义槽。
+
+自动匹配时以当前可见字母为准，字母与输入码需相符；要随 Shift/Caps 变化，通常不写 `iconSlot`，也不要用固定 `displayText` 锁定键面。显式 `iconSlot` 固定图标，不会自动换大小写；合成态需要单独指定。字母键底素材由外观主题按可见标签解析，不把主题图片写进布局。交换位置、复制或导出要连同键本身的标签、槽、宏和 `composeOverride` 一起保留。
 
 普通行宽度以整行为 1。正 weight 固定占相应比例，所有 weight≤0 的键平分 `max(1−固定比例之和,0)`；正数不会自动归一化。推荐每行固定比例≤1，并给弹性键留下空间。要 10% 写 0.1，不写 10。省略 BackspaceKey.weight 仍是 0.15，省略 SpaceKey.weight 才是弹性。分体另有缩放，不用它掩盖普通宽度超配。([P6](<sources.md#p6>))
 
@@ -84,7 +87,7 @@ Monet 后缀字段同时容纳两种引用：`theme:字段名` 读取当前主�
 
 合成态按 preedit 或候选非空判断。`composeOverride` 在外层键的位置上重新构造另一份显示/动作定义，**不逐字段继承**；只在它省略 type 时补入外层 type。例：外层 MacroKey 里只写覆盖 label，会因覆盖缺 tap 而无法构造。需明确写齐覆盖态动作。
 
-`weight`、`rowHeightPercent` 及更深 composeOverride 不参与覆盖态尺寸构造；键位尺寸和排列保持外层，写在覆盖内的 split 标记也不会重新排版。independentColor=false（缺省）跟外层颜色；true 使用覆盖色。PlaceholderKey 自身保持静态显示/无动作语义，不用于制作交互合成键。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
+`weight`、`rowHeightPercent` 及更深 composeOverride 不参与覆盖态尺寸构造；助手不接受嵌套覆盖。改 `composeOverride` 时保留原态的 `iconSlot`、`sharedLetters`、`displayText` 各方案映射、完整宏步骤和手势；勿只写本次变化字段。键位尺寸和排列保持外层，写在覆盖内的 split 标记也不会重新排版。independentColor=false（缺省）跟外层颜色；true 使用覆盖色。PlaceholderKey 自身保持静态显示/无动作语义，不用于制作交互合成键。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
 
 ```json
 {"type":"MacroKey","label":"a","tap":{"macro":[{"type":"tap","keys":[{"fcitx":"a"}]}]},"composeOverride":{"type":"MacroKey","label":"选1","tap":{"macro":[{"type":"tap","keys":[{"fcitx":"1"}]}]},"independentColor":true,"backgroundColor":"#FF336699"}}

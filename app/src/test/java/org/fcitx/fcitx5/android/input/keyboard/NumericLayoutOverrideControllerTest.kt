@@ -22,6 +22,23 @@ import org.junit.Test
 class NumericLayoutOverrideControllerTest {
 
     @Test
+    fun changingProfileOrForcingBuiltinReevaluatesManualAsWellAsSessionKeys() {
+        val controller = NumericLayoutOverrideController()
+        assertTrue(controller.activateManual("数字"))
+        assertFalse(controller.revalidateManual("rime:__layer__:数字"))
+        assertEquals("rime:__layer__:数字", controller.forcedKey)
+        assertTrue(controller.isManualNumericShowing())
+        assertTrue(controller.revalidateManual(null))
+        assertNull(controller.manualKey)
+        assertNull(controller.forcedKey)
+        controller.beginSession("数字")
+        assertFalse(controller.revalidateSession("123"))
+        assertEquals("123", controller.forcedKey)
+        assertTrue(controller.revalidateSession(null))
+        assertNull(controller.forcedKey)
+    }
+
+    @Test
     fun manualOverrideSurvivesForceWithoutLayer() {
         val controller = NumericLayoutOverrideController()
 

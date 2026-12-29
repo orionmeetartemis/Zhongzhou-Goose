@@ -10,6 +10,15 @@ import kotlinx.serialization.encodeToString
 import org.junit.Test
 import java.io.File
 
+// Previously imported icon packs can still contain illustrated letters. Use the
+// archived sample for their rendering tests, not the current font-only letter faces.
+internal fun legacyWatercolorIcons(): IconTheme {
+    val text = requireNotNull(IconThemeSlotCatalogTest::class.java.getResourceAsStream(
+        "/bundled/watercolor-icons-before-lookup-icons.json.gz"
+    )).use { stream -> java.util.zip.GZIPInputStream(stream).bufferedReader(Charsets.UTF_8).use { it.readText() } }
+    return Json.decodeFromString<IconTheme>(text)
+}
+
 class IconThemeSlotCatalogTest {
     @Test fun disabledIconCategoriesRoundTripWithoutRemovingTheirConfiguredSlots() {
         val icons = mapOf(
@@ -106,7 +115,7 @@ class IconThemeSlotCatalogTest {
         assertTrue("watercolor numpad icons were lost", formalNumpadSlots.all { it in watercolor })
         assertTrue("普蓝 must not invent watercolor letters", "keys.letter.a" !in prussian)
         assertTrue("普蓝 must not invent watercolor digits", "keys.numpad.0" !in prussian)
-        assertTrue("watercolor letters were lost", "keys.letter.a" in watercolor)
+        assertTrue("水彩字母应由按键主字体显示", watercolor.none { it.startsWith("keys.letter.") })
         assertTrue("watercolor digits were lost", "keys.numpad.0" in watercolor)
     }
 
@@ -141,12 +150,14 @@ class IconThemeSlotCatalogTest {
             assertEquals(slot, File(assets, "icon_sources/$source").readText().replace("\r\n", "\n"),
                 theme.icons.getValue(slot).replace("\r\n", "\n"))
         }
-        val oldText = requireNotNull(javaClass.getResourceAsStream(
-            "/bundled/watercolor-icons-before-lookup-icons.json.gz"
-        )).use { stream -> java.util.zip.GZIPInputStream(stream).bufferedReader(Charsets.UTF_8).use { it.readText() } }
-        val old = Json.decodeFromString<IconTheme>(oldText)
-        assertEquals(old.icons - sources.keys, theme.icons - sources.keys)
-        assertEquals(old.copy(icons = emptyMap()), theme.copy(icons = emptyMap()))
+        val old = legacyWatercolorIcons()
+        val kept = old.icons.filterKeys { !it.startsWith("keys.letter.") } - sources.keys
+        assertEquals(kept, theme.icons - sources.keys)
+        assertTrue(!theme.thumbnailSvg.isNullOrBlank() && theme.thumbnailSvg != old.thumbnailSvg)
+        assertEquals(old.copy(icons = emptyMap(), thumbnailSvg = null), theme.copy(icons = emptyMap(), thumbnailSvg = null))
+        for (slot in IconTheme.LETTER_SLOTS + IconTheme.LOWERCASE_LETTER_SLOTS) {
+            assertNull(slot, theme.resolveEnabledIcon(slot))
+        }
         java.util.zip.ZipFile(File(assets, "skins/watercolor.tgskin")).use { archive ->
             val packaged = archive.getInputStream(archive.getEntry("icons/icon_theme.json"))
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }

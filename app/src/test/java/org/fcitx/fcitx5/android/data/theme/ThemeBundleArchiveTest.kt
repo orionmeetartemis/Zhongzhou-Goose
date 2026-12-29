@@ -66,27 +66,62 @@ class ThemeBundleArchiveTest {
         assertEquals(active, ThemeManager.activeTheme)
     }
 
-    @Test fun distributableKitsImportTheirOwnIconsAndUsableAltFontAndRestoreThePreviousSelection() {
+    @Test fun distributableKitsImportTheirOwnIconsAndFontsAndRestoreThePreviousSelection() {
         val previous = ThemeManager.activeTheme
         val previousIcons = IconThemeManager.activeTheme.name
         val previousFonts = ConfigProviders.fontsetFile()
         try {
             for ((file, name) in listOf("watercolor.tgskin" to "水彩", "prussian-blue.tgskin" to "普蓝")) {
                 val bytes = appContext.assets.open("bundled/skins/$file").use { it.readBytes() }
+                val occupied = ThemeFilesManager.installedThemeNames() + ThemeManager.getAllThemes().map { it.name }
                 val imported = ThemeBundleArchive.importBundle(bytes).getOrThrow()
-                val theme = imported.themes.single()
-                assertEquals(name, theme.name)
-                assertEquals(imported.iconThemeName, theme.boundIconTheme)
+                val dual = name == "普蓝"
+                val theme = imported.themes.single { !it.isDark }
+                assertEquals(if (dual) 2 else 1, imported.themes.size)
+                val base = generateSequence(0) { it + 1 }.map { index ->
+                    when {
+                        index == 0 -> name
+                        dual -> "$name (imported $index)"
+                        index == 1 -> "$name (imported)"
+                        else -> "$name (imported) $index"
+                    }
+                }.first { it !in occupied && (!dual || ("$it·浅色" !in occupied && "$it·深色" !in occupied)) }
+                val expected = if (dual) "$base·浅色" else base
+                if (dual) {
+                    val family = ThemeFamily.group(imported.themes).single()
+                    assertEquals("$base·深色", family.dark?.name)
+                    for (variant in imported.themes) {
+                        val expectedSurfaces = if (variant.isDark) setOf(
+                            ThemeSurface.CANDIDATE_HIGHLIGHT, ThemeSurface.SYMBOL_HIGHLIGHT
+                        ) else emptySet()
+                        assertEquals(expectedSurfaces, variant.surfaceImages.keys)
+                        assertEquals(imported.iconThemeName, ThemeManager.binding(variant, ThemeResource.ICONS))
+                        assertEquals(imported.fontSetName, variant.boundFontSet)
+                    }
+                }
+                assertEquals(expected, theme.name)
+                assertFalse(Json.encodeToString(CustomThemeSerializer, theme).contains("boundIconTheme"))
                 assertEquals(imported.fontSetName, theme.boundFontSet)
                 ThemeManager.refreshThemes(ThemeFilesManager.listThemes())
-                ThemeManager.selectThemeFamily(ThemeManager.getAllThemeFamilies().single { it.containsName(name) })
+                ThemeManager.selectThemeFamily(ThemeManager.getAllThemeFamilies().single { it.containsName(expected) })
                 val expectedIcons = Json { ignoreUnknownKeys = true }.decodeFromString<IconTheme>(
                     File("src/main/assets/bundled/icon_themes/$name.json").readText())
-                assertEquals(expectedIcons.icons, IconThemeManager.activeTheme.icons)
+                val installedIcons = IconThemeManager.iconThemes.single { it.name == imported.iconThemeName }
+                assertEquals(expectedIcons.icons, installedIcons.icons)
+                assertEquals(expectedIcons.darkIcons, installedIcons.darkIcons)
+                assertEquals(imported.iconThemeName, IconThemeManager.activeTheme.name)
+                assertEquals(imported.iconThemeName, ThemeManager.binding(theme, ThemeResource.ICONS))
                 val fontConfig = requireNotNull(UserConfigFiles.themeFontsetJson(requireNotNull(imported.fontSetName)))
                 assertEquals(fontConfig, ConfigProviders.fontsetFile())
-                assertEquals(listOf("字体图标.otf"), ConfigProviders.readFontsetPathMapSnapshot().getOrThrow()!!.value["key_alt_font"])
+                val fonts = ConfigProviders.readFontsetPathMapSnapshot().getOrThrow()!!.value
+                assertEquals(listOf("字体图标.otf"), fonts["key_alt_font"])
                 assertArrayEquals(File("src/main/assets/bundled/fonts/字体图标.otf").readBytes(), File(fontConfig.parentFile, "字体图标.otf").readBytes())
+                if (name == "水彩") {
+                    assertEquals(listOf("水彩专用字体.otf"), fonts["key_main_font"])
+                    assertTrue(File(fontConfig.parentFile, "水彩专用字体.otf").isFile)
+                } else {
+                    assertNull(fonts["key_main_font"])
+                }
             }
         } finally {
             ThemeManager.setNormalModeTheme(previous)
@@ -214,6 +249,37 @@ class ThemeBundleArchiveTest {
         assertTrue(ThemeBundleArchive.importBundle(archive(values)).isFailure)
     }
 
+    @Test fun eitherComponentInstallsWithoutSelectingOrInstallingTheOther() {
+        val bytes = appContext.assets.open("bundled/skins/watercolor.tgskin").use { it.readBytes() }
+        val before = IconThemeManager.activeTheme
+        val names = ThemeFilesManager.installedThemeNames()
+        val icons = ThemeBundleArchive.importBundle(bytes, components = ThemeBundleArchive.Components.ICONS).getOrThrow()
+        assertTrue(icons.themes.isEmpty())
+        assertNotNull(icons.iconThemeName)
+        assertNull(icons.fontSetName)
+        assertEquals(names, ThemeFilesManager.installedThemeNames())
+        val skin = ThemeBundleArchive.importBundle(bytes, components = ThemeBundleArchive.Components.APPEARANCE).getOrThrow()
+        assertNull(skin.iconThemeName)
+        assertTrue(skin.themes.isNotEmpty())
+        assertNull(ThemeManager.binding(skin.themes.single(), ThemeResource.ICONS))
+        assertEquals(before, IconThemeManager.activeTheme)
+    }
+
+    @Test fun toolbarDraftIsPublishedOnlyWithTheDefinitionAndRemainsPortable() {
+        val file = File.createTempFile("toolbar-", ".png", appContext.cacheDir)
+        file.outputStream().use { Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val draft = ThemePreset.PixelLight.deriveCustomNoBackground("test-toolbar").copy(
+            surfaceImages = mapOf(ThemeSurface.BAR to file.path), barUsesSurfaceImage = false)
+        val saved = ThemeFilesManager.saveEditedTheme(draft, null, null, toolbar = file)
+        val stored = File(saved.surfaceImages.getValue(ThemeSurface.BAR))
+        assertNotEquals(file, stored)
+        assertArrayEquals(file.readBytes(), stored.readBytes())
+        file.delete()
+        assertFalse(ThemeFilesManager.listThemes().single { it.name == saved.name }.barUsesSurfaceImage)
+        ThemeFilesManager.deleteThemeFiles(saved)
+        assertFalse(stored.exists())
+    }
+
     @Test fun exportedFamilyRoundTripsImagesAndBindings() {
         val png = ByteArrayOutputStream().also { output ->
             Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, output)
@@ -222,7 +288,8 @@ class ThemeBundleArchiveTest {
         val light = ThemePreset.PixelLight.deriveCustomNoBackground("round-trip Light").copy(
             standaloneBarBackground = true, barUsesSurfaceImage = true,
             surfaceImages = mapOf(ThemeSurface.BAR to "surfaces/bar.png"),
-            keySurfaceImages = mapOf("text/1/1" to KeySurfaceImages(normal = "surfaces/bar.png", joinRight = true)),
+            keySurfaceImages = mapOf("text/1/1" to KeySurfaceImages(normal = "surfaces/bar.png", joinRight = true),
+                "keys.letter.lowercase.a" to KeySurfaceImages(pressed = "surfaces/bar.png")),
         )
         values["theme/theme.json"] = Json.encodeToString(CustomThemeSerializer, light).toByteArray()
         values["theme/surfaces/bar.png"] = png
@@ -231,6 +298,7 @@ class ThemeBundleArchiveTest {
         val again = ThemeBundleArchive.importBundle(exported, imported.themes.map { it.name }.toSet()).getOrThrow()
         val actual = again.themes.first { !it.isDark }
         assertTrue(actual.standaloneBarBackground)
+        assertArrayEquals(png, File(actual.keySurfaceImages.getValue("keys.letter.lowercase.a").pressed!!).readBytes())
         assertTrue(actual.keySurfaceImages["text/1/1"]!!.joinRight)
         assertArrayEquals(png, File(actual.surfaceImages[ThemeSurface.BAR]!!).readBytes())
         assertNotNull(again.fontSetName)

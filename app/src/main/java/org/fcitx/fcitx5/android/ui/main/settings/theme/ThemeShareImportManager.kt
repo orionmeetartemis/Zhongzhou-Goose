@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.theme.ThemeBundleArchive
 import org.fcitx.fcitx5.android.data.theme.CustomThemeSerializer
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.surfacePaths
@@ -386,20 +387,26 @@ class ThemeShareImportManager(
             }
             val zipBytes = withContext(Dispatchers.IO) {
                 runCatching {
-                    cr.openInputStream(uri)?.use(ThemeFilesManager::readArchive) ?: error("Cannot open theme zip")
+                    cr.openInputStream(uri)?.use(ThemeBundleArchive::readArchive) ?: error("Cannot open theme zip")
                 }
             }.getOrElse {
                 ctx.importErrorDialog(it)
                 return@launch
             }
-            if (ext.equals("tgskin", ignoreCase = true) ||
-                org.fcitx.fcitx5.android.data.theme.ThemeBundleArchive.containsBundleManifest(zipBytes)
+            if (ext.equals(ThemeBundleArchive.FILE_EXTENSION, ignoreCase = true) ||
+                withContext(Dispatchers.IO) { ThemeBundleArchive.containsBundleManifest(zipBytes) }
             ) {
+                val parts = selectBundleComponents(ctx, zipBytes, filename) ?: return@launch
                 val result = withContext(Dispatchers.IO) {
-                    org.fcitx.fcitx5.android.data.theme.ThemeBundleArchive.importBundle(zipBytes)
+                    ThemeBundleArchive.importBundle(zipBytes, components = parts)
                 }
                 result.onSuccess { imported ->
-                    onImported(true, imported.themes.first(), imported.migratedCount > 0)
+                    val first = imported.themes.firstOrNull()
+                    if (first == null) ctx.toast(ctx.getString(R.string.theme_bundle_icons_installed, imported.iconThemeName))
+                    else {
+                        ThemeManager.refreshThemes()
+                        onImported(true, first, imported.migratedCount > 0)
+                    }
                 }.onFailure { ctx.importErrorDialog(it) }
                 return@launch
             }
@@ -454,5 +461,34 @@ class ThemeShareImportManager(
         const val MENU_IMPORT_QR_SCAN = 2
         const val MENU_IMPORT_QR_IMAGE = 3
         const val MENU_IMPORT_ZIP = 4
+    }
+}
+
+/** All import entry points install components without changing the selected appearance or icons. */
+internal suspend fun selectBundleComponents(
+    context: android.content.Context, bytes: ByteArray, filename: String,
+): ThemeBundleArchive.Components? {
+    if (!withContext(Dispatchers.IO) { ThemeBundleArchive.offersIcons(bytes) }) {
+        return ThemeBundleArchive.Components.APPEARANCE
+    }
+    return withContext(Dispatchers.Main.immediate) {
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            val choices = listOf(
+                R.string.theme_bundle_both to ThemeBundleArchive.Components.BOTH,
+                R.string.theme_bundle_appearance to ThemeBundleArchive.Components.APPEARANCE,
+                R.string.theme_bundle_icons to ThemeBundleArchive.Components.ICONS,
+            )
+            val dialog = MaterialAlertDialogBuilder(context)
+                .setTitle(context.getString(R.string.theme_bundle_choose, filename))
+                .setItems(choices.map { context.getString(it.first) }.toTypedArray()) { _, index ->
+                    if (continuation.isActive) continuation.resumeWith(Result.success(choices[index].second))
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener {
+                    if (continuation.isActive) continuation.resumeWith(Result.success(null))
+                }
+                .show()
+            continuation.invokeOnCancellation { dialog.dismiss() }
+        }
     }
 }

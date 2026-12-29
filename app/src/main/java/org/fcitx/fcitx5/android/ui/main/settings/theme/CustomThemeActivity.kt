@@ -50,6 +50,7 @@ import org.fcitx.fcitx5.android.ui.common.SettingsSlider.OnSeekBarChangeListener
 import androidx.activity.addCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import com.google.android.material.appbar.MaterialToolbar as Toolbar
@@ -65,19 +66,23 @@ import org.fcitx.fcitx5.android.R
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.fcitx.fcitx5.android.data.theme.ThemeSurface
 import org.fcitx.fcitx5.android.data.theme.ThemeSurfaceImage
+import org.fcitx.fcitx5.android.data.theme.barBackgroundDrawable
 import org.fcitx.fcitx5.android.data.theme.surfaceDrawable
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
+import org.fcitx.fcitx5.android.ui.common.WrappingActionRow
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.CropImageActivity.CropContract
 import org.fcitx.fcitx5.android.ui.main.CropImageActivity.CropOption
 import org.fcitx.fcitx5.android.ui.main.CropImageActivity.CropResult
 import org.fcitx.fcitx5.android.utils.DarkenColorFilter
 import org.fcitx.fcitx5.android.utils.DeviceUtil
+import org.fcitx.fcitx5.android.utils.copyBoundedTo
 import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.parcelable
+import org.fcitx.fcitx5.android.utils.queryFileName
 import org.fcitx.fcitx5.android.utils.toast
 import androidx.core.view.isVisible
 import splitties.dimensions.dp
@@ -160,6 +165,49 @@ class CustomThemeActivity : SettingsUiActivity() {
     private lateinit var floatingPreview: LinearLayout
     private var previewScale = 1f
     private val colorPreviewDrawables = mutableMapOf<String, GradientDrawable>()
+    private val toolbarBackgroundLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || loadingToolbar || saving) return@registerForActivityResult
+        loadingToolbar = true
+        refreshSaveButtonState()
+        lifecycleScope.launch {
+            var staged: File? = null
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val name = runCatching { contentResolver.queryFileName(uri) }.getOrNull() ?: uri.lastPathSegment
+                    val suffix = if (name?.endsWith(".9.png", ignoreCase = true) == true) ".9.png" else ".png"
+                    val temp = File.createTempFile("toolbar-", suffix, cacheDir.canonicalFile)
+                    staged = temp
+                    val stream = contentResolver.openInputStream(uri) ?: error("无法读取工具栏背景图片")
+                    stream.use { input ->
+                        temp.outputStream().use { output ->
+                            input.copyBoundedTo(output, ThemeFilesManager.MAX_SURFACE_IMAGE_BYTES.toLong())
+                        }
+                    }
+                    // Decode once on IO. The shared surface cache supplies the two previews.
+                    requireNotNull(ThemeSurfaceImage.drawable(temp.path)) {
+                        getString(R.string.theme_toolbar_background_invalid)
+                    }
+                    temp
+                }
+                if (isFinishing || isDestroyed) return@launch
+                pendingToolbarBackgroundFile?.delete()
+                pendingToolbarBackgroundFile = file
+                staged = null
+                theme = theme.copy(surfaceImages = theme.surfaceImages + (ThemeSurface.BAR to file.path),
+                    barUsesSurfaceImage = true)
+                toolbarImageSwitch?.isChecked = true
+                applyThemePreview(theme)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                toast(error)
+            } finally {
+                staged?.delete()
+                loadingToolbar = false
+                refreshSaveButtonState()
+            }
+        }
+    }
     private val colorEditItems = listOf(
         ThemeColorEditItem(R.string.theme_color_background, "Background", R.string.theme_color_group_background, { t: Theme.Custom -> t.backgroundColor }, { t: Theme.Custom, c: Int -> t.copy(backgroundColor = c) }),
         ThemeColorEditItem(R.string.theme_color_bar, "Bar", R.string.theme_color_group_background, { t: Theme.Custom -> t.barColor }, { t: Theme.Custom, c: Int -> t.copy(barColor = c) }),
@@ -350,8 +398,22 @@ class CustomThemeActivity : SettingsUiActivity() {
     private lateinit var clipboardPreview: TextView
     private lateinit var genericActivePreview: TextView
     private lateinit var scorePreview: TextView
+    private lateinit var toolbarBackgroundPreview: View
+    private var chooseToolbarButton: MaterialButton? = null
+    private var clearToolbarButton: MaterialButton? = null
+    private var toolbarImageSwitch: MaterialSwitch? = null
+    private var loadingToolbar = false
+
+    private fun updateToolbarBackgroundPreview(themeForPreview: Theme.Custom) {
+        if (!this::toolbarBackgroundPreview.isInitialized) return
+        toolbarBackgroundPreview.background = themeForPreview.barBackgroundDrawable(
+            this, ThemeManager.prefs.keyBorder.getValue()
+        )
+        toolbarBackgroundPreview.invalidate()
+    }
 
     private fun updateSupplementColorPreview(themeForPreview: Theme.Custom) {
+        updateToolbarBackgroundPreview(themeForPreview)
         candidateTextPreview.background = themeForPreview.surfaceDrawable(
             ThemeSurface.CANDIDATE, themeForPreview.candidateBarUsesNinePatch
         )
@@ -877,13 +939,51 @@ class CustomThemeActivity : SettingsUiActivity() {
                     }
                     add(header, android.widget.LinearLayout.LayoutParams(matchParent, wrapContent))
                     add(group, android.widget.LinearLayout.LayoutParams(matchParent, wrapContent))
-                    if (item.groupRes == R.string.theme_color_group_candidates) {
+                    if (!isRandomMode && item.groupRes == R.string.theme_color_group_background) {
+                        val barPreview = LinearLayout(this@CustomThemeActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(16), dp(4), dp(16), dp(4))
+                        }
+                        toolbarBackgroundPreview = View(this@CustomThemeActivity).apply {
+                            contentDescription = getString(R.string.theme_toolbar_background_preview)
+                            minimumHeight = dp(44)
+                            isClickable = false
+                        }
+                        barPreview.addView(toolbarBackgroundPreview, LinearLayout.LayoutParams(matchParent, dp(44)))
+                        group.add(barPreview, LinearLayout.LayoutParams(matchParent, dp(52)))
+                        val barActions = WrappingActionRow(this@CustomThemeActivity).apply {
+                            equalWidth = true
+                            horizontalPadding = dp(16)
+                        }
+                        barActions.addView(MaterialButton(this@CustomThemeActivity).apply {
+                            chooseToolbarButton = this
+                            minHeight = dp(48)
+                            text = getString(R.string.theme_toolbar_background_choose)
+                            setOnClickListener { toolbarBackgroundLauncher.launch("image/png") }
+                        })
+                        barActions.addView(MaterialButton(this@CustomThemeActivity).apply {
+                            clearToolbarButton = this
+                            minHeight = dp(48)
+                            text = getString(R.string.theme_toolbar_background_clear)
+                            setOnClickListener {
+                                val old = pendingToolbarBackgroundFile
+                                theme = theme.copy(surfaceImages = theme.surfaceImages - ThemeSurface.BAR)
+                                pendingToolbarBackgroundFile = null
+                                old?.delete()
+                                applyThemePreview(theme)
+                                refreshSaveButtonState()
+                            }
+                        })
+                        group.add(barActions, LinearLayout.LayoutParams(matchParent, wrapContent))
+                    }
+                    if (item.groupRes == R.string.theme_color_group_background) {
                         group.add(ninePatchSwitch(R.string.theme_standalone_bar, theme.standaloneBarBackground) { draft, enabled ->
                             draft.copy(standaloneBarBackground = enabled)
                         }, android.widget.LinearLayout.LayoutParams(matchParent, wrapContent))
                         group.add(ninePatchSwitch(R.string.theme_bar_surface_image, theme.barUsesSurfaceImage) { draft, enabled ->
                             draft.copy(barUsesSurfaceImage = enabled)
-                        }, android.widget.LinearLayout.LayoutParams(matchParent, wrapContent))
+                        }.also { toolbarImageSwitch = it }, android.widget.LinearLayout.LayoutParams(matchParent, wrapContent))
                     }
                     if (item.groupRes == R.string.theme_color_group_candidates &&
                         theme.surfaceImages.values.any(ThemeSurfaceImage::isNinePatch)
@@ -1111,6 +1211,7 @@ class CustomThemeActivity : SettingsUiActivity() {
     private var backgroundLoading = false
     private var backgroundReady = false
     private var backgroundLoadGeneration = 0L
+    private var pendingToolbarBackgroundFile: File? = null
     private var backgroundLoadJob: Job? = null
     private var waitingForCrop = false
 
@@ -1137,7 +1238,11 @@ class CustomThemeActivity : SettingsUiActivity() {
     }
 
     private fun refreshSaveButtonState() {
-        val enabled = !saving && !backgroundLoading &&
+        val toolbarEditable = !saving && !loadingToolbar
+        chooseToolbarButton?.isEnabled = toolbarEditable
+        clearToolbarButton?.isEnabled = toolbarEditable && ThemeSurface.BAR in theme.surfaceImages
+        toolbarImageSwitch?.isEnabled = toolbarEditable
+        val enabled = toolbarEditable && !backgroundLoading &&
             (theme.backgroundImage == null || backgroundReady) && hasUnsavedChanges()
         saveMenuItem?.isEnabled = enabled
         saveMenuItem?.icon?.alpha = if (enabled) 255 else 90
@@ -1193,7 +1298,6 @@ class CustomThemeActivity : SettingsUiActivity() {
             backspaceKeyIconColor = theme.backspaceKeyIconColor,
             standaloneBarBackground = theme.standaloneBarBackground,
             barUsesSurfaceImage = theme.barUsesSurfaceImage,
-            boundIconTheme = theme.boundIconTheme,
             boundFontSet = theme.boundFontSet,
             boundKeyboardLayout = theme.boundKeyboardLayout,
             boundSoundSet = theme.boundSoundSet,
@@ -1399,6 +1503,25 @@ class CustomThemeActivity : SettingsUiActivity() {
         newCreated = savedInstanceState?.getBoolean(STATE_NEW, origin == null) ?: (origin == null)
         originalThemeName = if (savedInstanceState?.containsKey(STATE_ORIGINAL_NAME) == true)
             savedInstanceState.getString(STATE_ORIGINAL_NAME) else origin?.name
+        savedInstanceState?.getString(STATE_BAR)?.let { name ->
+            val pending = pendingCacheFile(name, "toolbar-")
+            val path = theme.surfaceImages[ThemeSurface.BAR]
+            if (pending != null && pending.isFile && path != null && pending == File(path).canonicalFile) {
+                pendingToolbarBackgroundFile = pending
+                theme = theme.copy(surfaceImages = theme.surfaceImages + (ThemeSurface.BAR to pending.path))
+            } else {
+                // Android may evict cache files while the activity is stopped. Keep other edits
+                // saveable and never publish a missing cache path or silently clear the old BAR.
+                val initial = origin ?: seed
+                val previous = initial?.surfaceImages?.get(ThemeSurface.BAR)
+                val surfaces = theme.surfaceImages - ThemeSurface.BAR
+                theme = theme.copy(
+                    surfaceImages = if (previous == null) surfaces else surfaces + (ThemeSurface.BAR to previous),
+                    barUsesSurfaceImage = initial?.barUsesSurfaceImage ?: true,
+                )
+                toast(R.string.theme_toolbar_background_expired)
+            }
+        }
         waitingForCrop = savedInstanceState?.getBoolean(STATE_WAITING_CROP) ?: false
         theme.backgroundImage?.let { background ->
             backgroundStates.croppedImageFile = resolveBackgroundFile(background.croppedFilePath)
@@ -1453,6 +1576,7 @@ class CustomThemeActivity : SettingsUiActivity() {
         outState.putBoolean(STATE_NEW, newCreated)
         outState.putString(STATE_ORIGINAL_NAME, originalThemeName)
         outState.putBoolean(STATE_WAITING_CROP, waitingForCrop)
+        outState.putString(STATE_BAR, pendingToolbarBackgroundFile?.name)
         outState.putString(STATE_CROP, backgroundStates.pendingCropFile?.name)
         outState.putString(STATE_SOURCE, backgroundStates.pendingSrcFile?.name)
         outState.putString(STATE_URI, backgroundStates.pendingSrcUri?.toString())
@@ -1539,17 +1663,18 @@ class CustomThemeActivity : SettingsUiActivity() {
     }
 
     private fun done() {
-        if (saving || backgroundLoading || (theme.backgroundImage != null && !backgroundReady)) return
+        if (saving || loadingToolbar || backgroundLoading || (theme.backgroundImage != null && !backgroundReady)) return
         if (!hasUnsavedChanges()) { cancel(); return }
         val draft = effectiveThemeForDirtyCheck()
         val oldName = originalThemeName
         val cropped = backgroundStates.pendingCropFile
         val source = backgroundStates.pendingSrcFile?.takeIf { it.isFile }
+        val toolbarImage = pendingToolbarBackgroundFile
         saving = true
         refreshSaveButtonState()
         lifecycleScope.withLoadingDialog(this) {
             try {
-                val saved = ThemeManager.saveEditedTheme(draft, oldName, cropped, source)
+                val saved = ThemeManager.saveEditedTheme(draft, oldName, cropped, source, toolbarImage)
                 setResult(RESULT_OK, Intent().putExtra(RESULT,
                     if (newCreated) BackgroundResult.Created(saved)
                     else BackgroundResult.Updated(oldName ?: saved.name, saved)))
@@ -1687,6 +1812,7 @@ class CustomThemeActivity : SettingsUiActivity() {
         backgroundLoadJob?.cancel()
         previewUi.dispose()
         if (isFinishing && !saving) {
+            pendingToolbarBackgroundFile?.delete()
             backgroundStates.pendingCropFile?.delete()
             backgroundStates.pendingSrcFile?.delete()
         }
@@ -1698,6 +1824,7 @@ class CustomThemeActivity : SettingsUiActivity() {
         private const val STATE_INITIAL = "theme_editor_initial"
         private const val STATE_NEW = "theme_editor_new"
         private const val STATE_ORIGINAL_NAME = "theme_editor_original_name"
+        private const val STATE_BAR = "theme_editor_toolbar_file"
         private const val STATE_CROP = "theme_editor_crop_file"
         private const val STATE_SOURCE = "theme_editor_source_file"
         private const val STATE_URI = "theme_editor_source_uri"

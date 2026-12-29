@@ -619,6 +619,58 @@ class LayoutAssistantWorkspaceTest {
         assertNotEquals(state.fingerprint(), state.copy(document = document.copy(auxKeys = emptyMap())).fingerprint())
     }
 
+    @Test fun splitCandidateReviewShowsExplicitOverrideEvenIfTheEffectiveModeIsUnchanged() = runWorkspaceTest {
+        val owner = "rime:fx_t9"
+        val entry = "$owner:__variant__:split"
+        val initial = initial()
+        val document = initial.document.copy(entries = initial.document.entries +
+            (entry to initial.document.entries.getValue("rime")), filterModes = mapOf("rime" to CandidateFilterMode.STROKE))
+        var current = initial.copy(entryKey = entry, target = LayoutEditTarget("rime", "九键", true), document = document)
+        val workspace = newWorkspace(context, { true }, { current }, { _, _ -> View(context) },
+            { source, result -> current = source.copy(document = result) })
+        val snapshot = workspace.capture()
+        val metadata = snapshot.context.getValue("metadata").jsonObject
+        assertEquals("fx_t9", snapshot.context.getValue("storageLabel").jsonPrimitive.content)
+        assertEquals("stroke", metadata.getValue("candidateFilterMode").jsonPrimitive.content)
+        assertEquals(JsonNull, metadata.getValue("candidateFilterModeOverride"))
+        val patch = Json.parseToJsonElement("""{"message":"filter","operations":[{"type":"set_candidate_filter_mode","value":"stroke"}]}""").jsonObject
+        val proposal = workspace.propose(patch, snapshot)!!
+        assertTrue(proposal.diff.contains("\"candidateFilterModeOverride\": \"stroke\""))
+        assertEquals(document, current.document)
+        proposal.apply()
+        assertEquals(CandidateFilterMode.STROKE, current.document.filterModes[owner])
+        assertNotEquals(snapshot.fingerprint, current.fingerprint())
+    }
+
+    @Config(sdk = [30], application = org.fcitx.fcitx5.android.FcitxApplication::class,
+        shadows = [org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow::class])
+    @Test fun bundledExamplesRoundTripThroughTransferAndTheAssistant() {
+        val path = "assistants/layout/examples"
+        val examples = context.assets.list(path).orEmpty().filter { it.endsWith(".json") }
+        assertTrue(examples.containsAll(listOf("02-layers-split.json", "03-key-features.json")))
+        for (file in examples) {
+            val manager = LayoutDataManager(context)
+            val text = context.assets.open("$path/$file").bufferedReader().use { it.readText() }
+            assertTrue(file, manager.loadSharedLayout(text))
+            assertEquals(file, emptyList<String>(), manager.validateEntries())
+            val original = LayoutDocument.capture(manager)
+            for ((entry, rows) in original.entries) {
+                val replacement = buildJsonArray { add(buildJsonObject {
+                    put("type", "replace_rows"); put("rows", LayoutAssistantPatch.toJson(rows))
+                }) }
+                // Validate every action as new rather than using unchanged-action exemptions.
+                val seed = original.copy(entries = original.entries +
+                    (entry to listOf(listOf(mapOf("type" to "SpaceKey")))))
+                val result = LayoutAssistantPatch.apply(seed, entry, replacement).document
+                assertEquals("$file / $entry", LayoutAssistantPatch.toJson(rows), LayoutAssistantPatch.toJson(result.entries[entry]))
+                result.restore(manager)
+                val reader = LayoutDataManager(context)
+                assertTrue(file, reader.loadSharedLayout(manager.exportCurrentJsonCompact()))
+                assertEquals("$file / $entry", original, LayoutDocument.capture(reader))
+            }
+        }
+    }
+
     @Test fun bundledGrammarAlwaysIncludesTheSkillAndReadRequestsCannotTraverseTheFilesystem() = runWorkspaceTest {
         val workspace = newWorkspace(context, { true }, { initial() }, { _, _ -> View(context) }, { _, _ -> fail("No apply") })
         val prompt = workspace.systemPrompt()

@@ -92,10 +92,11 @@ object IconThemeManager {
     private const val MAX_KEY_FACE_PIXELS = 1024 * 1024
     private val svgStartTag = Regex("<svg\\b", RegexOption.IGNORE_CASE)
 
-    private val themeDir: File? by lazy {
-        val extDir = appContext.getExternalFilesDir(null)
-        if (extDir != null) File(extDir, "icon_themes").also { it.mkdirs() } else null
-    }
+    // 只在扫描或读写文件时解析；不能把解锁前暂不可用的目录或旧存储根缓存到进程结束。
+    private val themeDir: File?
+        get() = appContext.getExternalFilesDir(null)?.let { root ->
+            File(root, "icon_themes").also { if (!it.isDirectory) it.mkdirs() }
+        }
 
     private val builtinDefault: IconTheme = IconTheme.default()
 
@@ -248,73 +249,66 @@ object IconThemeManager {
         val theme: IconTheme
     )
 
-    /**
-     * The currently active icon theme. Defaults to builtin (all slots empty).
-     *
-     * Volatile because [initAsync] assigns it from an IO coroutine while the main thread reads
-     * it on every icon lookup.
-     */
-    @Volatile
-    var activeTheme: IconTheme = builtinDefault
-        set(value) {
-            val generation = synchronized(svgCacheLock) {
-                if (field == value) return
-                field = value
-                drawableCache.evictAll()
-                svgCache.evictAll()
-                svgPrewarmGeneration.incrementAndGet()
-            }
-            if (!applyingThemeBinding) activeThemeName = value.name
-            prewarmSvgCache(value, generation)
-            dispatchOnMain { onChangeListeners.toList().forEach { it.onIconThemeChange(value) } }
-        }
+    /** 用户的持久全局选择与皮肤临时覆盖独立。写入均持有 [selectionLock]。 */
+    @Volatile private var selectedTheme = builtinDefault
+    val globalTheme: IconTheme get() = selectedTheme
 
-    @Volatile
-    private var boundThemeOverrideName: String? = null
+    // 首次扫描可能早于内置资源安装。找不到全局项时暂用默认，保留所选名称以待安装。
+    private var selectedName = builtinDefault.name
 
-    @Volatile
-    private var savedSelectionBeforeBinding: String? = null
+    @Volatile internal var boundThemeName: String? = null
+        private set
 
-    @Volatile
-    private var applyingThemeBinding = false
+    @Volatile private var effectiveTheme = builtinDefault
+    @Volatile private var darkAppearance = false
 
-    /** Apply a theme-owned icon selection while preserving the user's global icon choice. */
-    fun syncThemeBinding(theme: Theme) {
-        val target = (theme as? Theme.Custom)?.boundIconTheme?.trim()?.takeIf(String::isNotEmpty)
-        val desired = synchronized(selectionLock) {
-            if (target != null) {
-                if (boundThemeOverrideName == null) savedSelectionBeforeBinding = activeThemeName
-                boundThemeOverrideName = target
-                iconThemes.firstOrNull { it.name == target } ?: builtinDefault
-            } else {
-                if (boundThemeOverrideName == null) return
-                val restore = savedSelectionBeforeBinding ?: activeThemeName
-                boundThemeOverrideName = null
-                savedSelectionBeforeBinding = null
-                iconThemes.firstOrNull { it.name == restore } ?: builtinDefault
-            }
-        }
-        applyingThemeBinding = true
-        try {
-            activeTheme = desired
-        } finally {
-            applyingThemeBinding = false
+    /** 渲染只读实际生效的对象。兼容旧调用方直接赋值，仍作为显式全局选择处理。 */
+    var activeTheme: IconTheme
+        get() = effectiveTheme
+        set(value) = selectTheme(value)
+
+    /** null 跟随全局；明确绑定 Default 则固定使用内置图标。缺失的名称保留到下次安装。 */
+    fun syncThemeBinding(name: String?, dark: Boolean = false) {
+        synchronized(selectionLock) {
+            boundThemeName = name?.trim()?.takeIf { it.isNotEmpty() }
+            val changed = darkAppearance != dark
+            darkAppearance = dark
+            updateEffectiveThemeLocked(changed)
         }
     }
 
-    /**
-     * 用户显式选择图标主题。所有来自界面的选择都走这里，扫描收尾据此判断是否该恢复旧名。
-     */
+    private fun installedTheme(name: String): IconTheme? =
+        if (name == builtinDefault.name) builtinDefault else installedThemes.firstOrNull { it.name == name }
+
+    /** 仅实际渲染内容变化时刷新缓存并通知键盘；异步发布不能在新选择之后补发旧对象。 */
+    private fun updateEffectiveThemeLocked(modeChanged: Boolean = false) {
+        val theme = boundThemeName?.let(::installedTheme) ?: selectedTheme
+        if (effectiveTheme == theme && !(modeChanged && theme.darkIcons.isNotEmpty())) return
+        val generation = synchronized(svgCacheLock) {
+            effectiveTheme = theme
+            drawableCache.evictAll()
+            svgCache.evictAll()
+            svgPrewarmGeneration.incrementAndGet()
+        }
+        prewarmSvgCache(theme, generation)
+        dispatchOnMain {
+            if (generation == iconRevision) onChangeListeners.toList().forEach { it.onIconThemeChange(theme) }
+        }
+    }
+
     fun selectTheme(theme: IconTheme) {
         synchronized(selectionLock) {
+            // 即使刚启动时点的是已显示的默认项，也必须覆盖扫描前的旧选择。
             explicitSelectionVersion.incrementAndGet()
-            if (boundThemeOverrideName != null) savedSelectionBeforeBinding = theme.name
-            activeTheme = theme
+            globalThemeName = theme.name
+            selectedName = theme.name
+            selectedTheme = theme
+            updateEffectiveThemeLocked()
         }
     }
 
-    /** Store/restore active theme name in device-protected SharedPreferences. */
-    private var activeThemeName: String
+    /** Keep the original preference key for the global selection only. */
+    private var globalThemeName: String
         get() {
             val dpc = FcitxApplication.getInstance().directBootAwareContext
             val prefs = dpc.getSharedPreferences("icon_theme", 0)
@@ -390,12 +384,10 @@ object IconThemeManager {
     private suspend fun loadAndNotify(registerUnlockReceiver: Boolean) {
         refreshMutex.withLock {
             reconcileScans()
-            runCatching { syncThemeBinding(ThemeManager.activeTheme) }
             if (registerUnlockReceiver && restorePending.get()) {
                 dispatchOnMain { registerUserUnlockReceiver() }
             }
-            val listed = iconThemes
-            dispatchOnMain { onListChangeListeners.toList().forEach { it.onIconThemeListChange(listed) } }
+            dispatchOnMain { onListChangeListeners.toList().forEach { it.onIconThemeListChange(iconThemes) } }
         }
     }
 
@@ -432,7 +424,7 @@ object IconThemeManager {
      * 使用默认实现。它必须在锁内调用，测试里阻塞它即等于阻塞扫描起点。
      */
     internal fun beginScan(
-        savedNameReader: () -> String? = { readActiveThemeName() }
+        savedNameReader: () -> String? = { readGlobalThemeName() }
     ): ScanSnapshot = synchronized(selectionLock) {
         ScanSnapshot(
             savedName = savedNameReader(),
@@ -442,7 +434,7 @@ object IconThemeManager {
     }
 
     /** 读取已保存的图标主题名；受保护存储不可读时返回 null 并登记解锁后重试。 */
-    private fun readActiveThemeName(): String? = runCatching { activeThemeName }.getOrElse {
+    private fun readGlobalThemeName(): String? = runCatching { globalThemeName }.getOrElse {
         restorePending.set(true)
         null
     }
@@ -475,12 +467,10 @@ object IconThemeManager {
             installedThemes = scanned.themes
             registryVersion.incrementAndGet()
             if (explicitSelectionVersion.get() == snapshot.selectionVersion) {
-                val current = activeTheme
-                if (current !== builtinDefault && scanned.themes.none { it.name == current.name }) {
-                    activeTheme = builtinDefault
-                }
-                restoreActiveThemeLocked(snapshot.savedName)
+                restoreGlobalThemeLocked(snapshot.savedName)
             }
+            // 绑定可在读盘期间切换，且与显式选择版本无关。用最新绑定和新注册表仅发布一次。
+            updateEffectiveThemeLocked()
             true
         }
 
@@ -489,18 +479,21 @@ object IconThemeManager {
         applyScannedThemes(ScannedThemes(themes), snapshot)
 
     private fun restoreActiveTheme() {
-        synchronized(selectionLock) { restoreActiveThemeLocked(readActiveThemeName()) }
+        synchronized(selectionLock) {
+            restoreGlobalThemeLocked(readGlobalThemeName())
+            updateEffectiveThemeLocked()
+        }
     }
 
-    /** 调用方必须持有 [selectionLock]。 */
-    private fun restoreActiveThemeLocked(savedName: String?) {
-        if (savedName == null) return
-        val restoredName = migratedThemeName(savedName)
-        if (restoredName != savedName) activeThemeName = restoredName
-        val saved = installedThemes.find { it.name == restoredName }
-        if (saved != null && saved !== builtinDefault) {
-            activeTheme = saved
+    /** 调用方必须持有 [selectionLock]。恢复全局时绝不能把临时生效的绑定写入偏好。 */
+    private fun restoreGlobalThemeLocked(savedName: String?) {
+        val restoredName = migratedThemeName(savedName ?: selectedName)
+        val saved = installedTheme(restoredName)
+        if (savedName != null && saved != null && (restoredName != savedName || restoredName != selectedName)) {
+            globalThemeName = restoredName
         }
+        selectedName = restoredName
+        selectedTheme = saved ?: builtinDefault
     }
 
     /**
@@ -525,7 +518,7 @@ object IconThemeManager {
     }
 
     fun resolveIcon(slot: String): String? {
-        return activeTheme.resolveEnabledIcon(slot)
+        return activeTheme.resolveEnabledIcon(slot, darkAppearance)
     }
 
     /** PNG data remains a graphic even when decoding fails; never show its payload as text. */
@@ -581,10 +574,11 @@ object IconThemeManager {
     fun resolveIconDrawableInfo(
         slot: String,
         sizePx: Int? = null,
-        inkColor: Int? = null
+        inkColor: Int? = null,
+        dark: Boolean = darkAppearance,
     ): IconDrawableInfo? {
         val generation = svgPrewarmGeneration.get()
-        return resolveThemeIcon(activeTheme, generation, slot, sizePx, inkColor)?.let {
+        return resolveThemeIcon(activeTheme, generation, slot, sizePx, inkColor, dark = dark)?.let {
             IconDrawableInfo(it.drawable, it.tintWithTheme)
         }
     }
@@ -596,19 +590,21 @@ object IconThemeManager {
         availableWidthPx: Int,
         inkColor: Int,
         allowWideSlot: Boolean,
-        sharedLetterSizePx: Int? = null
+        sharedLetterSizePx: Int? = null,
+        dark: Boolean = darkAppearance,
     ): KeyFaceIconInfo? {
         if (sizePx <= 0 || sizePx.toLong() * sizePx > MAX_KEY_FACE_PIXELS) return null
         val generation = svgPrewarmGeneration.get()
         val theme = activeTheme
         val icon = if (slot != null) {
-            val size = if (sharedLetterSizePx != null && slot in IconTheme.LETTER_SLOTS)
-                minOf(sizePx, sharedLetterSizePx) else sizePx
-            resolveThemeIcon(theme, generation, slot, size, inkColor, availableWidthPx.takeIf { allowWideSlot })
+            val size = if (sharedLetterSizePx != null &&
+                (slot in IconTheme.LETTER_SLOTS || slot in IconTheme.LOWERCASE_LETTER_SLOTS)
+            ) minOf(sizePx, sharedLetterSizePx) else sizePx
+            resolveThemeIcon(theme, generation, slot, size, inkColor, availableWidthPx.takeIf { allowWideSlot }, dark = dark)
         } else {
             if (letterSlots == null || letterSlots.size !in 2..4 || availableWidthPx < letterSlots.size) return null
             val letters = letterSlots.map { name ->
-                resolveThemeIcon(theme, generation, name, sizePx, inkColor, inlineOnly = true) ?: return null
+                resolveThemeIcon(theme, generation, name, sizePx, inkColor, inlineOnly = true, dark = dark) ?: return null
             }
             keyFaceLetterGroup(letters, sizePx, availableWidthPx, inkColor, sharedLetterSizePx)
         }
@@ -622,12 +618,14 @@ object IconThemeManager {
         sizePx: Int?,
         inkColor: Int?,
         wideLimit: Int? = null,
-        inlineOnly: Boolean = false
+        inlineOnly: Boolean = false,
+        dark: Boolean,
     ): KeyFaceIconInfo? {
-        val value = theme.resolveEnabledIcon(slot) ?: return null
+        val value = theme.resolveEnabledIcon(slot, dark) ?: return null
         val isFileIcon = ButtonIconFile.isFileIcon(value)
         val isPng = InlinePngIcon.isPngData(value)
-        val sourceKey = "$slot:${theme.name}"
+        // A preview can render the other appearance without changing the active IME.
+        val sourceKey = if (dark && slot in theme.darkIcons) "night:$slot:${theme.name}" else "$slot:${theme.name}"
         val original = if (!isFileIcon && svgStartTag.containsMatchIn(value)) {
             resolveSvgEntry(sourceKey, value, generation)
         } else null
@@ -940,19 +938,50 @@ object IconThemeManager {
         MessageDigest.getInstance("SHA-256").digest(this)
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-    fun saveTheme(theme: IconTheme) {
+    /** Reserve the active selection and on-disk names even before the startup scan has published. */
+    internal fun installBundleIcon(theme: IconTheme, allocate: (Set<String>) -> String): String {
+        val dir = checkNotNull(themeDir) { "无法打开图标主题目录" }
+        val normalized = fillMissingThumbnail(theme)
+        val name = synchronized(selectionLock) {
+            val occupied = iconThemes.mapTo(mutableSetOf()) { it.name }
+            occupied += selectedName
+            readGlobalThemeName()?.let { occupied += it }
+            checkNotNull(dir.list()) { "无法读取图标主题目录" }
+                .filter { it.endsWith(".json", ignoreCase = true) }
+                .forEach { occupied += it.dropLast(5) }
+            val name = allocate(occupied)
+            val target = ThemeStoragePaths.json(dir, name)
+            require(name !in occupied && !target.exists()) { "图标主题名称已被占用：$name" }
+            val installed = normalized.copy(name = name)
+            val encoded = json.encodeToString(installed)
+            require(encoded.toByteArray().size <= MAX_IMPORT_JSON_BYTES) { "图标主题配置过大" }
+            FileUtil.writeAtomically(target, encoded)
+            installedThemes = listOf(installed) + installedThemes
+            registryVersion.incrementAndGet()
+            updateEffectiveThemeLocked()
+            name
+        }
+        dispatchOnMain { onListChangeListeners.toList().forEach { it.onIconThemeListChange(iconThemes) } }
+        return name
+    }
+
+    fun saveTheme(theme: IconTheme) = saveTheme(theme, requireNewName = false)
+
+    /** 写失败向调用方报告；新建或改名时还须防止覆盖扫描尚未发布的同名文件。 */
+    internal fun saveTheme(theme: IconTheme, requireNewName: Boolean) {
+        require(theme.name != builtinDefault.name) { "内置图标名称不可用" }
         val normalizedTheme = fillMissingThumbnail(theme)
-        val dir = themeDir ?: return
+        val dir = checkNotNull(themeDir) { "无法打开图标主题目录" }
         val file = ThemeStoragePaths.json(dir, normalizedTheme.name)
         synchronized(selectionLock) {
             // 磁盘写入与注册表更新同属一次发布：扫描要么看到旧文件旧版本，要么看到新文件
             // 新版本，不会拿到「文件已新、注册表还是旧」的中间态再把它发布出去。
-            runCatching {
-                FileUtil.writeAtomically(file, json.encodeToString(normalizedTheme))
-            }.onFailure {
-                Timber.w(it, "Failed to save icon theme: ${normalizedTheme.name}")
-                return
+            if (requireNewName) {
+                require(installedTheme(theme.name) == null && !file.exists()) { "图标主题名称已被占用" }
             }
+            val encoded = json.encodeToString(normalizedTheme)
+            require(encoded.toByteArray().size <= MAX_IMPORT_JSON_BYTES) { "图标主题配置过大" }
+            FileUtil.writeAtomically(file, encoded)
             val mutable = installedThemes.toMutableList()
             val idx = mutable.indexOfFirst { it.name == normalizedTheme.name }
             if (idx >= 0) {
@@ -962,9 +991,8 @@ object IconThemeManager {
             }
             installedThemes = mutable
             registryVersion.incrementAndGet()
-            if (activeTheme.name == normalizedTheme.name) {
-                activeTheme = normalizedTheme
-            }
+            if (selectedName == normalizedTheme.name) selectedTheme = normalizedTheme
+            updateEffectiveThemeLocked()
         }
         cleanupOrphanedPngs(normalizedTheme.name)
         dispatchOnMain { onListChangeListeners.toList().forEach { it.onIconThemeListChange(iconThemes) } }
@@ -983,11 +1011,8 @@ object IconThemeManager {
             installedThemes = mutable
             registryVersion.incrementAndGet()
             removed = true
-            // 删除当前主题本身就是一次显式选择：保存名与选择版本都必须落到内置默认，
-            // 否则扫描收尾仍会拿着已删除的名字去找主题。
-            if (activeTheme.name == name) {
-                selectTheme(builtinDefault)
-            }
+            // 删除被覆盖的全局项也要重置偏好；只删绑定项则保留全局并立刻回退。
+            if (selectedName == name) selectTheme(builtinDefault) else updateEffectiveThemeLocked()
         }
         if (!removed) return
         cleanupOrphanedPngs(name)

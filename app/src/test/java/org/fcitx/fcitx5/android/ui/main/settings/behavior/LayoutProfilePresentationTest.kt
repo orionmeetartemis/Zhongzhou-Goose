@@ -78,6 +78,47 @@ class LayoutProfilePresentationTest {
         } finally { controller.pause().stop().destroy(); prefs.setValue(previous) }
     }
 
+    @Test fun templateButtonTargetsTheExpandedSuiteAndDoesNotActivateOrWriteIt() {
+        val prefs = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
+        val active = UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE
+        val previous = prefs.getValue()
+        val other = "other-suite"
+        val file = requireNotNull(UserConfigFiles.textKeyboardLayoutJson(other))
+        val original = """{"rime":[[{"type":"ReturnKey"}]]}"""
+        file.parentFile!!.mkdirs()
+        file.writeText(original)
+        prefs.setValue(active)
+        val state = Bundle().apply {
+            putString("selected", active)
+            putStringArrayList("expanded", arrayListOf(other))
+        }
+        val controller = Robolectric.buildActivity(TextKeyboardLayoutProfileManagerActivity::class.java)
+            .create(state).start().resume().visible()
+        try {
+            val activity = controller.get()
+            val list = ReflectionHelpers.getField<LinearLayout>(activity, "list")
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (list.childCount == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle()
+            }
+            list.descendants.filterIsInstance<TextView>().single {
+                it.text.toString() == activity.getString(R.string.layout_template_new)
+            }.performClick()
+            val editor = requireNotNull(shadowOf(activity).nextStartedActivity)
+            assertEquals(TextKeyboardLayoutEditorActivity::class.java.name, editor.component?.className)
+            assertEquals(other, editor.getStringExtra(TextKeyboardLayoutEditorActivity.EXTRA_INITIAL_PROFILE))
+            assertEquals(TextKeyboardLayoutEditorActivity.ACTION_CHOOSE_TEMPLATE,
+                editor.getStringExtra(TextKeyboardLayoutEditorActivity.EXTRA_MANAGER_ACTION))
+            assertFalse(editor.hasExtra(TextKeyboardLayoutEditorActivity.EXTRA_INITIAL_LAYOUT))
+            assertEquals(active, prefs.getValue())
+            assertEquals(original, file.readText())
+        } finally {
+            controller.pause().stop().destroy()
+            prefs.setValue(previous)
+            file.delete()
+        }
+    }
+
     @Test fun headerShowsSwitchIconThatOpensTheProfilePicker() {
         val prefs = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
         val previous = prefs.getValue()

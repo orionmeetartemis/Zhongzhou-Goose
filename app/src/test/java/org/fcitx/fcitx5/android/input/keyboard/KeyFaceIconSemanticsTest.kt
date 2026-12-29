@@ -81,7 +81,7 @@ class KeyFaceIconSemanticsTest {
     @Test fun alphabetPairKeepsTheFullLabelAndOriginalInput() {
         for (label in listOf("w E", "wE")) {
             val key = AlphabetKey("W", "\"", displayText = label)
-            assertEquals(listOf("keys.letter.w", "keys.letter.e"), key.effectiveLetterIconSlots)
+            assertEquals(listOf("keys.letter.lowercase.w", "keys.letter.e"), key.effectiveLetterIconSlots)
             assertNull(key.effectiveIconSlot)
             assertEquals(label, (key.appearance as KeyDef.Appearance.AltText).displayText)
             assertEquals(KeyAction.FcitxKeyAction("W"), key.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)
@@ -91,7 +91,7 @@ class KeyFaceIconSemanticsTest {
 
     @Test fun singleLettersRequireTheSameAsciiLetterAsTheInput() {
         assertEquals("keys.letter.w", AlphabetKey("W", "1").effectiveIconSlot)
-        assertEquals("keys.letter.w", AlphabetKey("W", "1", displayText = "w").effectiveIconSlot)
+        assertEquals("keys.letter.lowercase.w", AlphabetKey("W", "1", displayText = "w").effectiveIconSlot)
         assertNull(AlphabetKey("W", "1", displayText = "E").effectiveIconSlot)
         assertNull(AlphabetKey("K", "1", displayText = "K").effectiveIconSlot)
         assertNull(MacroKey(label = "W", tap = tap("E")).effectiveIconSlot)
@@ -125,7 +125,9 @@ class KeyFaceIconSemanticsTest {
             val code = ('2' + index).toString()
             val press = tap(code)
             val key = MacroKey(label = code, displayText = label, tap = press)
-            val slots = label.replace(" ", "").lowercase().map { "keys.letter.$it" }
+            val slots = label.replace(" ", "").map {
+                if (it.isLowerCase()) "keys.letter.lowercase.$it" else "keys.letter.${it.lowercaseChar()}"
+            }
             assertEquals(label, slots, key.effectiveLetterIconSlots)
             assertEquals(label, (key.appearance as KeyDef.Appearance.AltText).displayText)
             assertEquals(press, key.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)

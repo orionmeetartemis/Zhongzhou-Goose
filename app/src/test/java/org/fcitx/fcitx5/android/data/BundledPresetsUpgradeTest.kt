@@ -11,6 +11,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.font.FontSets
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.utils.appContext
 import org.junit.Assert.*
@@ -43,11 +44,26 @@ class BundledPresetsUpgradeTest {
     )
     private fun install(file: File) = install(asset, file, current)
 
-    @Before fun clearHandledVersions() { handled.clear() }
+    @Before fun clearHandledVersions() {
+        handled.clear()
+        // The installer's lazy preferences can outlive a test in the same Robolectric sandbox.
+        ReflectionHelpers.callInstanceMethod<android.content.SharedPreferences>(BundledPresets, "getPrefs")
+            .edit().clear().commit()
+    }
 
     private fun oldSkin(fixture: String): String = requireNotNull(
         javaClass.getResourceAsStream("/bundled/themes-before-skin-bundles/$fixture.json")
     ).bufferedReader().use { it.readText().replace("\r\n", "\n") }
+
+    // Verbatim git show 6c2b47cf: assets; ZIP entries retain their logical install paths.
+    private fun upstreamAsset(path: String): ByteArray = java.util.zip.ZipFile(
+        File("src/test/resources/bundled/themes-before-skin-bundles/prussian-upstream-presets-6c2b47cf.zip")
+    ).use { zip -> zip.getInputStream(requireNotNull(zip.getEntry(path))).use { it.readBytes() } }
+
+    private fun assertFingerprint(bytes: ByteArray, size: Int, sha256: String) {
+        assertEquals(size, bytes.size)
+        assertEquals(sha256, java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString())
+    }
 
     @Test fun caramelUpgradeKeepsOriginalsEditsAndSelections() {
         val themes = File(appContext.getExternalFilesDir(null), "theme").apply { mkdirs() }
@@ -218,7 +234,11 @@ class BundledPresetsUpgradeTest {
         javaClass.getResourceAsStream("/bundled/retired-layouts/retired-untitled-icon-theme.json.gz")
     ).use { java.util.zip.GZIPInputStream(it).readBytes() }
 
-    @Test fun installedKitsUpgradeOldDefinitionsAndApplyTheirIconAndFontBindingsOnSelection() {
+    private val mainFont get() = File(FontSets.directory(appContext), "水彩专用字体.otf")
+    private fun installPresets() = ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+
+    @Test fun installedKitsUseBothResourcesWithoutChangingGlobalIcons() {
+        val previousIcons = IconThemeManager.globalTheme.name
         val ext = requireNotNull(appContext.getExternalFilesDir(null))
         val themeDir = File(ext, "theme").apply { mkdirs() }
         File(themeDir, "水彩.json").writeText(oldSkin("watercolor").replace("\n", "\r\n"))
@@ -230,11 +250,190 @@ class BundledPresetsUpgradeTest {
             val kit = ThemeManager.getAllThemeFamilies().single { it.displayName == name }
             ThemeManager.selectThemeFamily(kit)
             assertEquals(name, IconThemeManager.activeTheme.name)
-            assertTrue(IconThemeManager.activeTheme.icons.isNotEmpty())
+            assertEquals(previousIcons, IconThemeManager.globalTheme.name)
+            assertTrue(IconThemeManager.iconThemes.single { it.name == name }.icons.isNotEmpty())
+            assertFalse(File(themeDir, "$name.json").readText().contains("boundIconTheme"))
             val config = requireNotNull(UserConfigFiles.themeFontsetJson(name))
             assertEquals(config, ConfigProviders.fontsetFile())
-            assertEquals(listOf("字体图标.otf"), ConfigProviders.readFontsetPathMapSnapshot().getOrThrow()!!.value["key_alt_font"])
+            val fonts = ConfigProviders.readFontsetPathMapSnapshot().getOrThrow()!!.value
+            assertEquals(listOf("字体图标.otf"), fonts["key_alt_font"])
             assertArrayEquals(File("src/main/assets/bundled/fonts/字体图标.otf").readBytes(), File(config.parentFile, "字体图标.otf").readBytes())
+            assertFalse(File(config.parentFile, mainFont.name).exists())
+            assertEquals(mainFont, FontSets.fontFile(appContext, mainFont.name, name))
+            if (name == "水彩") {
+                assertEquals(listOf(mainFont.name), fonts["key_main_font"])
+            } else {
+                assertNull(fonts["key_main_font"])
+            }
+        }
+    }
+
+    @Test fun sharedMainFontIsAvailableButNotEnabledInDefaultExistingOrNewSets() = runBlocking {
+        val existing = FontSets.createFontSet(appContext, "原有")
+        val existingFile = FontSets.configFile(appContext, existing)
+        val before = existingFile.readBytes()
+        installPresets()
+        val added = FontSets.createFontSet(appContext, "新建")
+        installPresets()
+        assertArrayEquals(File("src/main/assets/bundled/fonts/${mainFont.name}").readBytes(), mainFont.readBytes())
+        assertEquals(1, FontSets.available(appContext).count { it == mainFont.name })
+        assertArrayEquals(before, existingFile.readBytes())
+        for (name in listOf(FontSets.DEFAULT_SET_NAME, existing, added, "普蓝")) {
+            assertEquals(name, mainFont, FontSets.fontFile(appContext, mainFont.name, name))
+            assertNull(name, FontSets.readFontSetBlocking(appContext, name).fonts["key_main_font"])
+        }
+    }
+
+    @Test fun conflictingSharedFontUsesPrivateFallbackAndNeverOverwritesExistingCopies() {
+        val shipped = File("src/main/assets/bundled/fonts/${mainFont.name}").readBytes()
+        val custom = shipped.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        mainFont.parentFile!!.mkdirs()
+        mainFont.writeBytes(custom)
+        repeat(2) { installPresets() }
+        val local = File(UserConfigFiles.themeFontsetJson("水彩")!!.parentFile, mainFont.name)
+        assertArrayEquals(custom, mainFont.readBytes())
+        assertArrayEquals(shipped, local.readBytes())
+        assertEquals(local, FontSets.fontFile(appContext, mainFont.name, "水彩"))
+        assertEquals(mainFont, FontSets.fontFile(appContext, mainFont.name, "普蓝"))
+
+        // An existing private copy remains authoritative even after the shared file is repaired.
+        assertTrue(mainFont.delete())
+        local.writeBytes(custom)
+        installPresets()
+        assertArrayEquals(shipped, mainFont.readBytes())
+        assertArrayEquals(custom, local.readBytes())
+        assertEquals(local, FontSets.fontFile(appContext, mainFont.name, "水彩"))
+        assertEquals(1, runBlocking { FontSets.available(appContext) }.count { it == mainFont.name })
+    }
+
+    @Test fun missingKitIsRepairedButDeletingOrRenamingItSuppressesOnlyItsPrivateResources() = runBlocking {
+        val ext = requireNotNull(appContext.getExternalFilesDir(null))
+        val water = requireNotNull(UserConfigFiles.themeFontsetJson("水彩"))
+        val blue = requireNotNull(UserConfigFiles.themeFontsetJson("普蓝"))
+        installPresets()
+        val originalWater = water.readBytes()
+        val originalBlue = blue.readBytes()
+        assertTrue(water.parentFile!!.deleteRecursively())
+        installPresets()
+        assertArrayEquals(originalWater, water.readBytes())
+        assertTrue(File(water.parentFile, "字体图标.otf").isFile)
+
+        // Simulate the unbound state required by deleteFontSet, even in a reused sandbox.
+        ThemeManager.refreshThemes(emptyList())
+        FontSets.deleteFontSet(appContext, "水彩")
+        val renamed = FontSets.renameFontSet(appContext, "普蓝", "我的蓝色")
+        water.parentFile!!.deleteRecursively()
+        assertTrue(mainFont.delete())
+        assertTrue(File(ext, "theme/水彩.json").delete())
+        assertTrue(File(ext, "icon_themes/普蓝.json").delete())
+        handled.clear() // A new asset version must not undo the user's choice.
+        repeat(2) { installPresets() }
+        assertFalse(water.parentFile!!.exists())
+        assertFalse(blue.parentFile!!.exists())
+        assertFalse(FontSets.fontSetExists(appContext, "水彩"))
+        assertFalse(FontSets.fontSetExists(appContext, "普蓝"))
+        assertArrayEquals(originalBlue, FontSets.configFile(appContext, renamed).readBytes())
+        assertTrue(mainFont.isFile)
+        assertTrue(File(ext, "theme/水彩.json").isFile)
+        assertTrue(File(ext, "icon_themes/普蓝.json").isFile)
+    }
+
+    @Test fun neverShadowExistingNamedSetOrUpgradeAUserRecreatedPrivateSet() = runBlocking {
+        val name = FontSets.createFontSet(appContext, "水彩")
+        val custom = FontSets.configFile(appContext, name)
+        val contents = custom.readBytes()
+        val profile = requireNotNull(UserConfigFiles.themeFontsetJson(name))
+        installPresets()
+        assertArrayEquals(contents, custom.readBytes())
+        assertEquals(custom, FontSets.configFile(appContext, name))
+        assertFalse(profile.parentFile!!.exists())
+
+        // Even a later private import matching an upgradable old preset belongs to the user.
+        assertTrue(custom.delete())
+        BundledPresets.markFontSetRemoved(name)
+        profile.parentFile!!.mkdirs()
+        val old = "{\n  \"key_alt_font\": \"字体图标.otf\"\n}\n"
+        profile.writeText(old)
+        repeat(2) { installPresets() }
+        assertEquals(old, profile.readText())
+        assertFalse(File(profile.parentFile, "字体图标.otf").exists())
+        assertTrue(UserConfigFiles.themeFontsetJson("普蓝")!!.isFile)
+    }
+
+    @Test fun watercolorUpgradesOnlyTheUnmodifiedAltOnlyFontSet() {
+        val config = requireNotNull(UserConfigFiles.themeFontsetJson("水彩"))
+        config.parentFile!!.mkdirs()
+        val originalBytes = upstreamAsset("bundled/fonts/theme-fontsets/水彩/fontset.json")
+        assertFingerprint(originalBytes, 41, "bda74e6bb0249b3ea6e6ad947ca7de0dddfaa04b501ad23afca94e09a0fc76a3")
+        val original = originalBytes.decodeToString()
+        val edited = original.replace("字体图标", "我的图标") // Same byte length as the shipped profile.
+        assertNotEquals(original, edited)
+        assertEquals(originalBytes.size, edited.encodeToByteArray().size)
+
+        config.writeText(edited)
+        installPresets()
+        assertTrue(mainFont.isFile)
+        assertFalse(File(config.parentFile, mainFont.name).exists())
+        assertEquals(edited, config.readText())
+
+        config.writeText(original)
+        installPresets()
+        val fonts = FontSets.readFontSetBlocking(appContext, "水彩").fonts
+        assertEquals(mapOf("key_main_font" to listOf(mainFont.name), "key_alt_font" to listOf("字体图标.otf")), fonts)
+
+        // Deselecting the new main font later must not trigger the migration a second time.
+        config.writeText(original)
+        installPresets()
+        assertEquals(original, config.readText())
+    }
+
+    @Test fun upstreamPresetsUpdateRequiresOriginalBytesEvenForSameLengthEdits() {
+        fun verify(path: String, previous: String, edited: String, current: ByteArray) {
+            val released = previous.encodeToByteArray()
+            val custom = edited.encodeToByteArray()
+            assertNotEquals(previous, edited)
+            assertEquals(released.size, custom.size)
+            val file = temp.newFile().apply { writeBytes(custom) }
+            handled.add("$path#${current.size}")
+            assertEquals(path, 0, install(path, file, current))
+            assertArrayEquals(custom, file.readBytes())
+            file.writeBytes(released)
+            assertEquals(path, 1, install(path, file, current))
+            assertArrayEquals(current, file.readBytes())
+            assertEquals(path, 0, install(path, file, current))
+        }
+        for ((path, size, sha256) in listOf(
+            Triple("bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json", 75292,
+                "f96ba52f485c50d94344256020d47d65acc4986a6ea83d603384707ba4e0f6c8"),
+            Triple("bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json", 13406,
+                "fb6ebe556c8c2af1cc4e3dfa89f4d572fe8ccbb2e4e9bd9d7aa2fd815f206865"),
+        )) {
+            val previous = upstreamAsset(path)
+            assertFingerprint(previous, size, sha256)
+            val current = File("src/main/assets/$path").readBytes()
+            val old = previous.decodeToString()
+            val (before, after) = if (path.contains("QM-朝花")) "计算模式" to "计算功能" else "全选" to "全择"
+            for (text in listOf(old, old.replace("\n", "\r\n")).distinct()) {
+                verify(path, text, text.replaceFirst(before, after), current)
+            }
+        }
+        for ((archive, name, size, sha256) in listOf(
+            listOf("watercolor", "水彩", "876", "361bcb54342239fce2f1f54e96bd8f96cd6ee739f4afb720db4eb13c209962bc"),
+            listOf("prussian-blue", "普蓝", "865", "bddf62b161294dc396158ff4be10553ad2863ea40511e3ca8e98194462cf1a77"),
+        )) {
+            val path = "bundled/themes/$name.json"
+            val previous = upstreamAsset(path)
+            assertFingerprint(previous, size.toInt(), sha256)
+            val bytes = java.util.zip.ZipFile(File("src/main/assets/bundled/skins/$archive.tgskin")).use { zip ->
+                zip.getInputStream(zip.getEntry("theme/theme.json")).use { it.readBytes() }
+            }
+            val old = previous.decodeToString()
+            // Preserve every upstream light-theme byte except the removed inline icon binding.
+            assertArrayEquals(old.replace("  \"boundIconTheme\": \"$name\",\n", "").encodeToByteArray(), bytes)
+            val originals = if (name == "普蓝") listOf(old, old.replace("\n", "\r\n")) else listOf(old)
+            for (text in originals) {
+                verify(path, text, text.replaceFirst("-1118482", "-1118483"), bytes)
+            }
         }
     }
 
@@ -318,6 +517,35 @@ class BundledPresetsUpgradeTest {
         assertArrayEquals(current, destination.readBytes())
     }
 
+    @Test fun upstreamIconThemesUpgradeOriginalsButKeepCustomArtwork() {
+        for ((name, size, sha256) in listOf(
+            Triple("水彩", 293003, "6ac2d39ef8315a320a3183c2f05126ba7e72a29a93cf89abc805de2152669c6a"),
+            Triple("普蓝", 102311, "6415c4fa8ba382600508b23f34c0a147c411e3f1a9235dab3298487f5c4c3ecf"),
+        )) {
+            val assetPath = "bundled/icon_themes/$name.json"
+            val previous = upstreamAsset(assetPath)
+            assertFingerprint(previous, size, sha256)
+            val original = previous.decodeToString()
+            val current = File("src/main/assets/$assetPath").readText().replace("\r\n", "\n").encodeToByteArray()
+            val file = File(appContext.getExternalFilesDir(null), "icon_themes/$name.json")
+            file.parentFile!!.mkdirs()
+            for (released in listOf(original, original.replace("\n", "\r\n"))) {
+                val edited = if (name == "水彩") released.replaceFirst("#cecece", "#c0ffee")
+                    else released.replaceFirst("\"$name\"", "\"自绘\"")
+                assertNotEquals(released, edited)
+                assertEquals(released.encodeToByteArray().size, edited.encodeToByteArray().size)
+                handled.add("$assetPath#${current.size}")
+                file.writeText(edited)
+                installPresets()
+                assertEquals(edited, file.readText())
+                file.writeText(released)
+                installPresets()
+                assertArrayEquals(current, file.readBytes())
+                assertEquals(0, install(assetPath, file, current))
+            }
+        }
+    }
+
     @Test fun watercolorKitUpgradesThePreviousShiftSetAndKeepsUserChanges() {
         val old = requireNotNull(javaClass.getResourceAsStream("/bundled/watercolor-icons-before-shift-restore.json.gz"))
             .use { stream -> java.util.zip.GZIPInputStream(stream).bufferedReader(Charsets.UTF_8).use { it.readText() } }
@@ -388,10 +616,10 @@ class BundledPresetsUpgradeTest {
 
     @Test fun lengthAloneNeverAuthorizesReplacingReleasedAssets() {
         val released = mapOf(
-            "bundled/icon_themes/水彩.json" to listOf(183743, 188289, 262232, 264678, 269247, 266801, 272667, 272801, 273016, 272705, 272839, 289976, 290112),
-            "bundled/icon_themes/普蓝.json" to listOf(62181, 83553, 105328),
+            "bundled/icon_themes/水彩.json" to listOf(183743, 188289, 262232, 264678, 269247, 266801, 272667, 272801, 273016, 272705, 272839, 289976, 290112, 293003, 293140),
+            "bundled/icon_themes/普蓝.json" to listOf(62181, 83553, 105328, 102311, 102390),
             "bundled/keyboard_layouts/TextKeyboardLayout.水彩.json" to listOf(30782, 29432, 34547, 35444),
-            "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to listOf(9436, 9902, 13424),
+            "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to listOf(9436, 9902, 13424, 13406),
             "bundled/fonts/字体图标.otf" to listOf(9020)
         )
         val updated = byteArrayOf(1, 2, 3, 4)
@@ -417,13 +645,42 @@ class BundledPresetsUpgradeTest {
         }
     }
 
-    @Test fun explicitDefaultLayoutProfileSurvivesWhenFirstInstallSelectionIsDisabled() {
+    @Test fun freshInstallKeepsDefaultAndLaterHonorsManualDatongSelection() {
+        val profile = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
+        val prefs = profile.sharedPreferences
+        val previous = prefs.getString(profile.key, null)
+        val datong = "大同-9+18+26keys"
+        val preset = requireNotNull(UserConfigFiles.textKeyboardLayoutJson(datong))
+        val defaultFile = requireNotNull(UserConfigFiles.textKeyboardLayoutJson())
+        try {
+            prefs.edit().remove(profile.key).commit()
+            assertFalse(defaultFile.exists())
+            assertFalse(preset.exists())
+            ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+            // Some host asset managers cannot open non-ASCII names. Exercise the selection
+            // check with the real preset present even on those hosts.
+            val path = "bundled/keyboard_layouts/${preset.name}"
+            if (!preset.isFile) install(path, preset, File("src/main/assets/$path").readBytes())
+            assertTrue(datong in UserConfigFiles.listTextKeyboardLayoutProfiles())
+            BundledPresets.ensureLayoutProfile()
+            assertEquals(UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE, profile.getValue())
+            assertEquals(defaultFile, ConfigProviders.provider.textKeyboardLayoutFile())
+            assertFalse(prefs.contains(profile.key))
+            assertFalse(defaultFile.exists())
+
+            profile.setValue(datong)
+            ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+            assertEquals(datong, profile.getValue())
+            assertEquals(preset, ConfigProviders.provider.textKeyboardLayoutFile())
+        } finally {
+            prefs.edit().putString(profile.key, previous).commit()
+        }
+    }
+
+    @Test fun explicitDefaultLayoutProfileSurvivesPresetInstallation() {
         val profile = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
         profile.setValue(UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE)
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            BundledPresets, "ensureLayoutProfile",
-            ClassParameter.from(Boolean::class.java, false)
-        )
+        BundledPresets.ensureLayoutProfile()
         assertEquals(
             UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE,
             profile.getValue()
@@ -445,10 +702,7 @@ class BundledPresetsUpgradeTest {
             parentFile?.mkdirs()
             writeText("{\"bundled\":true}")
         }
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            BundledPresets, "ensureLayoutProfile",
-            ClassParameter.from(Boolean::class.java, false)
-        )
+        BundledPresets.ensureLayoutProfile()
         assertEquals("蓝狐狸", profile.getValue())
     }
 
@@ -491,10 +745,7 @@ class BundledPresetsUpgradeTest {
             parentFile?.mkdirs()
             writeText("{\"bundled\":true}")
         }
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            BundledPresets, "ensureLayoutProfile",
-            ClassParameter.from(Boolean::class.java, false)
-        )
+        BundledPresets.ensureLayoutProfile()
         assertEquals("普蓝", profile.getValue())
     }
 }

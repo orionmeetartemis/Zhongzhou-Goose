@@ -68,6 +68,7 @@ class KeyboardPreviewManager(
     private val layoutHeightPercentOverrideProvider: (String) -> Int? = { null },
     private val layoutAuxBarConfigProvider: (String) -> AuxBarConfig? = { null },
     private val layoutAuxBarKeysProvider: (String) -> List<Map<String, Any?>> = { emptyList() },
+    private val candidateFilterProvider: (String) -> String? = { null },
     private val subModeNameToIdProvider: () -> Map<String, String> = { emptyMap() },
     /**
      * 编辑器当前正在编辑的排列；null 表示"普通排列"。
@@ -311,7 +312,7 @@ class KeyboardPreviewManager(
         val auxBarConfig = if (layoutAuxBarConfigProvider(effectiveKey)?.position == org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.AbovePreedit) null
             else layoutAuxBarConfigProvider(effectiveKey)
         val auxBarKeys = layoutAuxBarKeysProvider(effectiveKey)
-        val meta = if (auxBarConfig != null) {
+        val auxMeta = if (auxBarConfig != null) {
             val posStr = when (auxBarConfig.position) {
                 org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.Top -> "top"
                 org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.Bottom -> "bottom"
@@ -331,7 +332,6 @@ class KeyboardPreviewManager(
                     // Keep the legacy list untouched; TextKeyboard selects T9 function keys
                     // from this independent object and passes config.t9 through to BaseKeyboard.
                     auxBarConfig.t9?.let { this["t9"] = LayoutJsonUtils.auxBarT9ConfigToJson(it) }
-                    auxBarConfig.codeChoicesJson()?.let { this["code_choices"] = it }
                     if (auxBarKeys.isNotEmpty()) {
                         this["keys"] = JsonArray(auxBarKeys.map { keyMap ->
                             JsonObject(keyMap.entries.associate { (k, v) ->
@@ -353,6 +353,9 @@ class KeyboardPreviewManager(
                 ))
             ))
         } else null
+        val meta = candidateFilterProvider(effectiveKey)?.let { filter ->
+            JsonObject(auxMeta.orEmpty() + (LayoutJsonUtils.CANDIDATE_FILTER_MODE_KEY to JsonPrimitive(filter)))
+        } ?: auxMeta
 
         if (variantEntryKey != null) {
             // 正在编辑分体布局：把它作为 `__variant__:split` 条目写进临时 JSON 里**该子布局
@@ -395,12 +398,9 @@ class KeyboardPreviewManager(
                 subModeMap["default"] = rowsArrayOf(defaultRows)
             }
         } else {
-            // Editing default layout
-            subModeMap["default"] = if (meta != null) {
-                JsonObject(mapOf("__meta__" to meta, "default" to currentRowsArray))
-            } else {
-                currentRowsArray
-            }
+            // A base owner keeps metadata beside default, just as the saved file does.
+            subModeMap["default"] = currentRowsArray
+            meta?.let { subModeMap["__meta__"] = it }
         }
 
         return subModeMap

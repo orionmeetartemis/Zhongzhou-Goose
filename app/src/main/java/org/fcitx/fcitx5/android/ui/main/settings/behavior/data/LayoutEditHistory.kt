@@ -4,6 +4,7 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.data
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
+import org.fcitx.fcitx5.android.input.keyboard.CandidateFilterMode
 
 /** Copies nested macros, display-text maps and compose overrides, not just the outer key. */
 internal fun copyKeyData(key: Map<String, Any?>): MutableMap<String, Any?> =
@@ -20,11 +21,12 @@ internal data class LayoutDocument(
     val heights: Map<String, Int>,
     val landscapeHeights: Map<String, Int>,
     val auxConfigs: Map<String, AuxBarConfig?>,
-    val auxKeys: Map<String, List<Map<String, Any?>>>
+    val auxKeys: Map<String, List<Map<String, Any?>>>,
+    val filterModes: Map<String, CandidateFilterMode> = emptyMap(),
 ) {
     // A conservative estimate of retained object memory; large custom layouts keep fewer steps.
     val estimatedBytes: Long by lazy {
-        estimate(entries) + estimate(heights) + estimate(landscapeHeights) + estimate(auxConfigs) + estimate(auxKeys)
+        estimate(entries) + estimate(heights) + estimate(landscapeHeights) + estimate(auxConfigs) + estimate(auxKeys) + estimate(filterModes)
     }
 
     fun restore(manager: LayoutDataManager) {
@@ -35,6 +37,7 @@ internal data class LayoutDocument(
         manager.layoutHeightPercentOverrides.apply { clear(); putAll(heights) }
         manager.layoutHeightPercentOverridesLandscape.apply { clear(); putAll(landscapeHeights) }
         manager.layoutAuxBarConfigs.apply { clear(); putAll(auxConfigs) }
+        manager.layoutCandidateFilterModes.apply { clear(); putAll(filterModes) }
         manager.layoutAuxBarKeys.apply {
             clear()
             putAll(auxKeys.mapValues { (_, keys) -> keys.map(::copyKeyData).toMutableList() })
@@ -55,7 +58,8 @@ internal data class LayoutDocument(
             manager.layoutHeightPercentOverrides.toMap(),
             manager.layoutHeightPercentOverridesLandscape.toMap(),
             manager.layoutAuxBarConfigs.toMap(),
-            manager.layoutAuxBarKeys.mapValues { (_, keys) -> keys.map(::copyKeyData) }
+            manager.layoutAuxBarKeys.mapValues { (_, keys) -> keys.map(::copyKeyData) },
+            manager.layoutCandidateFilterModes.toMap()
         )
     }
 }
@@ -100,6 +104,8 @@ internal class LayoutEditHistory(
 
 /** Keep history across Activity recreation without putting large layouts in a Bundle. */
 internal class LayoutEditorHistoryModel : ViewModel() {
+    var clipboard: LayoutClipboard? = null
+    var pendingStructuralEdit: LayoutDocument? = null
     var profile: String? = null
     val history = LayoutEditHistory()
     val draftJson = LayoutDraftJsonCache(viewModelScope)

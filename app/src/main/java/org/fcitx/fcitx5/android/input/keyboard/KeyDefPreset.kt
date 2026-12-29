@@ -31,7 +31,7 @@ private fun String?.orKeyLabel(label: String): String = this?.takeIf { it.isNotE
 
 private fun matchingLetterIconSlot(visibleText: String, code: String): String? {
     val slot = IconTheme.letterSlotOf(visibleText) ?: return null
-    return slot.takeIf { it == IconTheme.letterSlotOf(code) }
+    return slot.takeIf { IconTheme.legacyLetterSlotOf(visibleText) == IconTheme.legacyLetterSlotOf(code) }
 }
 
 private val sharedLetterLabel = Regex("[A-Za-z](?: ?[A-Za-z]){1,3}")
@@ -39,10 +39,11 @@ private val nineKeyLetters = listOf("abc", "def", "ghi", "jkl", "mno", "pqrs", "
 
 private fun matchingLetterIconSlots(visibleText: String?, code: String?): List<String>? {
     if (visibleText == null || code == null || !sharedLetterLabel.matches(visibleText)) return null
-    val letters = visibleText.replace(" ", "").lowercase()
+    val letters = visibleText.replace(" ", "")
+    val normalizedLetters = letters.lowercase()
     val nineKeyGroup = code.singleOrNull()?.let { nineKeyLetters.getOrNull(it - '2') }
-    if (letters != nineKeyGroup && matchingLetterIconSlot(letters.first().toString(), code) == null) return null
-    return letters.map { IconTheme.LETTER_SLOTS[it - 'a'] }
+    if (normalizedLetters != nineKeyGroup && matchingLetterIconSlot(letters.first().toString(), code) == null) return null
+    return letters.map { IconTheme.letterSlotOf(it.toString()) ?: return null }
 }
 
 class SymbolKey(

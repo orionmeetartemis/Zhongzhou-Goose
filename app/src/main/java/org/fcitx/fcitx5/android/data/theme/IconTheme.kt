@@ -31,11 +31,24 @@ data class IconTheme(
     val spaceIconScale: Float? = null,
     @SerialName("disabled_categories")
     val disabledCategories: Set<String> = emptySet(),
+    // Only the slots that need different artwork at night. The base map stays editable.
+    @SerialName("dark_icons")
+    val darkIcons: Map<String, String> = emptyMap(),
 ) {
+    init {
+        require(darkIcons.values.all { it.trimStart().startsWith("<svg") }) { "深色图标必须是内联 SVG" }
+    }
+
     fun isCategoryEnabled(category: String): Boolean = category !in disabledCategories
 
-    fun resolveEnabledIcon(slot: String): String? =
-        icons[slot]?.takeIf { isCategoryEnabled(categoryForSlot(slot)) && it.isNotEmpty() }
+    fun resolveEnabledIcon(slot: String, dark: Boolean = false): String? {
+        if (!isCategoryEnabled(categoryForSlot(slot))) return null
+        fun value(key: String): String? {
+            val base = icons[key]?.takeIf(String::isNotEmpty) ?: return null
+            return if (dark) darkIcons[key] ?: base else base
+        }
+        return value(slot) ?: if (slot in LOWERCASE_LETTER_SLOTS) value("keys.letter.${slot.last()}") else null
+    }
 
     companion object {
         const val CATEGORY_FUNCTION_KEYS = "function_keys"
@@ -62,7 +75,7 @@ data class IconTheme(
 
         /** All icon slot keys. */
         val ALL_SLOTS: List<String> by lazy {
-            KEY_SLOTS + LETTER_SLOTS + NUMPAD_KEY_SLOTS + TOOLBAR_SLOTS + SYSTEM_SLOTS
+            KEY_SLOTS + LETTER_SLOTS + LOWERCASE_LETTER_SLOTS + NUMPAD_KEY_SLOTS + TOOLBAR_SLOTS + SYSTEM_SLOTS
         }
 
         /**
@@ -147,13 +160,15 @@ data class IconTheme(
         }
 
         /**
-         * Slots for the 26 letter keys, keyed by lowercase letter.
-         *
-         * 字母键由 [org.fcitx.fcitx5.android.input.keyboard.AlphabetKey] 生成，内置 qwerty 的
-         * 字符是大写（"Q"…"M"），自定义布局里也可能写小写；槽位统一按小写字母命名，同一枚
-         * 图标同时覆盖大小写两种键面，主题作者不必为 52 个键各画一遍。
+         * Slots for the 26 letter keys, keyed by lowercase letter and retained for uppercase faces.
+         * Lowercase visible faces use [LOWERCASE_LETTER_SLOTS] so existing themes keep their mapping.
          */
         val LETTER_SLOTS: List<String> by lazy { ('a'..'z').map { "keys.letter.$it" } }
+
+        /** Slots for the 26 lowercase letter keys, kept separate from legacy uppercase slots. */
+        val LOWERCASE_LETTER_SLOTS: List<String> by lazy {
+            ('a'..'z').map { "keys.letter.lowercase.$it" }
+        }
 
         /**
          * Slots for toolbar (Kawaii Bar / Status Area) buttons.
@@ -225,10 +240,20 @@ data class IconTheme(
 
         /**
          * 单个字母键对应的图标槽位；非字母（标点、多字符、功能键）返回 null。
-         *
-         * 只认 ASCII 字母：布局里的字母键既能是 "A" 也能是 "a"，两者落到同一个槽位。
+         * 大写字母继续用既有槽位；小写字母用新增槽位，不影响旧主题数据。
          */
         fun letterSlotOf(character: String): String? {
+            if (character.length != 1) return null
+            val c = character[0]
+            return when (c) {
+                in 'a'..'z' -> "keys.letter.lowercase.$c"
+                in 'A'..'Z' -> "keys.letter.${c.lowercaseChar()}"
+                else -> null
+            }
+        }
+
+        /** Existing normalized glyph slot used by grouped-letter faces and compatibility fallbacks. */
+        fun legacyLetterSlotOf(character: String): String? {
             if (character.length != 1) return null
             val c = character[0]
             if (c !in 'a'..'z' && c !in 'A'..'Z') return null

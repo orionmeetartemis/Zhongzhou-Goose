@@ -23,8 +23,7 @@ class AuxBarTabLayoutTest {
     fun defaultVisibleCountKeepsSixAndAHalfRows() {
         (1..6).forEach { count ->
             val heights = resolveVerticalAuxBarTabItemHeights(401, count)
-            assertEquals(401, heights.sum())
-            assertTrue(heights.maxOrNull()!! - heights.minOrNull()!! <= 1)
+            assertArrayEquals(IntArray(count) { 61 }, heights)
         }
         val heights = resolveVerticalAuxBarTabItemHeights(containerHeight = 650, itemCount = 8)
         assertArrayEquals(IntArray(8) { 100 }, heights)
@@ -32,11 +31,10 @@ class AuxBarTabLayoutTest {
     }
 
     @Test
-    fun customVisibleCountFillsHeightThenScrolls() {
+    fun customVisibleCountKeepsHeightIndependentOfItemCount() {
         (1..5).forEach { count ->
             val heights = resolveVerticalAuxBarTabItemHeights(401, count, 5f)
-            assertEquals(401, heights.sum())
-            assertTrue(heights.maxOrNull()!! - heights.minOrNull()!! <= 1)
+            assertArrayEquals(IntArray(count) { 80 }, heights)
         }
         val heights = resolveVerticalAuxBarTabItemHeights(containerHeight = 500, itemCount = 8, visibleCount = 5f)
         assertArrayEquals(IntArray(8) { 100 }, heights)
@@ -47,13 +45,12 @@ class AuxBarTabLayoutTest {
     }
 
     @Test
-    fun strokeRowsAlwaysDivideTheViewportIntoFiveReachableCategories() {
+    fun strokeRowsUseFiveFixedSlotsWithoutFractionalStretch() {
         for (height in listOf(401, 300, 200, 5)) {
             val heights = resolveVerticalAuxBarTabItemHeights(height, 5, 5f)
-            assertEquals(5, heights.size)
-            assertEquals(height, heights.sum())
+            assertArrayEquals(IntArray(5) { height / 5 }, heights)
+            assertTrue(height - heights.sum() in 0..4)
             assertTrue(heights.all { it > 0 })
-            assertTrue(heights.maxOrNull()!! - heights.minOrNull()!! <= 1)
         }
     }
 

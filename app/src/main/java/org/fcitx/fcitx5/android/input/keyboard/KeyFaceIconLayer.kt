@@ -15,12 +15,14 @@ import kotlin.math.roundToInt
 internal class KeyFaceIconLayer(private val key: TextKeyView, private val image: ImageView) {
     private var sizePx = 0
     private var availableWidthPx = 0
+    private var lastLabel: String? = null
     private var lastInk = 0
     private var lastAllowWide = false
     private var lastIconRevision = -1
     private var sharedLetterSizePx: Int? = null
 
-    val isLetterIcon = key.themedLetterIconSlots != null || key.themedIconSlot in IconTheme.LETTER_SLOTS
+    val isLetterIcon = key.themedLetterIconSlots != null || key.themedIconSlot in IconTheme.LETTER_SLOTS ||
+        key.themedIconSlot in IconTheme.LOWERCASE_LETTER_SLOTS
     init {
         image.bindIconScale(key)
     }
@@ -69,7 +71,8 @@ internal class KeyFaceIconLayer(private val key: TextKeyView, private val image:
         val allowWide = key.canWidenIconSlot && ThemeManager.prefs.wideKeyFaceIcons.getValue()
         val widthChanged = availableWidth != availableWidthPx && (allowWide || key.themedLetterIconSlots != null)
         availableWidthPx = availableWidth
-        if (!force && size == sizePx && !widthChanged &&
+        val label = if (isLetterIcon && !key.hasExplicitIconSlot) key.mainText.text.toString() else null
+        if (!force && label == lastLabel && size == sizePx && !widthChanged &&
             ink == lastInk && allowWide == lastAllowWide && revision == lastIconRevision
         ) {
             updateDescription()
@@ -79,8 +82,21 @@ internal class KeyFaceIconLayer(private val key: TextKeyView, private val image:
         lastInk = ink
         lastAllowWide = allowWide
         lastIconRevision = revision
+        lastLabel = label
+        // Keep the construction slots stable for compose-view reuse. Only adjust case
+        // when the visible label is still the original glyph or group of glyphs.
+        val bound = key.themedIconSlot
+        val slot = if (bound != null && label != null && label.length == 1 &&
+            bound.last().equals(label[0], ignoreCase = true)) IconTheme.letterSlotOf(label) ?: bound else bound
+        val group = key.themedLetterIconSlots?.let { slots ->
+            val letters = label?.replace(" ", "")
+            if (letters != null && letters.length == slots.size &&
+                slots.indices.all { slots[it].last().equals(letters[it], ignoreCase = true) })
+                slots.mapIndexed { i, original -> IconTheme.letterSlotOf(letters[i].toString()) ?: original }
+            else slots
+        }
         val info = IconThemeManager.resolveKeyFaceIcon(
-            key.themedIconSlot, key.themedLetterIconSlots, size, availableWidth, ink, allowWide, sharedLetterSizePx
+            slot, group, size, availableWidth, ink, allowWide, sharedLetterSizePx, dark = key.theme.isDark
         )
         shrinkToFitSizePx = info?.fittingLetterSizePx?.takeIf { it < size }
         val params = image.layoutParams

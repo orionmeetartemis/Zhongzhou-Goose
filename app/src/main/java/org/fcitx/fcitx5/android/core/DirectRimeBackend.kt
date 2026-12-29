@@ -111,7 +111,7 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
     private var inputEventBarrierId = 0L
     private val flow = MutableSharedFlow<FcitxEvent<*>>(extraBufferCapacity = 64)
     override val eventFlow = flow.asSharedFlow()
-    private val engineBuiltinEvo = MutableStateFlow(true)
+    private val engineBuiltinEvo = MutableStateFlow(false)
     override val engineUsesBuiltinEvo get() = engineBuiltinEvo.value
     override val engineUsesBuiltinEvoFlow = engineBuiltinEvo.asStateFlow()
     private val config = DirectRimeConfig(this.context)

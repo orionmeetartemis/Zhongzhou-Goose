@@ -152,7 +152,7 @@ class LayoutDataManager(private val context: Context) {
 
     /** Decode into a standalone manager; the receiver writes it only after confirmation. */
     internal fun loadSharedLayout(jsonText: String): Boolean {
-        val parsed = parseJsonText(jsonText, "share-import", fallbackToDefault = false)
+        val parsed = parseJsonText(jsonText, "share-import", fallbackToDefault = false, validateTransfer = true)
         if (!hasParsedLayoutContent(parsed)) return false
         applyParsedLayout(parsed, migrateSwipeFields = false)
         return true
@@ -189,16 +189,13 @@ class LayoutDataManager(private val context: Context) {
                 keys.map { it.toMutableMap() }.toMutableList()
             }
         )
-        pruneLayoutHeightOverrides()
+        pruneUnownedAuxiliaryKeys()
     }
 
     /** Capture UI-owned data once, including nested macro maps/lists. IO only sees this copy. */
     internal fun captureSaveSnapshot(): LayoutDataManager {
-        pruneLayoutHeightOverrides()
+        pruneUnownedAuxiliaryKeys()
         normalizeAllRowsForSave()
-        entries.keys.map(LayoutJsonUtils::baseLayoutNameFromEntryKey).distinct().forEach { name ->
-            if (LayoutJsonUtils.hasSubLayouts(entries.keys, name)) migrationManager.cleanupBaseLayoutDisplayText(name)
-        }
         return LayoutDataManager(context).also { snapshot ->
             snapshot.entries.putAll(normalizedEntries().mapValues { (_, rows) ->
                 rows.map { row -> row.map { copyKey(it) }.toMutableList() }.toMutableList()
@@ -249,7 +246,7 @@ class LayoutDataManager(private val context: Context) {
 
         // 确保至少有一个布局
         // Metadata-only owners deliberately have no row entry; runtime keeps its old fallback.
-        if (entries.isEmpty() && layoutCandidateFilterModes.isEmpty()) {
+        if (ownerKeys().isEmpty()) {
             val defaultLayout = loadDefaultPreset()
             defaultLayout.forEach { (k, v) ->
                 entries[k] = v.map { row ->
@@ -258,21 +255,7 @@ class LayoutDataManager(private val context: Context) {
             }
         }
 
-        // 迁移只在确实需要时执行：checkIfMigrationNeeded 原本写了却从未被调用，
-        // 导致每次打开编辑器都跑一遍纯内存迁移。
-        if (file != null && migrationManager.checkIfMigrationNeeded()) {
-            runCatching {
-                migrationManager.migrateAllDisplayTextToSubmodeStructure()
-            }.onFailure { e ->
-                // 迁移是纯内存操作：失败时磁盘文件依然完好，用旧备份覆盖它
-                // 反而会把用户数据回退。这里只放弃本次内存迁移结果，重新按
-                // 磁盘内容还原内存状态，不触碰任何文件。
-                android.util.Log.e("LayoutDataManager", "Migration failed; keeping on-disk data", e)
-                reloadEntriesFromDisk(file)
-                lastLoadWarning = LoadWarning.MigrationFailed(e)
-            }
-        }
-
+        // displayText mappings are author data, even when a child with the same name exists.
         // 保存原始数据快照
         originalEntries = normalizedEntries()
         originalLayoutHeightPercentOverrides = layoutHeightPercentOverrides.toSortedMap()
@@ -284,57 +267,6 @@ class LayoutDataManager(private val context: Context) {
         return true
     }
     
-    /**
-     * 解析 JSON 文件
-     */
-    private fun parseJsonFile(file: File): Map<String, List<List<Map<String, Any?>>>> {
-        return parseJsonText(file.readText(), file.name)
-    }
-
-    /**
-     * 用磁盘上的内容重新填充内存状态，不写入任何文件。
-     * 用于内存迁移失败后放弃迁移结果。
-     */
-    private fun reloadEntriesFromDisk(file: File) {
-        entries.clear()
-        val restoredParsed = if (file.exists() && file.length() > 0) {
-            parseJsonText(file.readText(), file.name)
-        } else {
-            loadDefaultPreset()
-        }
-        restoredParsed.toSortedMap().forEach { (k, v) ->
-            entries[k] = v.map { row ->
-                row.map { key -> key.toMutableMap() }.toMutableList()
-            }.toMutableList()
-        }
-        LayoutJsonUtils.migrateDirectionalSwipeFields(
-            entries,
-            legacyTargetIsUp = legacySwipeTargetIsUp()
-        )
-        layoutHeightPercentOverrides.clear()
-        layoutHeightPercentOverrides.putAll(lastParsedLayoutHeightPercentOverrides)
-        layoutHeightPercentOverridesLandscape.clear()
-        layoutHeightPercentOverridesLandscape.putAll(lastParsedLayoutHeightPercentOverridesLandscape)
-        layoutAuxBarConfigs.clear()
-        layoutCandidateFilterModes.clear()
-        layoutAuxBarConfigs.putAll(lastParsedLayoutAuxBarConfigs)
-        layoutCandidateFilterModes.putAll(lastParsedLayoutCandidateFilterModes)
-        layoutAuxBarKeys.clear()
-        layoutAuxBarKeys.putAll(
-            lastParsedLayoutAuxBarKeys.mapValues { (_, keys) ->
-                keys.map { it.toMutableMap() }.toMutableList()
-            }
-        )
-        pruneLayoutHeightOverrides()
-        if (entries.isEmpty() && layoutCandidateFilterModes.isEmpty()) {
-            loadDefaultPreset().forEach { (k, v) ->
-                entries[k] = v.map { row ->
-                    row.map { key -> key.toMutableMap() }.toMutableList()
-                }.toMutableList()
-            }
-        }
-    }
-
     /**
      * 解析一个布局对象里的各层子布局，把每一层**连同它自己的分体排列**展开成扁平条目。
      *
@@ -427,7 +359,8 @@ class LayoutDataManager(private val context: Context) {
     fun parseJsonText(
         jsonText: String,
         sourceName: String = "<memory>",
-        fallbackToDefault: Boolean = true
+        fallbackToDefault: Boolean = true,
+        validateTransfer: Boolean = false
     ): Map<String, List<List<Map<String, Any?>>>> {
         lastParseFailure = null
         lastParsedLayoutHeightPercentOverrides = emptyMap()
@@ -447,6 +380,7 @@ class LayoutDataManager(private val context: Context) {
 
             val jsonElement = lenientJson.parseToJsonElement(jsonStr)
             val jsonObject = jsonElement.jsonObject
+            if (validateTransfer) LayoutTransferValidation.validate(jsonObject)
             val result = mutableMapOf<String, List<List<Map<String, Any?>>>>()
             val parsedLayoutHeightOverrides = mutableMapOf<String, Int>()
             val parsedLayoutHeightOverridesLandscape = mutableMapOf<String, Int>()
@@ -484,6 +418,7 @@ class LayoutDataManager(private val context: Context) {
                         }
                     }
                 } catch (e: Exception) {
+                    if (validateTransfer) throw e
                     android.util.Log.e("LayoutDataManager", "Failed to parse layout: $layoutName", e)
                 }
             }
@@ -497,7 +432,7 @@ class LayoutDataManager(private val context: Context) {
             lastParsedLayoutCandidateFilterModes = parsedCandidateFilterModes.toSortedMap()
             lastParsedLayoutAuxBarKeys = parsedAuxBarKeys.toSortedMap()
             
-            if (result.isEmpty() && parsedCandidateFilterModes.isEmpty()) {
+            if (!hasParsedLayoutContent(result)) {
                 android.util.Log.w("LayoutDataManager", "No valid layouts found in JSON file")
             }
             
@@ -558,7 +493,7 @@ class LayoutDataManager(private val context: Context) {
      */
     fun saveToFile(file: File): Boolean {
         return runCatching {
-            pruneLayoutHeightOverrides()
+            pruneUnownedAuxiliaryKeys()
             normalizeAllRowsForSave()
             // 验证数据
             val errors = validateEntries()
@@ -568,18 +503,6 @@ class LayoutDataManager(private val context: Context) {
 
             // 创建备份
             migrationManager.createBackup(file)
-
-            // Only clean the base layout's displayText when submode layouts exist
-            val baseLayoutNames = entries.keys.map { key ->
-                LayoutJsonUtils.baseLayoutNameFromEntryKey(key)
-            }.distinct()
-            
-            // Only clear base layout displayText for layouts that actually have submode variants
-            baseLayoutNames.forEach { layoutName ->
-                if (LayoutJsonUtils.hasSubLayouts(entries.keys, layoutName)) {
-                    migrationManager.cleanupBaseLayoutDisplayText(layoutName)
-                }
-            }
 
             // Create directory
             file.parentFile?.mkdirs()
@@ -616,7 +539,7 @@ class LayoutDataManager(private val context: Context) {
             writeAtomically(file, compactJson + "\n")
             
             // 清除缓存
-            TextKeyboard.clearCachedKeyDefLayouts()
+            TextKeyboard.invalidateLayoutCache()
             
             // 更新原始数据快照：用写盘前固化的那份（见上方说明），不能在这里重新读
             // entries —— 否则写盘期间到达的新编辑会被并进基线，hasChanges() 随即为
@@ -656,7 +579,7 @@ class LayoutDataManager(private val context: Context) {
      * @return 是否成功
      */
     fun addLayout(newName: String, copyFrom: String? = null): Boolean {
-        if (entries.containsKey(newName)) {
+        if (entries.containsKey(newName) || newName in layoutNames()) {
             return false
         }
 
@@ -667,39 +590,29 @@ class LayoutDataManager(private val context: Context) {
         }
 
         entries[newName] = newRows
-        if (copyFrom != null) copyLayoutCandidateFilterMode(copyFrom, newName)
+        if (copyFrom != null) copyLayoutOwnerMetadata(copyFrom, newName)
         return true
     }
     
-    /**
-     * 删除布局
-     * 
-     * @param layoutKey 布局键（可以是 "layoutName" 或 "layoutName:subModeLabel"）
-     * @return 删除后剩余的布局键列表
-     */
-    /** Names include mode-only owners whose keyboard rows are inherited at runtime. */
-    fun layoutNames(): List<String> = (entries.keys + layoutCandidateFilterModes.keys)
-        .map(LayoutJsonUtils::baseLayoutNameFromEntryKey).distinct()
+    /** A layout may only override a height, the auxiliary bar or the filter, inheriting its rows. */
+    fun ownerKeys(): Set<String> = (entries.keys + layoutCandidateFilterModes.keys + layoutAuxBarConfigs.keys +
+        layoutHeightPercentOverrides.keys + layoutHeightPercentOverridesLandscape.keys)
+        .mapTo(linkedSetOf(), LayoutJsonUtils::auxBarOwnerKey)
 
-    /** Rename the complete top-level layout without stranding child/split metadata. */
-    fun renameLayout(oldName: String, newName: String): Boolean {
-        if (oldName == newName) return oldName in layoutNames()
-        if (oldName !in layoutNames() || newName in layoutNames() || newName.isBlank() || ':' in newName) return false
-        fun <T> move(values: MutableMap<String, T>) {
-            values.keys.filter { LayoutJsonUtils.baseLayoutNameFromEntryKey(it) == oldName }.forEach { key ->
-                val parsed = LayoutJsonUtils.parseEntryKey(key)
-                val target = if (parsed != null) parsed.copy(layoutName = newName).toEntryKey()
-                    else newName + key.removePrefix(oldName)
-                values[target] = values.getValue(key)
-                values.remove(key)
-            }
-        }
-        move(entries)
-        move(layoutHeightPercentOverrides)
-        move(layoutHeightPercentOverridesLandscape)
-        move(layoutAuxBarConfigs)
-        move(layoutAuxBarKeys)
-        move(layoutCandidateFilterModes)
+    fun layoutNames(): List<String> = ownerKeys().map(LayoutJsonUtils::baseLayoutNameFromEntryKey).distinct()
+
+    fun renameLayout(oldName: String, newName: String): Boolean =
+        ':' !in oldName && renameOwner(oldName, newName)
+
+    fun renameSubLayout(layoutName: String, oldLabel: String, newLabel: String): Boolean =
+        ':' !in layoutName && LayoutObjects.validName(LayoutJsonUtils.childNameFromLayerLabel(oldLabel)) &&
+            renameOwner("$layoutName:$oldLabel", newLabel)
+
+    private fun renameOwner(key: String, name: String): Boolean {
+        val renamed = try {
+            LayoutObjects.rename(LayoutDocument.capture(this), key, name)
+        } catch (_: IllegalArgumentException) { return false }
+        renamed.restore(this)
         return true
     }
 
@@ -763,7 +676,7 @@ class LayoutDataManager(private val context: Context) {
         }
 
         // Keep the legacy last-layout preset, but do not replace surviving metadata-only owners.
-        if (entries.isEmpty() && layoutCandidateFilterModes.isEmpty()) {
+        if (ownerKeys().isEmpty()) {
             loadDefaultPreset().forEach { (key, rows) -> entries[key] = copyLayout(rows) }
         }
         return entries.keys.toList()
@@ -797,14 +710,14 @@ class LayoutDataManager(private val context: Context) {
             null
         }
 
-        // Copy and migrate data
         val newLayout = sourceLayout?.let { copyLayout(it) } ?: mutableListOf()
-        migrationManager.migrateDisplayTextForSubMode(newLayout, subModeLabel)
-
+        val existingOwner = subModeKey in ownerKeys()
         entries[subModeKey] = newLayout
+        // Creating ordinary rows on an existing child must not replace its independent overrides.
+        if (existingOwner) return true
         val sourceKey = if (baseLayout != null && baseLayout.isNotEmpty()) layoutName
             else existingSubModeKeys.firstOrNull()
-        sourceKey?.let { copyLayoutCandidateFilterMode(it, subModeKey) }
+        sourceKey?.let { copyLayoutOwnerMetadata(it, subModeKey) }
         return true
     }
 
@@ -814,9 +727,7 @@ class LayoutDataManager(private val context: Context) {
      * 分体排列属于一个具体的子布局（方案 / 层 / 布局本体的「默认」），不是整个布局共用一份：
      * 「给倉頡五代单独配一套分体排列」是这个功能最主要的诉求，而共用一份做不出这件事。
      *
-     * 与 [addSubModeLayout] 的关键差别是**不做 displayText 迁移**：分体排列是同一批方案的
-     * 另一套排列，键面上按方案分组的显示文本必须原样保留；若按 [addSubModeLayout] 那样把
-     * 显示文本重写成某个方案专用，切回普通排列后同一份内容就被改写了。这里只深拷贝行数据。
+     * 普通与分体排列均深拷贝按键，保留按方案分组的标签、合成覆盖与宏。
      *
      * @param layoutName 基础布局名称
      * @param subLayout 子布局标签；null 表示布局本体（「默认」子布局）
@@ -1044,7 +955,7 @@ class LayoutDataManager(private val context: Context) {
         val labels = linkedSetOf<String>()
 
         // 从子模式布局键收集
-        LayoutJsonUtils.subLayoutLabelsOf(entries.keys, layoutName).forEach { label ->
+        LayoutJsonUtils.subLayoutLabelsOf(ownerKeys(), layoutName).forEach { label ->
             if (label.isNotEmpty() && label != "default" &&
                 !LayoutJsonUtils.isReservedSubModeLabel(label)
             ) {
@@ -1086,7 +997,7 @@ class LayoutDataManager(private val context: Context) {
      * 检查是否有更改
      */
     fun hasChanges(): Boolean {
-        pruneLayoutHeightOverrides()
+        pruneUnownedAuxiliaryKeys()
         return normalizedEntries() != originalEntries ||
             layoutHeightPercentOverrides.toSortedMap() != originalLayoutHeightPercentOverrides ||
             layoutHeightPercentOverridesLandscape.toSortedMap() != originalLayoutHeightPercentOverridesLandscape ||
@@ -1308,7 +1219,9 @@ class LayoutDataManager(private val context: Context) {
 
     /** A valid metadata-only document has owners but deliberately has no row entries. */
     fun hasParsedLayoutContent(parsed: Map<String, List<List<Map<String, Any?>>>>): Boolean =
-        lastParseFailure == null && (parsed.isNotEmpty() || lastParsedLayoutCandidateFilterModes.isNotEmpty())
+        lastParseFailure == null && (parsed.isNotEmpty() || lastParsedLayoutCandidateFilterModes.isNotEmpty() ||
+            lastParsedLayoutAuxBarConfigs.isNotEmpty() || lastParsedLayoutHeightPercentOverrides.isNotEmpty() ||
+            lastParsedLayoutHeightPercentOverridesLandscape.isNotEmpty())
 
     private fun parseLayoutCandidateFilterMode(layoutObject: JsonObject): CandidateFilterMode? =
         if (LayoutJsonUtils.hasCandidateFilterMode(layoutObject)) {
@@ -1363,6 +1276,34 @@ class LayoutDataManager(private val context: Context) {
         val owner = LayoutJsonUtils.auxBarOwnerKey(layoutName)
         layoutCandidateFilterModes[owner] = mode
         layoutAuxBarConfigs[owner]?.let { layoutAuxBarConfigs[owner] = it.copy(filterMode = mode) }
+    }
+
+    /** Copy every owner-scoped setting to a new layout entry, freezing inherited values. */
+    fun copyLayoutOwnerMetadata(source: String, target: String) {
+        val sourceOwner = LayoutJsonUtils.auxBarOwnerKey(source)
+        val targetOwner = LayoutJsonUtils.auxBarOwnerKey(target)
+        fun <T> effectiveOverride(values: Map<String, T>, owner: String): T? =
+            values[owner] ?: values[LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)]
+        effectiveOverride(layoutHeightPercentOverrides, sourceOwner)?.let {
+            layoutHeightPercentOverrides[targetOwner] = it
+        } ?: run { layoutHeightPercentOverrides.remove(targetOwner); Unit }
+        effectiveOverride(layoutHeightPercentOverridesLandscape, sourceOwner)?.let {
+            layoutHeightPercentOverridesLandscape[targetOwner] = it
+        } ?: run { layoutHeightPercentOverridesLandscape.remove(targetOwner); Unit }
+        val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(sourceOwner)
+        val auxOwner = if (sourceOwner in layoutAuxBarConfigs) sourceOwner else base
+        val config = layoutAuxBarConfigs[auxOwner]
+        // A new child of the same base must inherit an absent bar, not explicitly disable it.
+        // Preserve a deliberate null or isolate a copy from a different parent's bar.
+        val targetBase = LayoutJsonUtils.baseLayoutNameFromEntryKey(targetOwner)
+        if (config != null || (targetOwner != targetBase && (auxOwner in layoutAuxBarConfigs || base != targetBase))) {
+            layoutAuxBarConfigs[targetOwner] = config?.copy(filterMode = getLayoutCandidateFilterMode(sourceOwner),
+                t9 = config.t9?.immutableCopy())
+        } else layoutAuxBarConfigs.remove(targetOwner)
+        val sourceKeys = layoutAuxBarKeys[auxOwner]
+        if (sourceKeys == null) layoutAuxBarKeys.remove(targetOwner)
+        else layoutAuxBarKeys[targetOwner] = sourceKeys.map(::copyKey).toMutableList()
+        copyLayoutCandidateFilterMode(sourceOwner, targetOwner)
     }
 
     /** A copy gets the source's effective setting; later base edits must not change the copy. */
@@ -1460,14 +1401,10 @@ class LayoutDataManager(private val context: Context) {
         }
     }
 
-    private fun pruneLayoutHeightOverrides() {
-        val validLayoutKeys = entries.keys.toSet()
-        layoutHeightPercentOverrides.keys.retainAll(validLayoutKeys)
-        layoutHeightPercentOverridesLandscape.keys.retainAll(validLayoutKeys)
-        // Mode owners may inherit rows from another top-level layout (or the preset).
-        // Row absence cannot imply deletion: explicit delete operations clear owner metadata.
-        layoutAuxBarKeys.keys.retainAll(layoutAuxBarConfigs.keys + layoutCandidateFilterModes.keys +
-            validLayoutKeys.map(LayoutJsonUtils::auxBarOwnerKey))
+    private fun pruneUnownedAuxiliaryKeys() {
+        // Deletion explicitly removes an owner's metadata. A missing docked row is not
+        // a deletion: split-only children and inherited rows have valid independent heights.
+        layoutAuxBarKeys.keys.retainAll(ownerKeys())
     }
 
     private fun normalizeRowHeightPercents(rows: MutableList<MutableList<MutableMap<String, Any?>>>) {
@@ -1559,24 +1496,7 @@ class LayoutDataManager(private val context: Context) {
      * @return 拷贝后的布局数据
      */
     fun copyLayout(sourceLayout: List<List<Map<String, Any?>>>): MutableList<MutableList<MutableMap<String, Any?>>> {
-        val copiedLayout = mutableListOf<MutableList<MutableMap<String, Any?>>>()
-        for (sourceRow in sourceLayout) {
-            val newRow = mutableListOf<MutableMap<String, Any?>>()
-            for (sourceKey in sourceRow) {
-                val newKey = mutableMapOf<String, Any?>()
-                sourceKey.forEach { (k, v) ->
-                    newKey[k] = when (v) {
-                        is Map<*, *> -> mutableMapOf<String, Any?>().apply {
-                            v.forEach { (kk, vv) -> put(kk.toString(), vv) }
-                        }
-                        is List<*> -> v.toList()
-                        else -> v
-                    }
-                }
-                newRow.add(newKey)
-            }
-            copiedLayout.add(newRow)
-        }
+        val copiedLayout = sourceLayout.map { row -> row.map(::copyKeyData).toMutableList() }.toMutableList()
         return copiedLayout
     }
     

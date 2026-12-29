@@ -99,14 +99,21 @@ object ConfigProviders {
     private val buttonsLayoutListeners = linkedSetOf<() -> Unit>()
     private val iconChangeListeners = linkedSetOf<() -> Unit>()
 
-    /** Select the font file owned by the active theme, when that profile is installed. */
+    /** Select the theme's font set. Null follows the global selection; default does not. */
     @Synchronized
-    fun setThemeFontsetName(name: String?) {
+    fun setThemeFontsetName(name: String?, resolved: Boolean = false) {
         val normalized = name?.trim()?.takeIf(String::isNotEmpty)
-        if (themeFontsetName == normalized) return
+        if (themeFontsetName == normalized && !resolved) return
         themeFontsetName = normalized
-        restartWatching()
-        notifyListeners(fontsetListeners, "fontset")
+        // A resolved selection is already published by ThemeManager. Only real file
+        // events should reload it. The same name can now point at a newly installed file.
+        if (resolved) ensureWatching() else notifyFontsetChanged()
+    }
+
+    /** Keep immediate reads correct until the main-thread theme change notification runs. */
+    @Synchronized
+    internal fun renameThemeFontset(oldName: String, newName: String) {
+        if (themeFontsetName == oldName) setThemeFontsetName(newName)
     }
 
     fun fontsetFile(): File? {
@@ -114,7 +121,13 @@ object ConfigProviders {
             runCatching { FcitxApplication.getInstance() }.getOrNull()
         } else null
         if (app?.isDirectBootMode == true) return provider.fontsetFile()
-        themeFontsetName
+        val bound = themeFontsetName
+        // An explicitly bound default is an empty set until fonts/fontset.json is saved.
+        // Keep its (possibly missing) path for both reads and writes, never the global set's.
+        if (bound == FontSets.DEFAULT_SET_NAME) {
+            return if (app != null) FontSets.configFile(app) else provider.fontsetFile()
+        }
+        bound
             ?.let { name ->
                 if (app != null) runCatching { FontSets.configFile(app, name) }.getOrNull()
                 else UserConfigFiles.themeFontsetJson(name)

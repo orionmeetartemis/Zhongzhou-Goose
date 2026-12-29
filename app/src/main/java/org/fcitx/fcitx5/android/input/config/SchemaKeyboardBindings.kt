@@ -5,6 +5,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache
+import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import java.util.Collections
 
@@ -21,6 +24,23 @@ internal object SchemaKeyboardBindings {
     fun profile(schemaId: String): String? = snapshot().entries[schemaId]
 
     fun profiles(): Set<String> = snapshot().profiles
+
+    /** A detached view for the explicit layout-only export; never expose the mutable cache. */
+    fun bindings(): Map<String, String> = snapshot().entries.toMap()
+
+    fun usingProfile(profile: String): List<String> = snapshot().entries.filterValues { it == profile }.keys.sorted()
+
+    /** The ASCII submode has no schema in its icon, but still belongs to the same Rime schema. */
+    fun boundProfile(entry: InputMethodEntry?, passwordDefaultLayout: Boolean): String? {
+        if (passwordDefaultLayout || entry?.uniqueName != DirectRimeInputMethodEntryCache.IME_ID ||
+            ConfigProviders.provider !== DefaultConfigProvider || FcitxApplication.getInstance().isDirectBootMode
+        ) return null
+        val schema = entry.schemaId.ifEmpty {
+            val icon = entry.subMode.icon
+            if (icon.startsWith("fcitx-rime:")) icon.removePrefix("fcitx-rime:") else ""
+        }
+        return if (schema.isEmpty()) null else profile(schema)
+    }
 
     @Synchronized
     fun bind(schemaId: String, profile: String?) {

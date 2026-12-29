@@ -51,7 +51,7 @@
 
 默认分支的 Commit CI 验证代码并保留构建产物，不创建标签或 Release。维护者要发布时，在 [Actions → Commit CI](https://github.com/SandyYuR/Zhongzhou-Goose/actions/workflows/ci.yml) 选择 **Run workflow**，选默认分支并勾选 `publish_release`；`arm64-v8a`、`x86_64` 两个签名构建和 JVM 测试全部通过后才创建 Nightly 预发布版。
 
-工具链为 Java 17、Android SDK 36、NDK `28.0.13004108`、CMake `3.31.6`，以 [Versions.kt](build-logic/convention/src/main/kotlin/Versions.kt) 为准。在仓库根目录构建 ARM64 Debug：
+工具链为 Java 17、Android SDK 37、NDK `28.0.13004108`、CMake `3.31.6`，以 [Versions.kt](build-logic/convention/src/main/kotlin/Versions.kt) 为准。在仓库根目录构建 ARM64 Debug：
 
 ```sh
 ./prepare_personal_build.sh
@@ -61,7 +61,7 @@ python3 tools/audit-direct-rime-link.py app/build/outputs/apk/fx/debug/*.apk
 ```
 
 - JVM 测试：`:app:testFxDebugUnitTest`。非空的 `BUILD_ABI` 环境变量优先于 `-PbuildABI`，可用逗号分隔多个 ABI。
-- Windows 使用 `gradlew.bat`。先执行 `git submodule update --init --depth 1 native/rime-prelude`，再用 `-PreleaseEvoSdkDir=<目录>` 指向在 Linux 上按当前锁构建的 EVO SDK。构建步骤和来源校验见 [native/README.md](native/README.md)。
+- Windows 使用 `gradlew.bat`。先执行 `git submodule update --init --depth 1 native/rime-prelude`，再执行 `gradlew.bat prepareRimeSdk` 下载并校验锁定的 Rime SDK。构建步骤和来源校验见 [native/README.md](native/README.md)。
 - 在线开发：GitHub **Code → Codespaces**（建议 4 核 8 GB），首次启动会装好工具链并下载锁定的 Rime SDK；构建和测试分别对应 `bash .devcontainer/verify-build.sh` 与 `bash .devcontainer/test.sh`。
 - 内置引擎为 [librime-evo](https://github.com/amzxyz/librime-evo)。在线源码构建自动获取 EVO 核心、Lua 和 Octagram 的最新 `main` 提交，同一轮的各 ABI 共用一份源码清单。指定版本复建与离线用法见[原生依赖说明](native/README.md)。
 - 使用万象 EVO 时，在「方案更新 → 万象更新」选择「万象 EVO」。已部署方案的输入方式、辅助码和模糊音等选项位于「启用的输入方案」的对应方案行。候选长按可前移、后移或分别重置手动排序和自动调频。

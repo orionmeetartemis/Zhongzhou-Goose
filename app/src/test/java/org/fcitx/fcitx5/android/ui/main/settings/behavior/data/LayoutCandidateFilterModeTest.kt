@@ -222,6 +222,27 @@ class LayoutCandidateFilterModeTest {
         assertEquals(pinyin, writer.getLayoutCandidateFilterMode("rime:ghost"))
     }
 
+    @Test fun renameSubLayoutMovesRowsVariantsAndAllOwnerMetadata() {
+        val writer = manager().apply {
+            entries["rime"] = rows()
+            entries["rime:wanxiang_t9"] = rows().also { it[0][0]["main"] = "9" }
+            entries["rime:wanxiang_t9:__variant__:split"] = rows()
+        }
+        writer.setLayoutCandidateFilterMode("rime:wanxiang_t9", stroke)
+        writer.setLayoutAuxBarConfig("rime:wanxiang_t9", AuxBarConfig(AuxBarPosition.Left, 15f, tabVisibleCount = 8.5f, filterMode = stroke))
+        writer.layoutHeightPercentOverrides["rime:wanxiang_t9"] = 42
+        assertTrue(writer.renameSubLayout("rime", "wanxiang_t9", "fx_t9"))
+        assertFalse(writer.entries.containsKey("rime:wanxiang_t9"))
+        assertTrue(writer.entries.containsKey("rime:fx_t9"))
+        assertTrue(writer.entries.containsKey("rime:fx_t9:__variant__:split"))
+        assertEquals(stroke, writer.getLayoutCandidateFilterMode("rime:fx_t9"))
+        assertEquals(8.5f, writer.getLayoutAuxBarConfig("rime:fx_t9")!!.tabVisibleCount)
+        assertEquals(42, writer.layoutHeightPercentOverrides["rime:fx_t9"])
+        assertFalse(writer.renameSubLayout("rime", "fx_t9", "default"))
+        writer.entries["rime:taken"] = rows()
+        assertFalse(writer.renameSubLayout("rime", "fx_t9", "taken"))
+    }
+
     @Test fun renameMovesAllOwnersAndDoesNotInventRowsForModeOnlyLayout() {
         val writer = manager().apply {
             entries["rime"] = rows()

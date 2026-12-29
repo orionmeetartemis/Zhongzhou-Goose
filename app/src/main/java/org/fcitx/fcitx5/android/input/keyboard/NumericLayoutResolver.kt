@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input.keyboard
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 
 /**
@@ -31,7 +33,14 @@ internal object NumericLayoutResolver {
      * 空串表示自动：布局里有数字键盘就用，没有才回落到内置键盘。
      */
     const val BUILTIN = "@builtin"
-    const val WANXIANG = "@wanxiang-number"
+
+    // Normalize on every read, including preferences restored after an upgrade. Never look up
+    // the retired selector as a layout key, even in hand-written legacy files.
+    fun normalizePreference(raw: String): String = raw.trim().takeUnless { it == "@wanxiang-number" }.orEmpty()
+
+    fun preferredBasesFor(ime: InputMethodEntry?) =
+        listOfNotNull(ime?.uniqueName, ime?.displayName, ime?.subMode?.name, "default")
+            .filter { it.isNotBlank() }.distinct()
 
     /**
      * 数字层/数字布局的层名白名单（已归一化：小写、去掉空白与标点）。
@@ -80,10 +89,9 @@ internal object NumericLayoutResolver {
         preference: String,
         preferredBases: List<String>
     ): String? {
-        val explicit = preference.trim()
+        val explicit = normalizePreference(preference)
         when {
             explicit == BUILTIN -> return null
-            explicit == WANXIANG -> return WANXIANG
             explicit.isNotEmpty() ->
                 resolveExplicit(layoutJson, explicit, preferredBases)?.let { return it }
         }
@@ -119,7 +127,7 @@ internal object NumericLayoutResolver {
                 }
                 val container = element as? JsonObject ?: return@forEach
                 container.keys
-                    .filter { isNumericLayerLabel(it) }
+                    .filter { isNumericLayerLabel(it) && hasRows(container[it]) }
                     .minWithOrNull { a, b -> compareLayerLabels(a, b) }
                     ?.let { add(Candidate("$base:$it", base, it, standalone = false)) }
             }
@@ -156,7 +164,7 @@ internal object NumericLayoutResolver {
      * 裸层名也可能正好是一个独立布局条目（Sandy 的「数字」），containsLayoutKey
      * 对 base 形式会直接命中，不需要再拼基线。
      */
-    private fun resolveExplicit(
+    internal fun resolveExplicit(
         layoutJson: JsonObject,
         explicit: String,
         preferredBases: List<String>
@@ -182,22 +190,28 @@ internal object NumericLayoutResolver {
         val base = layoutKey.substringBefore(':')
         val element = layoutJson[base] ?: return false
         val sub = layoutKey.substringAfter(':', "")
-        if (sub.isEmpty()) return true
-        return (element as? JsonObject)?.containsKey(sub) == true
+        return hasRows(if (sub.isEmpty()) element else (element as? JsonObject)?.get(sub))
     }
 
-    /**
-     * 独立条目是否真的有可渲染的行：数组本身，或带 default / "" / 形态变体的对象。
-     * 只有元数据、没有排列的条目不该被自动选中（选它也画不出键盘）。
-     */
-    private fun hasRows(element: JsonElement?): Boolean = when (element) {
-        is JsonArray -> element.isNotEmpty()
-        is JsonObject -> (element["default"] as? JsonArray)?.isNotEmpty() == true ||
-            (element[""] as? JsonArray)?.isNotEmpty() == true ||
-            element.keys.any {
-                it.startsWith(LayoutJsonUtils.VARIANT_SUBMODE_PREFIX) && element[it] is JsonArray
-            }
-        else -> false
+    /** A forced entry needs its own ordinary rows; metadata or a split override alone
+     * cannot supply the docked keyboard. Reject empty and malformed rows before rendering. */
+    private fun hasRows(element: JsonElement?): Boolean {
+        val rows = LayoutVariantResolver.rowsArrayOf(element) ?: return false
+        if (rows.any { it !is JsonArray }) return false
+        return rows.any { row -> (row as JsonArray).any(::isUsableKey) }
+    }
+
+    private fun isUsableKey(item: JsonElement): Boolean {
+        val key = item as? JsonObject ?: return false
+        val type = (key["type"] as? JsonPrimitive)?.content
+        return when (type) {
+            null -> (key["ref"] as? JsonPrimitive)?.content == "rime.KP_Enter"
+            "MacroKey" -> key["tap"] is JsonObject || (key["sharedLetters"] as? JsonArray)?.isNotEmpty() == true
+            "StickyModifierKey" -> StickyModifier.fromJson((key["modifier"] as? JsonPrimitive)?.content) != null
+            "AlphabetKey", "CapsKey", "LayoutSwitchKey", "CommaKey", "LanguageKey", "SpaceKey",
+            "SymbolKey", "ReturnKey", "BackspaceKey", "NumPadKey", "MiniSpaceKey" -> true
+            else -> false
+        }
     }
 
     private fun isNumericName(raw: String): Boolean = normalizeLabel(raw) in NUMERIC_LAYER_TOKENS

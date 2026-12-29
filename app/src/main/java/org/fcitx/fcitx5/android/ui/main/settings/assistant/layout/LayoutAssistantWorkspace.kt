@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.voice.js.JsAppButtonBinding
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceProviders
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceServices
@@ -93,6 +94,9 @@ internal data class LayoutAssistantState(
         put("jsAppActions", JsonArray(jsAppActions.map { it.json() }))
         put("profile", profile); put("entryKey", entryKey)
         put("layout", target.layout); put("subMode", target.subMode)
+        val storage = LayoutJsonUtils.parseEntryKey(entryKey)
+        put("storageLabel", storage?.subLayout)
+        put("editingBaseRows", storage?.subLayout == null)
         put("variant", if (target.split) "split" else "docked")
         put("orientation", orientation); put("composing", composing); put("textEditing", textEditing)
         put("selectedKey", selectedKey?.let { buildJsonObject { put("row", it.row); put("column", it.key) } } ?: JsonNull)
@@ -100,14 +104,19 @@ internal data class LayoutAssistantState(
         val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(entryKey)
         val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
         put("metadata", buildJsonObject {
+            put("candidateFilterMode", document.filterModes.effectiveFilterMode(owner).value)
+            put("candidateFilterModeOverride", document.filterModes[owner]?.value?.let(::JsonPrimitive) ?: JsonNull)
+            put("auxBarDisabled", owner in document.auxConfigs && document.auxConfigs[owner] == null)
             put("heightOwner", owner)
             put("height", document.heights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("landscapeHeight", document.landscapeHeights[owner]?.let(::JsonPrimitive) ?: JsonNull)
+            put("baseCandidateFilterMode", document.filterModes.effectiveFilterMode(base).value)
             put("baseHeight", document.heights[base]?.let(::JsonPrimitive) ?: JsonNull)
             put("baseLandscapeHeight", document.landscapeHeights[base]?.let(::JsonPrimitive) ?: JsonNull)
             put("auxOwner", owner)
             put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
-                put("position", config.position.name.lowercase()); put("sizePercent", config.sizePercent)
+                put("position", if (config.position == AuxBarPosition.AbovePreedit) "above_preedit" else config.position.name.lowercase())
+                put("sizePercent", config.sizePercent)
                 put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)
             } } ?: JsonNull)
             put("auxKeys", LayoutAssistantPatch.toJson(document.auxKeys[owner].orEmpty()))
@@ -122,6 +131,7 @@ internal data class LayoutAssistantState(
             put("entries", LayoutAssistantPatch.toJson(document.entries))
             put("heights", LayoutAssistantPatch.toJson(document.heights))
             put("landscapeHeights", LayoutAssistantPatch.toJson(document.landscapeHeights))
+            put("filterModes", LayoutAssistantPatch.toJson(document.filterModes.mapValues { it.value.value }))
             put("auxKeys", LayoutAssistantPatch.toJson(document.auxKeys))
             // Keep T9 content local to the digest, including inactive bars and other owners.
             put("auxConfigs", buildJsonObject {
@@ -297,11 +307,15 @@ internal class LayoutAssistantWorkspace(
         val owner = LayoutJsonUtils.auxBarOwnerKey(entry)
         val value = buildJsonObject {
             put("entryKey", entry); put("rows", LayoutAssistantPatch.toJson(document.entries[entry]))
+            put("candidateFilterMode", document.filterModes.effectiveFilterMode(owner).value)
+            put("candidateFilterModeOverride", document.filterModes[owner]?.value?.let(::JsonPrimitive) ?: JsonNull)
+            put("auxBarDisabled", owner in document.auxConfigs && document.auxConfigs[owner] == null)
             put("heightOwner", owner)
             put("height", document.heights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("landscapeHeight", document.landscapeHeights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
-                put("position", config.position.name.lowercase()); put("sizePercent", config.sizePercent)
+                put("position", if (config.position == AuxBarPosition.AbovePreedit) "above_preedit" else config.position.name.lowercase())
+                put("sizePercent", config.sizePercent)
                 put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)
             } } ?: JsonNull)
             put("auxKeys", LayoutAssistantPatch.toJson(document.auxKeys[owner].orEmpty()))

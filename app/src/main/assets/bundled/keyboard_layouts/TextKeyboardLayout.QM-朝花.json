@@ -152,7 +152,7 @@
       {"type":"BackspaceKey","weight":0.17,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-3489358}
     ]
   ],
-  "[公共] 数字键盘": [
+  "数字键盘": [
     [
       {"type":"MacroKey","label":"  计算模式  ","weight":0.185,"tap":{"macro":[{"type":"shortcut","modifiers":[{"fcitx":"Shift_R"}],"key":{"fcitx":"V"}}]}},
       {"type":"NumPadKey","label":"1","sym":"KP_1","weight":0.0},
@@ -281,7 +281,7 @@
       {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
     ],
     [
-      {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+      {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
       {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
       {"type":"SpaceKey","weight":0.0},
       {"type":"MacroKey","label":"。","altLabel":"Cn","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"app","id":"language_switch"}]},"backgroundColor":-4208431},
@@ -327,7 +327,7 @@
         {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
       ],
       [
-        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
         {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
         {"type":"SpaceKey","weight":0.0},
         {"type":"MacroKey","label":"。","altLabel":"Cn","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"app","id":"language_switch"}]},"backgroundColor":-4208431},
@@ -372,7 +372,7 @@
         {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
       ],
       [
-        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
         {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
         {"type":"SpaceKey","weight":0.0},
         {"type":"MacroKey","label":"。","altLabel":"Cn","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"shortcut","modifiers":[{"fcitx":"Shift_R"}],"key":{"fcitx":"Space"}}]},"backgroundColor":-4208431},
@@ -417,7 +417,7 @@
         {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
       ],
       [
-        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
         {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
         {"type":"SpaceKey","weight":0.0},
         {"type":"MacroKey","label":"。","altLabel":"En","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"shortcut","modifiers":[{"fcitx":"Shift_R"}],"key":{"fcitx":"Space"}}]},"backgroundColor":-4208431},
@@ -433,7 +433,7 @@
             {"tap":{"macro":[{"type":"edit","action":"selectAll"}]},"swipe":{"macro":[{"type":"tap","keys":[{"fcitx":"colon"},{"fcitx":"quotedbl"}]},{"type":"tap","keys":[{"fcitx":"quotedbl"},{"fcitx":"Left"}]}]},"longPress":{"macro":[{"type":"tap","keys":[{"fcitx":"Home"}]},{"type":"tap","keys":[{"fcitx":"Shift_R"},{"fcitx":"End"}]}]},"altLabel":"：“”","label":"    全选    ","type":"MacroKey","longPressLabel":"行选"},
             {"altLabel":"？","tap":{"macro":[{"type":"edit","action":"copy"}]},"label":"    复制    ","type":"MacroKey","swipe":{"macro":[{"type":"tap","keys":[{"fcitx":"question"}]}]}},
             {"altLabel":"（）","tap":{"macro":[{"type":"shortcut","modifiers":[{"fcitx":"Ctrl_L"}],"key":{"fcitx":"V"}}]},"label":"    粘贴    ","type":"MacroKey","swipe":{"macro":[{"type":"tap","keys":[{"fcitx":"parenleft"},{"fcitx":"parenright"},{"fcitx":"Left"}]}]}},
-            {"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"backgroundColor":-5456972,"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"altLabel":"☯","label":"    123    ","type":"MacroKey","longPressLabel":"编辑键盘"}
+            {"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"backgroundColor":-5456972,"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"altLabel":"☯","label":"    123    ","type":"MacroKey","longPressLabel":"编辑键盘"}
           ]
         }
       },
@@ -502,7 +502,7 @@
         {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
       ],
       [
-        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.18,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
         {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
         {"type":"SpaceKey","weight":0.0},
         {"type":"MacroKey","label":"。","altLabel":"En","weight":0.16,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"app","id":"language_switch"}]},"backgroundColor":-4208431},
@@ -547,7 +547,7 @@
         {"type":"BackspaceKey","weight":0.0,"swipe":{"macro":[{"type":"edit","action":"selectAll"},{"type":"tap","keys":[{"fcitx":"Delete"}]}]},"backgroundColor":-2701115}
       ],
       [
-        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.1428,"tap":{"macro":[{"type":"layer","mode":"to","target":"[公共] 数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
+        {"type":"MacroKey","label":"    123    ","altLabel":"☯","weight":0.1428,"tap":{"macro":[{"type":"layer","mode":"to","target":"数字键盘"}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 中符键盘"}]},"longPress":{"macro":[{"type":"app","id":"edit_text_keyboard_layout"}]},"backgroundColor":-5456972,"longPressLabel":"编辑布局"},
         {"type":"MacroKey","displayText":"，","label":",","altLabel":"♱","weight":0.1428,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"comma"}]}]},"swipe":{"macro":[{"type":"layer","mode":"to","target":"[公共] 英符键盘"}]},"longPress":{"macro":[{"type":"app","id":"text_keyboard_layout_file_select"}]},"backgroundColor":-4208431,"longPressLabel":"切换布局"},
         {"type":"SpaceKey","weight":0.0},
         {"type":"MacroKey","label":"。","altLabel":"En","weight":0.1428,"tap":{"macro":[{"type":"tap","keys":[{"fcitx":"period"}]}]},"swipe":{"macro":[{"type":"app","id":"language_switch"}]},"backgroundColor":-4208431},

@@ -288,7 +288,7 @@ internal fun ToolButton.bindToolbarIcon(
 ) {
     if (action != null) {
         for (slot in resolveButtonIconSlots(action, active, asciiMode)) {
-            IconThemeManager.resolveIconDrawableInfo(slot)?.let {
+            themedIcon(slot)?.let {
                 setIconFromDrawable(it.drawable, tintWithTheme = it.tintWithTheme)
                 return
             }

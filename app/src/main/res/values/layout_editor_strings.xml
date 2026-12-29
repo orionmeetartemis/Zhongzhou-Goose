@@ -65,6 +65,16 @@
     <string name="layout_editor_editing_scope">正在编辑：%1$s</string>
     <string name="layout_editor_layout_select">键盘布局</string>
     <string name="layout_editor_schema_select">输入方案</string>
+    <string name="layout_editor_submode_rename">重命名当前子布局</string>
+    <string name="layout_editor_submode_rename_title">重命名子布局</string>
+    <string name="layout_editor_submode_rename_label">子布局名称</string>
+    <string name="layout_editor_submode_choose_schema">从当前方案列表选择…</string>
+    <string name="layout_editor_submode_choose_title">选择方案</string>
+    <string name="layout_editor_submode_no_schemas">未能读取当前方案列表。</string>
+    <string name="layout_editor_submode_rename_empty">子布局名称不能为空。</string>
+    <string name="layout_editor_submode_rename_exists">该子布局名称已存在。</string>
+    <string name="layout_editor_submode_rename_invalid">子布局名称无效。</string>
+    <string name="layout_editor_submode_renamed">已重命名为：%1$s</string>
     <string name="layout_editor_move_row">移动整行</string>
     <string name="layout_editor_drag_row_long_press">长按拖动整行</string>
     <string name="layout_editor_key_menu">按键操作</string>

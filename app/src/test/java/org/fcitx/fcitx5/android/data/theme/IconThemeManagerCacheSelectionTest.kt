@@ -53,11 +53,7 @@ class IconThemeManagerCacheSelectionTest {
     private val manualFiles = mutableListOf<File>()
     private val testJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
-    /**
-     * 必须拿到管理器实际使用的目录：Robolectric 每个测试方法的 external-files 根不同，
-     * 而 IconThemeManager.themeDir 是进程内只初始化一次的 lazy，按当前测试重新拼路径会指向
-     * 另一个目录，fixture 与生产扫描就看不见彼此。
-     */
+    /** 直接使用扫描器解析出的目录，避免测试另行拼接外部存储路径。 */
     private fun themeDir(): File =
         ReflectionHelpers.callInstanceMethod<File?>(IconThemeManager, "getThemeDir")
             ?: error("icon theme directory unavailable")
@@ -145,6 +141,7 @@ class IconThemeManagerCacheSelectionTest {
 
     @After
     fun restoreSelectionAndCleanUp() {
+        IconThemeManager.syncThemeBinding(null)
         IconThemeManager.selectTheme(IconThemeManager.iconThemes.first())
         savedNames.forEach { IconThemeManager.deleteTheme(it) }
         manualNames.forEach { IconThemeManager.deleteTheme(it) }
@@ -152,6 +149,115 @@ class IconThemeManagerCacheSelectionTest {
         savedNames.clear()
         manualNames.clear()
         manualFiles.clear()
+    }
+
+    @Test
+    fun bindingBeforeScanRestoresGlobalWithoutTransientSelectionAndFollowsLatestBinding() {
+        val global = IconTheme("startup global")
+        val bound = IconTheme("startup bound")
+        val next = IconTheme("startup next")
+        manualNames += listOf(global.name, bound.name, next.name)
+        IconThemeManager.selectTheme(IconTheme.default())
+        IconThemeManager.syncThemeBinding(bound.name)
+        val snapshot = IconThemeManager.beginScan { global.name }
+        val revision = IconThemeManager.iconRevision
+        assertTrue(IconThemeManager.applyScannedThemes(listOf(global, bound), snapshot))
+        assertEquals(global, IconThemeManager.globalTheme)
+        assertEquals(bound, IconThemeManager.activeTheme)
+        assertEquals(global.name, savedName())
+        assertEquals(revision + 1, IconThemeManager.iconRevision)
+
+        val refresh = IconThemeManager.beginScan()
+        IconThemeManager.syncThemeBinding(next.name)
+        assertEquals(global, IconThemeManager.activeTheme)
+        assertTrue(IconThemeManager.applyScannedThemes(listOf(global, bound, next), refresh))
+        assertEquals(next, IconThemeManager.activeTheme)
+        assertTrue(IconThemeManager.applyScannedThemes(listOf(global), IconThemeManager.beginScan()))
+        assertEquals(global, IconThemeManager.activeTheme)
+        assertEquals(global.name, savedName())
+    }
+
+    @Test
+    fun explicitDefaultWhileBoundBeatsPendingRestoreAndDoesNotRefreshTheKeyboard() {
+        val global = installTheme("old global")
+        val bound = installTheme("pinned")
+        IconThemeManager.selectTheme(global)
+        IconThemeManager.syncThemeBinding(bound.name)
+        val snapshot = IconThemeManager.beginScan()
+        val revision = IconThemeManager.iconRevision
+        val notifications = mutableListOf<String>()
+        val listener = IconThemeManager.OnIconThemeChangeListener { notifications += it.name }
+        IconThemeManager.addOnChangedListener(listener)
+        try {
+            IconThemeManager.selectTheme(IconTheme.default())
+            assertTrue(IconThemeManager.applyScannedThemes(IconThemeManager.iconThemes.drop(1), snapshot))
+            assertEquals(IconTheme.default(), IconThemeManager.globalTheme)
+            assertEquals("Default", savedName())
+            assertEquals(bound, IconThemeManager.activeTheme)
+            assertEquals(revision, IconThemeManager.iconRevision)
+            assertTrue(notifications.isEmpty())
+            IconThemeManager.syncThemeBinding(null)
+            assertEquals(listOf("Default"), notifications)
+
+            IconThemeManager.syncThemeBinding("Default")
+            IconThemeManager.activeTheme = global
+            assertEquals(IconTheme.default(), IconThemeManager.activeTheme)
+            assertEquals(global.name, savedName())
+            IconThemeManager.syncThemeBinding("")
+            assertEquals(global, IconThemeManager.activeTheme)
+            assertEquals(listOf("Default", global.name), notifications)
+        } finally {
+            IconThemeManager.removeOnChangedListener(listener)
+        }
+    }
+
+    @Test
+    fun boundAndGlobalEditsAndDeletionsAffectOnlyTheirOwnSelections() {
+        val global = installTheme("edit global")
+        val bound = installTheme("edit bound")
+        IconThemeManager.selectTheme(global)
+        IconThemeManager.syncThemeBinding(bound.name)
+        val revision = IconThemeManager.iconRevision
+        val updated = global.copy(icons = mapOf("keys.letter.q" to "new global"))
+        IconThemeManager.saveTheme(updated)
+        assertEquals(revision, IconThemeManager.iconRevision)
+        assertEquals(updated, IconThemeManager.globalTheme)
+        IconThemeManager.saveTheme(bound.copy(icons = mapOf("keys.letter.q" to "new bound")))
+        assertEquals(revision + 1, IconThemeManager.iconRevision)
+        assertEquals("new bound", IconThemeManager.resolveIcon("keys.letter.q"))
+        val stale = IconThemeManager.beginScan()
+        IconThemeManager.deleteTheme(bound.name)
+        assertFalse(IconThemeManager.applyScannedThemes(listOf(global, bound), stale))
+        assertEquals("new global", IconThemeManager.resolveIcon("keys.letter.q"))
+        assertEquals(global.name, savedName())
+        IconThemeManager.saveTheme(bound)
+        assertEquals(bound, IconThemeManager.activeTheme)
+        IconThemeManager.deleteTheme(global.name)
+        assertEquals(bound, IconThemeManager.activeTheme)
+        assertEquals("Default", savedName())
+        IconThemeManager.syncThemeBinding(null)
+        assertEquals(IconTheme.default(), IconThemeManager.activeTheme)
+    }
+
+    @Test
+    fun failedRenameWritePreservesOriginalThemeAndSelections() {
+        val original = installTheme("rename original")
+        IconThemeManager.selectTheme(original)
+        IconThemeManager.syncThemeBinding(original.name)
+        val replacement = original.copy(name = "rename target")
+        val blocked = File(themeDir(), "${replacement.name}.json.tmp")
+        assertTrue(blocked.mkdir())
+        try {
+            assertTrue(runCatching {
+                IconThemeManager.saveTheme(replacement, requireNewName = true)
+            }.isFailure)
+            assertEquals(original, IconThemeManager.activeTheme)
+            assertEquals(original.name, savedName())
+            assertTrue(IconThemeManager.iconThemes.none { it.name == replacement.name })
+            assertEquals(original, themesOnDisk().single { it.name == original.name })
+        } finally {
+            blocked.delete()
+        }
     }
 
     @Test

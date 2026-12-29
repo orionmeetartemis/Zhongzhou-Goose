@@ -21,7 +21,7 @@ internal class LayoutDraftJsonCache(
     private val encode: suspend (LayoutDocument) -> String = { document ->
         LayoutJsonUtils.formatJsonCompact(LayoutJsonUtils.convertToSaveJson(
             document.entries, document.heights, document.landscapeHeights,
-            document.auxConfigs, document.auxKeys)) + "\n"
+            document.auxConfigs, document.auxKeys, document.filterModes)) + "\n"
     }
 ) {
     private data class Request(val id: Long, val document: LayoutDocument, val done: CompletableDeferred<Unit>)
@@ -96,5 +96,6 @@ internal class LayoutDraftJsonCache(
     private fun LayoutDocument.matches(manager: LayoutDataManager): Boolean =
         entries == manager.entries && heights == manager.layoutHeightPercentOverrides &&
             landscapeHeights == manager.layoutHeightPercentOverridesLandscape &&
-            auxConfigs == manager.layoutAuxBarConfigs && auxKeys == manager.layoutAuxBarKeys
+            auxConfigs == manager.layoutAuxBarConfigs && auxKeys == manager.layoutAuxBarKeys &&
+            filterModes == manager.layoutCandidateFilterModes
 }

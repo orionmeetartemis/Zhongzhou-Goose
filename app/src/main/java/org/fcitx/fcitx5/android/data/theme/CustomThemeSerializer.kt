@@ -37,7 +37,7 @@ object CustomThemeSerializer : JsonTransformingSerializer<Theme.Custom>(Theme.Cu
         JsonObject(this + (VERSION to JsonPrimitive(CURRENT_VERSION)))
 
     private fun JsonObject.removeVersion() =
-        JsonObject(this - VERSION)
+        JsonObject(this - VERSION - "boundIconTheme")
 
     private val EmptyTransform: (JsonObject) -> JsonObject = { it }
 

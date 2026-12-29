@@ -145,35 +145,63 @@ class LayoutSaveSnapshotTest {
         assertTrue(manager.validateEntries().isNotEmpty())
     }
 
-    @Test fun bundledNineAndFourteenKeyLayoutCanBeEditedAndSaved() {
+    @Test fun bundledWanxiangSuiteCanBeEditedAndSaved() {
         val file = temp.newFile()
-        File("src/main/assets/bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json").copyTo(file, overwrite = true)
+        File("src/main/assets/bundled/keyboard_layouts/TextKeyboardLayout.万象IME.json").copyTo(file, overwrite = true)
         val manager = LayoutDataManager(appContext)
         manager.loadFromFile(file)
         assertEquals(emptyList<String>(), manager.validateEntries())
         assertTrue(manager.captureSaveSnapshot().saveToFile(file))
         manager.loadFromFile(file)
         val subLayouts = manager.entries.keys
-        assertTrue(subLayouts.containsAll(listOf("rime:wanxiang_9key", "rime:wanxiang_14key", "数字")))
+        assertTrue(subLayouts.containsAll(listOf("rime:wanxiang_9key", "rime:wanxiang_14key", "rime:wanxiang_17key",
+            "rime:wanxiang_17key_ordered", "rime:wanxiang_18key", "数字", "keyboard-us", "text_editor")))
+        val shortcuts = mapOf("rime:wanxiang" to "全切复贴撤重首", "rime:wanxiang_english" to "全切复贴撤重首",
+            "rime" to "全切复贴撤重首", "keyboard-us" to "全切复贴撤重首",
+            "rime:wanxiang_9key" to "123456789", "rime:wanxiang_18key" to "全复贴切首")
+        for ((owner, labels) in shortcuts) {
+            val keys = manager.entries.getValue(owner).flatten()
+            val moved = keys.filter { (it["swipeUpLabel"] as? String) in labels.map(Char::toString) }
+            assertEquals(owner, labels, moved.joinToString("") { it["swipeUpLabel"].toString() })
+            assertTrue(owner, moved.all { it["swipeUp"] != null })
+            assertTrue(owner, keys.none { it["swipeDown"] != null || it["swipeDownLabel"] != null })
+        }
         val digits = manager.entries.getValue("rime:wanxiang_9key").flatten()
         val separator = digits.single { it["displayText"] == "分词" }
         assertEquals("1", separator["label"])
-        assertEquals("1", separator["swipeDownLabel"])
+        assertEquals("1", separator["swipeUpLabel"])
         val saved = Json.parseToJsonElement(file.readText()).jsonObject.getValue("rime").jsonObject
             .getValue("wanxiang_9key").jsonObject.getValue("default").jsonArray.first().jsonArray.first().jsonObject
         val tap = saved.getValue("tap").jsonObject.getValue("macro").jsonArray.single().jsonObject
         assertEquals(Json.parseToJsonElement("""[{"fcitx":"1"}]"""), tap["keys"])
         assertEquals(Json.parseToJsonElement("""[{"type":"text","text":"1"}]"""),
-            saved.getValue("swipeDown").jsonObject["macro"])
+            saved.getValue("swipeUp").jsonObject["macro"])
         val groups = listOf("abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz")
         for ((index, letters) in groups.withIndex()) {
             assertEquals(letters.map(Char::toString), digits.single { it["label"] == (index + 2).toString() }["sharedLetters"])
         }
         val column = requireNotNull(manager.getLayoutAuxBarConfig("数字"))
         assertEquals(4f, column.tabVisibleCount, 0f)
-        assertEquals(true, column.codeChoiceFullWidthBottomRow)
-        assertEquals("% + - / * = × ÷ ( ) ^ √ ± < > ≈ ,".split(" "), column.fixedSymbols)
-        assertEquals(listOf(4, 4, 4, 5), manager.entries.getValue("数字").map { it.size })
+        assertTrue(column.pinLastKey)
+        for (owner in listOf("rime:wanxiang_9key", "rime:wanxiang_14key")) {
+            val bar = requireNotNull(manager.getLayoutAuxBarConfig(owner))
+            assertEquals(4f, bar.tabVisibleCount, 0f)
+            assertTrue(bar.pinLastKey)
+            assertEquals("，。？！、；：…（）「」".map { it.toString() }, bar.t9?.symbols)
+        }
+        assertEquals("% + - / * = × ÷ ( ) ^ √ ± < > ≈ ,".split(" "), column.t9?.symbols)
+        assertEquals(listOf(4, 4, 4, 4), manager.entries.getValue("数字").map { it.size })
+        for (owner in listOf("rime:wanxiang_9key", "rime:wanxiang_14key", "数字")) {
+            val t9 = requireNotNull(manager.getLayoutAuxBarConfig(owner)?.t9)
+            assertEquals("theme:altKeyBackgroundColor", t9.backgroundColorRef)
+            assertNull(t9.backgroundColor)
+            val symbol = t9.keys.single()
+            assertEquals("LayoutSwitchKey", symbol["type"])
+            assertEquals("Symbol", symbol["subLabel"])
+            assertEquals("符号", symbol["label"])
+            assertTrue(manager.entries.getValue(owner).flatten().none { it["subLabel"] == "Symbol" })
+        }
+        assertEquals(true, manager.entries.getValue("数字").last().first()["splitRowDisabled"])
         assertTrue(manager.entries.getValue("rime:wanxiang_14key").flatten().any { it["sharedLetters"] == listOf("q", "w") })
     }
 }

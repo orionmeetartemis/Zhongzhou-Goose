@@ -93,6 +93,12 @@ class ToolButton(context: Context) : CustomGestureView(context) {
     }
 
     private var theme: Theme? = null
+
+    /** Use this button's palette even when the preview differs from the live keyboard. */
+    internal fun themedIcon(slot: String): IconThemeManager.IconDrawableInfo? {
+        val appearance = theme ?: return IconThemeManager.resolveIconDrawableInfo(slot)
+        return IconThemeManager.resolveIconDrawableInfo(slot, dark = appearance.isDark)
+    }
     private var isActive: Boolean = false
     private var usingCustomDrawable: Boolean = false
     private var customDrawableTintWithTheme: Boolean = false
@@ -189,7 +195,7 @@ class ToolButton(context: Context) : CustomGestureView(context) {
      * @return true 表示用了主题里的内容
      */
     fun setIconFromTheme(slot: String, @DrawableRes fallback: Int): Boolean {
-        val info = IconThemeManager.resolveIconDrawableInfo(slot)
+        val info = themedIcon(slot)
         if (info != null) {
             setIconFromDrawable(info.drawable, tintWithTheme = info.tintWithTheme)
             return true

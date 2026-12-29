@@ -12,10 +12,19 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.data.BundledPresets
 import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
+import org.fcitx.fcitx5.android.data.theme.legacyWatercolorIcons
+import org.fcitx.fcitx5.android.data.theme.withDefaultThemeBindings
+import org.fcitx.fcitx5.android.input.config.ConfigProviders
+import org.fcitx.fcitx5.android.input.font.DefaultFontProvider
+import org.fcitx.fcitx5.android.input.font.FontProviders
+import org.fcitx.fcitx5.android.input.font.FontSets
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
@@ -26,7 +35,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -79,7 +91,84 @@ class BundledKeyFaceIconTest {
         }
     }
 
-    @Test fun allDatongPairsUseBothWatercolorLettersAtSingleLetterInkHeight() {
+    @Test fun switchingKitsWithoutOpeningBindingPickerReplacesVisibleKeyFonts() = withDefaultThemeBindings(
+        "水彩", "普蓝", "普蓝·深色"
+    ) {
+        ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+        ThemeManager.refreshThemes(ThemeFilesManager.listThemes())
+        kotlinx.coroutines.runBlocking { IconThemeManager.reconcileScans() }
+        val previousGlobal = IconThemeManager.globalTheme.name
+        fun choose(name: String) {
+            ThemeManager.selectThemeFamily(ThemeManager.getAllThemeFamilies().single { it.containsName(name) })
+            assertEquals(name, IconThemeManager.activeTheme.name)
+            assertEquals(previousGlobal, IconThemeManager.globalTheme.name)
+            assertEquals(name, FontSets.boundFontSetNameOrNull())
+        }
+        choose("水彩")
+        val rows = layout("水彩").getValue("rime").jsonObject.getValue("default").jsonArray
+        val view = keyboard(rows.map { keys(it.jsonArray) })
+        fun key(): AltTextKeyView {
+            view.refreshFontsIfStale()
+            measure(view, 393, 256)
+            return view.descendants.filterIsInstance<AltTextKeyView>().first { it.mainText.text.toString().equals("a", true) }
+        }
+        val main = requireNotNull(FontSets.snapshot.typefaces["key_main_font"])
+        val original = key()
+        assertEquals(main, original.mainText.typeface)
+        choose("普蓝")
+        original.mainText.setFontTypeFace("key_main_font")
+        assertNotEquals(main, original.mainText.typeface)
+        val blue = key()
+        assertNotEquals(main, blue.mainText.typeface)
+        assertEquals(requireNotNull(FontSets.snapshot.typefaces["key_alt_font"]), blue.altText.typeface)
+        choose("水彩")
+        choose("普蓝")
+        choose("水彩")
+        assertEquals(requireNotNull(FontSets.snapshot.typefaces["key_main_font"]), key().mainText.typeface)
+    }
+
+    @Test fun watercolorShowsAllLettersInTheMainFontInsteadOfReplacingThemWithIcons() {
+        ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+        val previousIcons = IconThemeManager.activeTheme
+        val previousProvider = FontProviders.provider
+        try {
+            ConfigProviders.setThemeFontsetName("水彩")
+            IconThemeManager.activeTheme = watercolor
+            val provider = DefaultFontProvider()
+            FontProviders.provider = provider
+            val ready = CountDownLatch(1)
+            provider.preloadFontsAsync { ready.countDown() }
+            assertTrue(ready.await(15, TimeUnit.SECONDS))
+            val main = requireNotNull(provider.fontTypefaceMap["key_main_font"])
+            val alt = requireNotNull(provider.fontTypefaceMap["key_alt_font"])
+            assertNotEquals(main, alt)
+            val rows = layout("水彩").getValue("rime").jsonObject.getValue("default").jsonArray
+            val keyboard = keyboard(rows.map { keys(it.jsonArray) })
+            measure(keyboard, 393, 256)
+            val letter = Regex("[a-zA-Z]")
+            val letters = keyboard.descendants.filterIsInstance<AltTextKeyView>()
+                .filter { letter.matches(it.mainText.text) }.toList()
+            assertEquals(('a'..'z').toList(), letters.map { it.mainText.text.single().lowercaseChar() }.sorted())
+            for (key in letters) {
+                val label = key.mainText.text.toString()
+                for (text in listOf(label.lowercase(), label.uppercase())) {
+                    key.mainText.text = text
+                    key.updateLetterFaceCase(text)
+                    assertEquals(text, View.VISIBLE, key.mainText.visibility)
+                    assertEquals(text, View.GONE, key.img.visibility)
+                    assertEquals(text, main, key.mainText.typeface)
+                    assertEquals(text, alt, key.altText.typeface)
+                }
+            }
+        } finally {
+            FontProviders.provider = previousProvider
+            ConfigProviders.setThemeFontsetName(null)
+            IconThemeManager.activeTheme = previousIcons
+        }
+    }
+
+    @Test fun allDatongPairsUseBothLegacyLettersAtSingleLetterInkHeight() {
+        val legacy = legacyWatercolorIcons()
         val rows = layout("大同-9+18+26keys").getValue("rime").jsonObject.getValue("wanxiang_zrm_18keys")
             .jsonObject.getValue("default").jsonArray
         val definitions = rows.map { keys(it.jsonArray) }
@@ -88,7 +177,7 @@ class BundledKeyFaceIconTest {
             pairs.map { (it.appearance as KeyDef.Appearance.AltText).displayText })
         val previous = IconThemeManager.activeTheme
         try {
-            IconThemeManager.activeTheme = watercolor
+            IconThemeManager.activeTheme = legacy
             val keyboard = keyboard(definitions)
             measure(keyboard, 360, 280)
             val views = keyboard.descendants.filterIsInstance<AltTextKeyView>().associateBy { it.mainText.text.toString() }
@@ -109,7 +198,7 @@ class BundledKeyFaceIconTest {
                 assertEquals("$label second", inkHeight(second), inkHeight(pair.img, middle, pair.img.width))
             }
             val key = face(pairs.first())
-            IconThemeManager.activeTheme = watercolor.copy(icons = watercolor.icons - "keys.letter.e")
+            IconThemeManager.activeTheme = legacy.copy(icons = legacy.icons - "keys.letter.e")
             key.reapplyIconThemeOverride()
             assertEquals(View.GONE, key.img.visibility)
             assertEquals(View.VISIBLE, key.mainText.visibility)
@@ -119,20 +208,21 @@ class BundledKeyFaceIconTest {
         }
     }
 
-    @Test fun sandyNineKeyLayoutShowsEveryWatercolorLetterGroup() {
+    @Test fun sandyNineKeyLayoutShowsEveryLegacyLetterGroup() {
+        val legacy = legacyWatercolorIcons()
         val t9 = layout("Sandy-数字行26+万象九键").getValue("rime").jsonObject.getValue("wanxiang_t9").jsonObject
         val definitions = t9.getValue("default").jsonArray.map { keys(it.jsonArray) }
         val labels = listOf("abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz")
         val previous = IconThemeManager.activeTheme
         try {
-            IconThemeManager.activeTheme = watercolor
+            IconThemeManager.activeTheme = legacy
             val keyboard = keyboard(definitions)
             measure(keyboard, 360, 280)
             val groups = keyboard.descendants.filterIsInstance<AltTextKeyView>()
                 .filter { it.themedLetterIconSlots != null }.associateBy { it.mainText.text.toString() }
             assertEquals(labels.toSet(), groups.keys)
             for ((label, view) in groups) {
-                assertEquals(label.map { "keys.letter.$it" }, view.themedLetterIconSlots)
+                assertEquals(label.map { "keys.letter.lowercase.$it" }, view.themedLetterIconSlots)
                 assertEquals(label, view.contentDescription)
                 assertEquals(View.GONE, view.mainText.visibility)
                 assertEquals(View.VISIBLE, view.img.visibility)
@@ -140,7 +230,7 @@ class BundledKeyFaceIconTest {
                 assertTrue(inkHeight(view.img) > 0)
             }
             val abc = groups.getValue("abc")
-            IconThemeManager.activeTheme = watercolor.copy(icons = watercolor.icons - "keys.letter.c")
+            IconThemeManager.activeTheme = legacy.copy(icons = legacy.icons - "keys.letter.c")
             abc.reapplyIconThemeOverride()
             assertEquals(View.GONE, abc.img.visibility)
             assertEquals(View.VISIBLE, abc.mainText.visibility)

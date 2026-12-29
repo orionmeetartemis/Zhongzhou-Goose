@@ -122,7 +122,7 @@ internal object ThemeActionSheetDialog {
 
         dialogRef = MaterialAlertDialogBuilder(context)
             .setTitle(title)
-            .setView(container)
+            .setView(android.widget.ScrollView(context).apply { addView(container) })
             .setNegativeButton(android.R.string.cancel, null)
             .create()
         dialogRef.show()

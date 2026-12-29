@@ -161,6 +161,7 @@ sealed class ButtonAction {
                 JsToolsAction,
                 ThemeToggleAction,
                 RandomThemeAction,
+                KeyAltLabelToggleAction,
                 LanguageSwitchAction,
                 ThemeAction,
                 IconThemeAction,
@@ -362,6 +363,41 @@ data object SplitKeyboardAction : ButtonAction() {
     ) {
         val pref = AppPrefs.getInstance().keyboard.splitKeyboardEnabled
         pref.setValue(!pref.getValue())
+        onActionComplete?.invoke()
+    }
+}
+
+/**
+ * 按键副标签开关。
+ *
+ * 对应主题设置里的「显示按键副标签」。设置页里翻这个开关要进完整偏好界面；宏只做同一件事，
+ * 所以这里直接翻转该偏好值，键盘自身的变更监听会即时重排副标签，不重建键盘、不打断输入。
+ * 关掉后键面只剩图标或主字符，上/下滑手势仍按副标签实际存在与否触发，与设置页开关一致。
+ */
+data object KeyAltLabelToggleAction : ButtonAction() {
+    override val id = "key_alt_labels_toggle"
+    override val defaultIcon = R.drawable.ic_baseline_text_format_24
+    override val defaultLabelRes = R.string.show_key_alt_labels
+
+    override fun isActive(service: FcitxInputMethodService): Boolean {
+        return ThemeManager.prefs.showKeyAltLabels.getValue()
+    }
+
+    /** 翻转「显示按键副标签」，键盘的偏好监听会立刻重排副标签。 */
+    fun toggle() {
+        val pref = ThemeManager.prefs.showKeyAltLabels
+        pref.setValue(!pref.getValue())
+    }
+
+    override fun execute(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View?,
+        onActionComplete: (() -> Unit)?
+    ) {
+        toggle()
         onActionComplete?.invoke()
     }
 }

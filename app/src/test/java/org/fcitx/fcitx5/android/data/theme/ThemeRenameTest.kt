@@ -71,6 +71,31 @@ class ThemeRenameTest {
         assertEquals(singles.last(), prefs.darkModeTheme.storedName())
     }
 
+    @Test fun movingAndRemovingACardPreservesOnlyItsOwnBindingOverrides() {
+        val family = pair("移动资源")
+        val icons = ThemeResource.ICONS
+        val fonts = ThemeResource.FONTS
+        val defaultIcon = IconThemeManager.iconThemes.first().name
+        ThemeManager.setBinding(family, icons, defaultIcon)
+        ThemeManager.setBinding(family, fonts, "default")
+        val names = complete { ThemeManager.renameThemeFamily(family, "新资源名") }.getOrThrow()
+        val moved = ThemeManager.getAllThemeFamilies().single { it.containsName(names.first()) }
+        for (original in family.deletableThemes) {
+            assertNull(ThemeManager.binding(original, icons))
+            assertNull(ThemeManager.binding(original, fonts))
+        }
+        for (theme in moved.deletableThemes) {
+            assertEquals(defaultIcon, ThemeManager.binding(theme, icons))
+            assertEquals("default", ThemeManager.binding(theme, fonts))
+        }
+        assertThrows(IllegalArgumentException::class.java) { ThemeManager.setBinding(family, icons, null) }
+        assertTrue(complete { ThemeManager.deleteCustomThemes(names.toSet()) }.isEmpty())
+        for (theme in moved.deletableThemes) {
+            assertNull(ThemeManager.binding(theme, icons))
+            assertNull(ThemeManager.binding(theme, fonts))
+        }
+    }
+
     @Test fun staleDissolvePreservesTheNewerEdit() {
         val family = pair("Stale")
         val light = family.light as Theme.Custom

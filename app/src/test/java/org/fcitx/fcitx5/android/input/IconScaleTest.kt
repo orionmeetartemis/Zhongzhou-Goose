@@ -28,6 +28,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicati
 import org.fcitx.fcitx5.android.ui.main.settings.icon.IconThemeListActivity
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -46,13 +47,21 @@ class IconScaleTest {
     private val icon = R.drawable.ic_baseline_backspace_24
     private val pref get() = ThemeManager.prefs.iconScalePercent
     private val originalPercent = pref.getValue()
-    private val originalTheme = IconThemeManager.activeTheme
+    private val originalGlobal = IconThemeManager.globalTheme
+    private val originalBinding = IconThemeManager.boundThemeName
+    private val originalDark = ThemeManager.activeTheme.isDark
     private val originalWide = ThemeManager.prefs.wideKeyFaceIcons.getValue()
+
+    @Before fun isolateIconBinding() {
+        // Test icons are global selections; an existing skin binding would override them.
+        IconThemeManager.syncThemeBinding(null, dark = theme.isDark)
+    }
 
     @After fun restore() {
         pref.setValue(originalPercent)
         ThemeManager.prefs.wideKeyFaceIcons.setValue(originalWide)
-        IconThemeManager.activeTheme = originalTheme
+        IconThemeManager.selectTheme(originalGlobal)
+        IconThemeManager.syncThemeBinding(originalBinding, dark = originalDark)
     }
 
     private fun layout(view: View, width: Int, height: Int) {

@@ -311,6 +311,7 @@ object ImeWebEditorBridgeServer {
                         ?: throw IllegalStateException("Cannot resolve layout file")
                     file.parentFile?.mkdirs()
                     FileUtil.writeAtomically(file, normalized)
+                    org.fcitx.fcitx5.android.input.keyboard.TextKeyboard.invalidateLayoutCache()
                     ConfigProviders.ensureWatching()
                     writeJson(output, buildJsonObject {
                         put("ok", JsonPrimitive(true))

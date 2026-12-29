@@ -32,6 +32,8 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import org.fcitx.fcitx5.android.data.webdav.WebDavAddress
 import org.fcitx.fcitx5.android.data.webdav.WebDavClient
+import org.fcitx.fcitx5.android.data.webdav.LayoutSnapshot
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.fcitx.fcitx5.android.data.webdav.WebDavConfig
 import org.fcitx.fcitx5.android.data.webdav.WebDavRimeSync
 import org.fcitx.fcitx5.android.data.webdav.scheduleAfterConfigChange
@@ -64,6 +66,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private lateinit var passwordField: TextInputEditText
     private lateinit var testButton: MaterialButton
     private lateinit var syncButton: MaterialButton
+    private lateinit var layoutButton: MaterialButton
     private lateinit var scheduleSummary: TextView
     private lateinit var scheduleButton: MaterialButton
     private lateinit var directoryPath: TextView
@@ -211,6 +214,12 @@ class WebDavSyncActivity : SettingsUiActivity() {
         }
         actions.addView(testButton, ViewGroup.MarginLayoutParams(-2, -2))
         actions.addView(syncButton, ViewGroup.MarginLayoutParams(-2, -2))
+        layoutButton = MaterialButton(this).apply {
+            text = "手动同步布局…"
+            minHeight = dp(48)
+            setOnClickListener { chooseLayoutTransfer() }
+        }
+        actions.addView(layoutButton, ViewGroup.MarginLayoutParams(-2, -2))
         serverCard.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
         status = OperationStatusView(this).apply { visibility = View.GONE }
         serverCard.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
@@ -418,6 +427,69 @@ class WebDavSyncActivity : SettingsUiActivity() {
         }
     }
 
+    private fun chooseLayoutTransfer() {
+        if (busy) return
+        val config = collectConfig() ?: return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("手动同步布局")
+            .setMessage("只传输布局文件、全局与方案选择、数字及文本编辑布局偏好。文件含按键宏和自定义文本，请仅使用可信服务器。此操作不加入词库自动同步。\n\n${config.fileUrl(LayoutSnapshot.REMOTE)}")
+            .setPositiveButton("上传…") { _, _ -> prepareLayoutTransfer(config, upload = true) }
+            .setNeutralButton("下载…") { _, _ -> prepareLayoutTransfer(config, upload = false) }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun prepareLayoutTransfer(config: WebDavConfig, upload: Boolean) {
+        val client = WebDavClient(config)
+        layoutTask("正在检查布局…") {
+            val (snapshot, previous) = withContext(Dispatchers.IO) {
+                if (upload) LayoutSnapshot.capture() to client.stat(LayoutSnapshot.REMOTE)
+                else LayoutSnapshot.download(client) to null
+            }
+            status.visibility = View.GONE
+            val impact = when {
+                !upload -> "应用后将替换全局布局、方案选择及用途偏好，未绑定的方案跟随全局。同名且内容不同的文件另存为副本，本机原文件保留。"
+                previous != null -> "将覆盖该服务器已有的布局快照。若其他设备已更新快照，本次上传会中止。"
+                else -> "将在服务器新建布局快照。"
+            }
+            MaterialAlertDialogBuilder(this@WebDavSyncActivity)
+                .setTitle(if (upload) "上传布局快照？" else "应用下载的布局？")
+                .setMessage("当前布局：${snapshot.global}\n套装：${snapshot.profiles.size} 个，方案绑定：${snapshot.bindings.size} 个\n${snapshot.profiles.keys.joinToString()}\n\n$impact")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(if (upload) "确认上传" else "应用到本机") { _, _ ->
+                    layoutTask("正在同步布局…") {
+                        val message = withContext(Dispatchers.IO) {
+                            if (upload) {
+                                client.ensureDirectory("")
+                                snapshot.upload(client, previous)
+                                "已上传 ${snapshot.profiles.size} 套布局"
+                            } else {
+                                val installed = snapshot.install()
+                                "当前布局：${installed.getValue(snapshot.global)}，另存副本 ${installed.count { it.key != it.value }} 套"
+                            }
+                        }
+                        showStatus("布局同步完成", message, OperationStatusView.State.SUCCESS)
+                    }
+                }.show()
+        }
+    }
+
+    private fun layoutTask(title: String, action: suspend () -> Unit) {
+        if (busy) return
+        setBusy(true)
+        showStatus(title, "", OperationStatusView.State.WORKING, 0)
+        lifecycleScope.launch {
+            try {
+                action()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                showStatus("布局同步失败", describe(error), OperationStatusView.State.ERROR)
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
     private fun startManualSync() {
         if (busy) return
         val config = collectConfig() ?: return
@@ -538,6 +610,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
         busy = value
         testButton.isEnabled = !value
         syncButton.isEnabled = !value
+        layoutButton.isEnabled = !value
         scheduleButton.isEnabled = !value
         serverField.isEnabled = !value
         protocolField.isEnabled = !value

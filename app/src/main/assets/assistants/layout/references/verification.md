@@ -1,6 +1,12 @@
 # 验证记录与复现方法
 
-## 本次基线
+## 本地检查入口
+
+- 仓库根运行 `python3 tools/sync-layout-assistant-skill.py --check` 检查清单；只验证随包文件集合与哈希，不代表示例可执行。
+- `LayoutAssistantPatchTest` 检查字母槽、共键、筛选覆盖和标签；`LayoutAssistantWorkspaceTest` 检查提案审阅，并将示例经分享导入、助手行操作、导出和复读。记录本次实际 JUnit 结果，不沿用下方旧报告。
+- 设备复核：ID 与名称同时存在、仅名称命中，普通／分体和合成态，显式与继承筛选，大小写切换、图标与键底、辅助键及 T9 功能键。只看预览不能证明输入行为。
+
+## 历史上游基线（非本次运行）
 
 - Android parser/runtime 与网页源码基线见 [来源](<sources.md#baseline>)。
 - 网页定向回归：layout-parity.test.cjs、editor-parity.test.cjs、layout-ime-feedback.test.cjs、layout-swipe-workspace.test.cjs 共 21 tests，21 pass，fail/skipped/cancelled=0。

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.data.webdav
 
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
@@ -10,6 +11,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +54,60 @@ class WebDavClientTest {
                 assertEquals("PROPFIND", request.method)
                 assertEquals("1", request.getHeader("Depth"))
             }
+        }
+    }
+
+    @Test
+    fun mirrorTransfersDictionariesButNeverLayoutsOrSchemePreferences() {
+        val root = Files.createTempDirectory("webdav-layout-test").toFile()
+        try {
+            val local = File(root, "sync/Phone").apply { mkdirs() }
+            val layout = File(local, "TextKeyboardLayout.renamed.json")
+            val prefs = File(local, "org.fcitx.fcitx5.android_preferences.xml")
+            val files = mapOf(
+                layout to """{"rime":{"fx_t9":[[{"type":"AlphabetKey","main":"q","displayText":{"fx_t9":"q"}}]]}}""",
+                prefs to """<map><string name="text_keyboard_layout_profile">global</string>""" +
+                    """<string name="schema_keyboard_bindings">{"fx_t9":"renamed"}</string></map>"""
+            )
+            files.forEach { (file, text) -> file.writeText(text) }
+            File(local, "local.userdb.tsv").writeText("local dictionary")
+            val state = WebDavSyncStateStore(File(root, "history.json"))
+            state.save(WebDavSyncState(files = mapOf("Phone/${layout.name}" to SyncRecord(1, 2))))
+            MockWebServer().use { server ->
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = when (request.method to request.path) {
+                        "PROPFIND" to "/sync/" -> listing("/sync/Phone/" to true)
+                        "PROPFIND" to "/sync/Phone/" -> listing(
+                            "/sync/Phone/${layout.name}" to false,
+                            "/sync/Phone/${prefs.name}" to false,
+                            "/sync/Phone/TextKeyboardLayout.previous.json" to false,
+                            "/sync/Phone/remote.userdb.tsv" to false
+                        )
+                        "MKCOL" to "/sync/", "MKCOL" to "/sync/Phone/" -> MockResponse().setResponseCode(405)
+                        "PUT" to "/sync/Phone/local.userdb.tsv" -> MockResponse().setResponseCode(201)
+                        "PROPFIND" to "/sync/Phone/local.userdb.tsv" -> listing("/sync/Phone/local.userdb.tsv" to false)
+                        "GET" to "/sync/Phone/remote.userdb.tsv" -> MockResponse().setBody("remote dictionary")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+                server.start()
+                val config = WebDavConfig(server.url("/").toString(), "sync", "", "")
+                val outcome = runBlocking { WebDavSyncEngine(config, File(root, "sync"), state).run() }
+                assertEquals(WebDavSyncEngine.Outcome(1, 1, emptyList(), emptyList()), outcome)
+                val transfers = List(server.requestCount) { server.takeRequest() }
+                    .filter { it.method == "PUT" || it.method == "GET" }
+                assertEquals(setOf("/sync/Phone/local.userdb.tsv", "/sync/Phone/remote.userdb.tsv"),
+                    transfers.map { it.path }.toSet())
+                assertEquals("local dictionary", transfers.single { it.method == "PUT" }.body.readUtf8())
+                assertEquals("remote dictionary", File(local, "remote.userdb.tsv").readText())
+                val history = state.load()
+                assertEquals(setOf("Phone/local.userdb.tsv", "Phone/remote.userdb.tsv"), history.files.keys)
+                assertTrue(history.pendingMerge)
+                files.forEach { (file, text) -> assertEquals(text, file.readText()) }
+                assertFalse(File(local, "TextKeyboardLayout.previous.json").exists())
+            }
+        } finally {
+            root.deleteRecursively()
         }
     }
 

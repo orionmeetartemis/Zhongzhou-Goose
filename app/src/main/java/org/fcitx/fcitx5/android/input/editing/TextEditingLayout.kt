@@ -4,15 +4,14 @@
  */
 package org.fcitx.fcitx5.android.input.editing
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
+import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
+import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 
 /** A single touch target, including keys spanning several editor rows. */
@@ -40,27 +39,33 @@ data class TextEditingLayout(val rows: List<List<TextEditingLayoutKey>>) {
 
 /** Shared parser for the runtime panel and the unsaved layout editor preview. */
 object TextEditingLayoutLoader {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    internal fun preferredBasesFor(ime: InputMethodEntry?) =
+        listOfNotNull(ime?.uniqueName, ime?.displayName, ime?.subMode?.name, "rime", "default")
+            .filter { it.isNotBlank() }.distinct()
     private val supportedTypes = setOf(
         "AlphabetKey", "CapsKey", "LayoutSwitchKey", "CommaKey", "LanguageKey", "SpaceKey",
         "SymbolKey", "ReturnKey", "BackspaceKey", "NumPadKey", "MiniSpaceKey", "MacroKey"
     )
 
-    fun load(preferredBases: List<String> = listOf("rime", "default")): TextEditingLayout? {
-        val root = loadRootJson() ?: return null
+    fun load(preferredBases: List<String> = preferredBasesFor(TextKeyboard.ime)): TextEditingLayout? {
+        val root = TextKeyboard.textLayoutJson ?: return null
         return fromJson(root, AppPrefs.getInstance().textEditing.layoutOverride.getValue(), preferredBases)
     }
 
-    fun fromJson(root: JsonObject, preference: String, preferredBases: List<String>): TextEditingLayout? {
-        if (preference.trim() == TextEditingLayoutResolver.BUILTIN) return null
-        val selected = TextEditingLayoutResolver.resolve(root, preference, preferredBases) {
-            parseEntry(root, it) != null
-        }
-        return parseEntry(root, selected)
-    }
+    internal fun resolveKey(root: JsonObject, preference: String, preferredBases: List<String>): String? =
+        TextEditingLayoutResolver.resolve(root, preference, preferredBases) { parseEntry(root, it) != null }
 
-    /** The swipe pad keeps its independent, backwards compatible bottom bar. */
-    fun loadSwipeBar(): TextEditingLayout? = loadRootJson()?.let { parseEntry(it, "text_editor") }
+    internal fun explicitKey(root: JsonObject, preference: String, preferredBases: List<String>): String? =
+        TextEditingLayoutResolver.resolveExplicit(root, preference, preferredBases) { parseEntry(root, it) != null }
+
+    fun fromJson(root: JsonObject, preference: String, preferredBases: List<String>): TextEditingLayout? =
+        parseEntry(root, resolveKey(root, preference, preferredBases))
+
+    /** The swipe pad keeps its independent, backwards compatible bottom bar in the same profile. */
+    fun loadSwipeBar(): TextEditingLayout? = TextKeyboard.textLayoutJson?.let(::swipeBar)
+
+    internal fun swipeBar(root: JsonObject): TextEditingLayout? =
+        parseEntry(root, TextEditingLayoutResolver.TEXT_EDITOR_LAYOUT)
 
     private fun parseEntry(root: JsonObject, key: String?): TextEditingLayout? {
         key ?: return null
@@ -119,16 +124,6 @@ object TextEditingLayoutLoader {
             }
         }
         return TextEditingLayout(parsedRows).takeUnless { it.isEmpty }
-    }
-
-    private fun loadRootJson(): JsonObject? {
-        val provider = ConfigProviders.provider
-        provider.textKeyboardLayoutJson()?.let { return it }
-        val file = provider.textKeyboardLayoutFile() ?: return null
-        if (!file.isFile || file.length() == 0L) return null
-        return runCatching {
-            json.parseToJsonElement(LayoutJsonUtils.removeJsonComments(file.readText())).jsonObject
-        }.getOrNull()
     }
 
     private fun layoutRowsElement(element: JsonElement?): JsonArray? = when (element) {

@@ -65,9 +65,9 @@ class LetterIconKeyTest {
         key.layout(0, 0, key.measuredWidth, key.measuredHeight)
     }
 
-    @Test fun letterSlotsAreLowercaseAndOnlyCoverSingleLetters() {
+    @Test fun letterSlotsDistinguishCaseAndOnlyCoverSingleLetters() {
         assertEquals("keys.letter.a", IconTheme.letterSlotOf("A"))
-        assertEquals("keys.letter.a", IconTheme.letterSlotOf("a"))
+        assertEquals("keys.letter.lowercase.a", IconTheme.letterSlotOf("a"))
         assertEquals("keys.letter.z", IconTheme.letterSlotOf("Z"))
         assertNull(IconTheme.letterSlotOf("AB"))
         assertNull(IconTheme.letterSlotOf("1"))
@@ -76,6 +76,25 @@ class LetterIconKeyTest {
         assertEquals(26, IconTheme.LETTER_SLOTS.size)
         assertTrue(IconTheme.ALL_SLOTS.containsAll(IconTheme.LETTER_SLOTS))
         assertEquals("keys.letter.a", AlphabetKey("A", "1").iconSlot)
+    }
+
+    @Test fun sameViewRebindsWhenOnlyCaseChangesAndRespectsExplicitOverride() = withIconTheme(
+        mapOf("keys.letter.a" to monochromeSvg, "keys.letter.lowercase.a" to multicolorSvg)
+    ) {
+        val key = letterKey("A")
+        layout(key)
+        assertNotNull(key.img.imageTintList)
+        key.mainText.text = "a"
+        key.updateLetterFaceCase(key.mainText.text)
+        assertNull(key.img.imageTintList)
+        assertEquals(View.VISIBLE, key.img.visibility)
+        key.mainText.text = "A"
+        key.updateLetterFaceCase(key.mainText.text)
+        assertNotNull(key.img.imageTintList)
+        key.hasExplicitIconSlot = true
+        key.mainText.text = "a"
+        key.updateLetterFaceCase(key.mainText.text)
+        assertNotNull(key.img.imageTintList)
     }
 
     @Test fun iconReplacesTheLetterAndKeepsTheSwipeHintOnTop() = withIconTheme(
@@ -132,9 +151,9 @@ class LetterIconKeyTest {
         fun macro(label: String, code: String) =
             MacroKey(label = label, tap = MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx(code))))))
 
-        assertEquals("keys.letter.q", macro("q", "Q").iconSlot)
+        assertEquals("keys.letter.lowercase.q", macro("q", "Q").iconSlot)
         assertEquals("keys.letter.q", macro("Q", "Q").iconSlot)
-        assertEquals("keys.letter.a", macro("a", "a").iconSlot)
+        assertEquals("keys.letter.lowercase.a", macro("a", "a").iconSlot)
         // 组合键、文本宏、多步宏、非字母键面都不算字母键。
         assertNull(
             MacroKey(
@@ -191,7 +210,7 @@ class LetterIconKeyTest {
 
     @Test fun themedIconSlotReportsTheSlotBoundAtConstruction() {
         val letter = letterKey("q")
-        assertEquals("keys.letter.q", letter.themedIconSlot)
+        assertEquals("keys.letter.lowercase.q", letter.themedIconSlot)
 
         // 合成态复用的是同一套视图创建路径：普通文字键没有图标槽位，重建判断依赖 null。
         val plain = TextKeyView(

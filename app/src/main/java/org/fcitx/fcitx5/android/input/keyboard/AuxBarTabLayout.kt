@@ -9,9 +9,9 @@ import kotlin.math.floor
 /**
  * Resolve the vertical item heights used by the Rime syllable-tab list.
  *
- * [visibleCount] 为同时可见的音节数（默认 6.5）。音节数不超过 `floor(visibleCount)`
- * 时均分可用高度；更多时每项高度为 `containerHeight / visibleCount`，列表可滚动，
- * 小数部分（如 .5）表现为末尾露出半个按钮。
+ * [visibleCount] 为同时可见的音节数（默认 6.5）。每项高度始终按
+ * `containerHeight / visibleCount` 计算，不随当前音节数量拉伸；不足时靠上排列，
+ * 剩余区域留空，超过可用高度时滚动。小数部分（如 .5）表现为末尾露出半个按钮。
  */
 internal fun resolveVerticalAuxBarTabItemHeights(
     containerHeight: Int,
@@ -21,16 +21,6 @@ internal fun resolveVerticalAuxBarTabItemHeights(
     if (containerHeight <= 0 || itemCount <= 0) return IntArray(0)
 
     val visible = AuxBarConfig.normalizeTabVisibleCount(visibleCount)
-    val maxFullItems = floor(visible).toInt()
-
-    if (itemCount <= maxFullItems) {
-        val baseHeight = containerHeight / itemCount
-        val remainder = containerHeight % itemCount
-        return IntArray(itemCount) { index ->
-            baseHeight + if (index < remainder) 1 else 0
-        }
-    }
-
     val itemHeight = floor(containerHeight / visible)
         .toInt()
         .coerceAtLeast(1)

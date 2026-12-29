@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.data
 
 import android.os.Environment
 import android.database.sqlite.SQLiteDatabase
+import androidx.preference.PreferenceManager
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -124,6 +125,11 @@ object UserDataManager {
     fun export(dest: OutputStream, rimeDirectories: RimeDataDirectoryState,
                timestamp: Long = System.currentTimeMillis()) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
+            // A profile rename moves the JSON first, then updates global/schema choices via apply().
+            // An empty commit waits for pending writes without materializing any missing overrides.
+            if (!PreferenceManager.getDefaultSharedPreferences(appContext).edit().commit()) {
+                throw IOException("Unable to persist preferences before backup.")
+            }
             // shared_prefs (current variant's prefs XML renamed to canonical upstream name)
             JsVoicePluginStore.withSnapshot { scripts ->
                 writeSharedPrefsTree(sharedPrefsDir, zipStream)

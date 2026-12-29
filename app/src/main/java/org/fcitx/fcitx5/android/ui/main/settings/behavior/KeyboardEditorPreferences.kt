@@ -13,26 +13,18 @@ import androidx.preference.PreferenceScreen
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.keyboard.NumericLayoutResolver
-import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDataManager
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.webeditor.ImeWebEditorBridgeServer
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupAction
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
 
 /** Keyboard definition tools shared by the main keyboard page and legacy editor route. */
 internal class KeyboardEditorPreferences(private val fragment: Fragment) {
-    private data class LayoutLayerCache(
-        val path: String?,
-        val lastModified: Long,
-        val layers: List<String>
-    )
-
     private var textLayoutManagerPreference: Preference? = null
     private var webEditorBridgePreference: Preference? = null
     private var numericLayoutOverridePreference: Preference? = null
-    private var layoutLayerCache: LayoutLayerCache? = null
+    private val layouts = CurrentLayoutSource(fragment)
 
     fun addTo(screen: PreferenceScreen, @StringRes sectionTitle: Int? = null) {
         val parent: PreferenceGroup = if (sectionTitle == null) {
@@ -133,53 +125,27 @@ internal class KeyboardEditorPreferences(private val fragment: Fragment) {
 
     private fun buildNumericLayoutOverrideSummary(): String {
         val value = AppPrefs.getInstance().keyboard.numericLayoutOverride.getValue().trim()
-        val entries = collectLayoutLayerEntries()
-        val autoKey = NumericLayoutResolver.autoDetect(entries, NUMERIC_PREFERRED_BASES)
-        val autoSummary = fragment.getString(
-            R.string.numeric_layout_override_auto_summary,
-            autoKey ?: fragment.getString(R.string.numeric_layout_override_builtin),
-        )
-        return when {
-            value.isEmpty() -> autoSummary
-            value == NumericLayoutResolver.BUILTIN ->
-                fragment.getString(R.string.numeric_layout_override_builtin)
-            value == NumericLayoutResolver.WANXIANG -> fragment.getString(R.string.wanxiang_number_pad)
-            value in entries -> value
-            else -> fragment.getString(R.string.numeric_layout_override_unavailable, value) +
-                " · " + autoSummary
-        }
-    }
-
-    private fun collectLayoutLayerEntries(): List<String> {
-        val file = ConfigProviders.provider.textKeyboardLayoutFile() ?: return emptyList()
-        val path = file.absolutePath
-        val lastModified = file.takeIf { it.exists() }?.lastModified() ?: 0L
-        layoutLayerCache?.takeIf {
-            it.path == path && it.lastModified == lastModified
-        }?.let { return it.layers }
-        val text = runCatching { file.readText() }.getOrNull() ?: return emptyList()
-        val parsed = runCatching {
-            LayoutDataManager(fragment.requireContext()).parseJsonText(
-                text,
-                file.name,
-                fallbackToDefault = false,
-            )
-        }.getOrNull() ?: return emptyList()
-        return parsed.keys.sorted().also {
-            layoutLayerCache = LayoutLayerCache(path, lastModified, it)
-        }
+        val source = layouts.current()
+        val selected = source.numericSelection(value)
+        val builtin = fragment.getString(R.string.numeric_layout_override_builtin)
+        if (selected == NumericLayoutResolver.BUILTIN) return builtin
+        if (!selected.isNullOrEmpty()) return selected
+        val auto = fragment.getString(R.string.numeric_layout_override_auto_summary, source.numericKey("") ?: builtin)
+        return if (selected == null) {
+            fragment.getString(R.string.numeric_layout_override_unavailable, value) + " · " + auto
+        } else auto
     }
 
     private fun showNumericLayoutOverrideDialog() {
         val auto = fragment.getString(R.string.numeric_layout_override_auto)
         val builtin = fragment.getString(R.string.numeric_layout_override_builtin)
-        val layers = collectLayoutLayerEntries()
+        val source = layouts.current()
+        val layers = source.entries(fragment.requireContext())
         val choices = listOf(
             "" to auto,
             NumericLayoutResolver.BUILTIN to builtin,
-            NumericLayoutResolver.WANXIANG to fragment.getString(R.string.wanxiang_number_pad),
         ) + layers.map { it to it }
-        val current = AppPrefs.getInstance().keyboard.numericLayoutOverride.getValue().trim()
+        val current = source.numericSelection(AppPrefs.getInstance().keyboard.numericLayoutOverride.getValue())
         val checked = choices.indexOfFirst { it.first == current }.coerceAtLeast(0)
         MaterialAlertDialogBuilder(fragment.requireContext())
             .setTitle(R.string.numeric_layout_override_title)
@@ -244,9 +210,5 @@ internal class KeyboardEditorPreferences(private val fragment: Fragment) {
 
     private fun toast(message: String) {
         Toast.makeText(fragment.requireContext(), message, Toast.LENGTH_SHORT).show()
-    }
-
-    private companion object {
-        val NUMERIC_PREFERRED_BASES = listOf("rime", "default")
     }
 }

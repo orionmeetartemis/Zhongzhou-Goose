@@ -136,12 +136,13 @@ internal class NumericLayoutOverrideController {
         return resolved == null
     }
 
-    fun revalidateManual(isValid: Boolean): Boolean {
+    /** Manual entry also follows the current suite, even if the previous key still exists. */
+    fun revalidateManual(resolved: String?): Boolean {
         val current = manualKey ?: return false
-        if (isValid) return false
-        manualKey = null
-        manual = false
-        if (forcedKey == current) forcedKey = sessionKey
-        return true
+        if (resolved == current) return false
+        manualKey = resolved
+        manual = resolved != null
+        if (forcedKey == current) forcedKey = resolved ?: sessionKey
+        return resolved == null
     }
 }

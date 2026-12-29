@@ -30,6 +30,7 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
+import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.input.font.FontSets
 import org.fcitx.fcitx5.android.data.theme.ThemeManager.activeTheme
 import org.fcitx.fcitx5.android.ui.main.settings.theme.MonetThemePrefs
@@ -62,7 +63,7 @@ object ThemeManager {
 
     val DefaultTheme = ThemePreset.PixelDark
 
-    private var monetThemes = defaultMonetThemes()
+    @Volatile private var monetThemes = defaultMonetThemes()
 
     private fun defaultMonetThemes(): List<Theme.Monet> {
         return listOf(ThemeMonet.getLight(), ThemeMonet.getDark())
@@ -124,17 +125,37 @@ object ThemeManager {
                 if (pref.storedName() == oldName) pref.setValue(target)
             }
         }
+        // An old single-mode selection stored the light name in both slots. Apply this
+        // only after the installer verified both stock definitions, on the UI thread.
+        val (old, night) = BundledPresets.expandedKit ?: return
+        if (getTheme(old)?.isDark != false || getTheme(night)?.isDark != true) return
+        val storage = resourcePrefs
+        val samePair = prefs.lightModeTheme.storedName() == old && prefs.darkModeTheme.storedName() == old
+        storage.edit {
+            for (resource in ThemeResource.entries) {
+                val target = resource.key(night)
+                // Empty string is a deliberate unlink. An explicit night choice wins.
+                if (!storage.contains(target)) storage.getString(resource.key(old), null)?.let { putString(target, it) }
+            }
+            if (samePair) {
+                putString(prefs.darkModeTheme.key, night)
+                if (!prefs.followSystemDayNightTheme.getValue() && prefs.fixedDarkMode.getValue() &&
+                    prefs.normalModeTheme.storedName() == old) putString(prefs.normalModeTheme.key, night)
+            }
+        }
     }
 
     private val randomThemeJson = Json { ignoreUnknownKeys = true }
-    private val customThemes: MutableList<Theme.Custom> = mutableListOf()
+    // Font-set deletion and archive imports query the library from IO threads. Readers
+    // must never observe an empty or partly replaced list during a rescan.
+    @Volatile private var customThemes: List<Theme.Custom> = emptyList()
     private var themeListRevision = 0L
     private val randomSlotMutex = Mutex()
     private const val RANDOM_THEME_PREF = "theme_random_slot"
     private val randomThemePrefs by lazy {
         PreferenceManager.getDefaultSharedPreferences(FcitxApplication.getInstance().directBootAwareContext)
     }
-    private var randomSlot: RandomThemeSlot? = null
+    @Volatile private var randomSlot: RandomThemeSlot? = null
 
     private fun randomThemeOrNull(): Theme.Custom? = randomSlot?.theme?.takeIf {
         it.name == RANDOM_THEME_NAME
@@ -331,16 +352,67 @@ object ThemeManager {
         addAll(BuiltinThemes)
     }
 
-    fun themesBindingFontSet(name: String): List<Theme.Custom> =
-        customThemes.filter { it.boundFontSet == name }
+    private val resourcePrefs get() = prefs.normalModeTheme.sharedPreferences
 
-    /** Keep theme references in sync when a user renames an installed font set. */
-    fun updateBoundFontSetName(oldName: String, newName: String) {
-        val updates = customThemes
-            .filter { it.boundFontSet == oldName }
-            .map { it.copy(boundFontSet = newName) }
-        if (updates.isEmpty()) return
-        dispatchOnMain { updates.forEach(::saveTheme) }
+    internal fun binding(theme: Theme, resource: ThemeResource): String? =
+        resource.read(resourcePrefs, theme)
+
+    /** A card owns both variants; updating one resource never pins the other to its current value. */
+    @MainThread
+    internal fun setBinding(family: ThemeFamily, resource: ThemeResource, name: String?) {
+        val targets = listOfNotNull(family.light, family.dark)
+        val current = getAllThemeFamilies().firstOrNull { it.contains(family.primaryTheme) }
+        require(current != null && listOfNotNull(current.light, current.dark).map { it.name } == targets.map { it.name }) {
+            "主题已变更，请重新打开菜单"
+        }
+        if (name != null) when (resource) {
+            ThemeResource.ICONS -> require(IconThemeManager.iconThemes.any { it.name == name }) { "图标主题已不存在" }
+            ThemeResource.FONTS -> require(FontSets.fontSetExists(appContext, name)) { "字体集已不存在" }
+        }
+        resourcePrefs.edit {
+            targets.forEach { putString(resource.key(it.name), name.orEmpty()) }
+        }
+        if (family.contains(activeTheme)) {
+            syncBoundResources(activeTheme)
+            fireChange()
+        }
+        fireThemeListChange()
+    }
+
+    fun themesBindingFontSet(name: String): List<Theme> =
+        getAllThemes().filter { binding(it, ThemeResource.FONTS) == name }
+
+    fun updateBoundFontSetName(oldName: String, newName: String) =
+        renameResource(ThemeResource.FONTS, oldName, newName)
+
+    fun updateBoundIconThemeName(oldName: String, newName: String) =
+        renameResource(ThemeResource.ICONS, oldName, newName)
+
+    /** Update explicit settings as well as a kit's original font, never an explicitly unlinked one. */
+    private fun renameResource(resource: ThemeResource, oldName: String, newName: String) {
+        if (oldName == newName) return
+        val targets = getAllThemes().filter { binding(it, resource) == oldName }
+        if (targets.isEmpty()) return
+        resourcePrefs.edit { targets.forEach { putString(resource.key(it.name), newName) } }
+        dispatchOnMain {
+            if (targets.any { it.name == activeTheme.name }) {
+                syncBoundResources(activeTheme)
+                fireChange()
+            }
+            fireThemeListChange()
+        }
+    }
+
+    private fun copyBindings(source: Theme, target: Theme) {
+        resourcePrefs.edit {
+            ThemeResource.entries.forEach { resource ->
+                putString(resource.key(target.name), binding(source, resource).orEmpty())
+            }
+        }
+    }
+
+    private fun forgetBindings(name: String) {
+        resourcePrefs.edit { ThemeResource.forget(this, name) }
     }
 
     /**
@@ -366,11 +438,13 @@ object ThemeManager {
     @MainThread
     private fun applyRefreshedThemes(refreshedCustomThemes: List<Theme.Custom>) {
         themeListRevision++
-        customThemes.clear()
-        customThemes.addAll(refreshedCustomThemes.filter { it.name != RANDOM_THEME_NAME })
+        customThemes = refreshedCustomThemes.filter { it.name != RANDOM_THEME_NAME }
         monetThemes = loadMonetThemes()
         migrateLegacyThemeNames()
-        activeTheme = evaluateActiveTheme()
+        // Installation may have made a previously missing font set available even when
+        // the selected theme definition itself is byte-for-byte unchanged.
+        val selected = evaluateActiveTheme()
+        if (activeTheme == selected) syncBoundResources(selected) else activeTheme = selected
         fireThemeListChange()
     }
 
@@ -390,15 +464,18 @@ object ThemeManager {
         }
 
     private fun syncBoundResources(theme: Theme) {
-        IconThemeManager.syncThemeBinding(theme)
-        val boundFontSet = (theme as? Theme.Custom)?.boundFontSet
-        ConfigProviders.setThemeFontsetName(boundFontSet)
+        val unlocked = !FcitxApplication.getInstance().isDirectBootMode
+        val fonts = if (unlocked) binding(theme, ThemeResource.FONTS) else null
+        val previous = FontSets.snapshot
+        val previousName = FontSets.boundFontSetNameOrNull()
         FontSets.initialize(appContext)
-        if (FcitxApplication.getInstance().isDirectBootMode) {
-            FontSets.syncThemeBinding(appContext, boundFontSet = null, legacyBoundFont = null)
-        } else {
-            FontSets.syncThemeBinding(appContext, boundFontSet = boundFontSet)
-        }
+        FontSets.syncThemeBinding(appContext, boundFontSet = fonts)
+        val changed = previous !== FontSets.snapshot || previousName != FontSets.boundFontSetNameOrNull()
+        ConfigProviders.setThemeFontsetName(fonts, resolved = unlocked && changed)
+        // The rows made by fireChange() must already see the target set, including
+        // empty roles and sizes. An unbound or missing selection uses the latest global.
+        if (unlocked && changed) FontProviders.applySelection()
+        IconThemeManager.syncThemeBinding(if (unlocked) binding(theme, ThemeResource.ICONS) else null, theme.isDark)
     }
 
     private var isDarkMode = false
@@ -465,9 +542,10 @@ object ThemeManager {
 
     private fun publishSavedTheme(theme: Theme.Custom) {
         themeListRevision++
-        customThemes.indexOfFirst { it.name == theme.name }.also {
-            if (it >= 0) customThemes[it] = theme else customThemes.add(0, theme)
-        }
+        val previous = customThemes
+        val index = previous.indexOfFirst { it.name == theme.name }
+        customThemes = if (index < 0) listOf(theme) + previous
+            else previous.toMutableList().apply { this[index] = theme }
         if (activeTheme.name == theme.name) {
             activeTheme = theme
         }
@@ -477,7 +555,9 @@ object ThemeManager {
     private val editorSaveMutex = Mutex()
 
     /** Finish persistence before the editor returns a result. Cancellation cannot split publication. */
-    suspend fun saveEditedTheme(theme: Theme.Custom, oldName: String?, cropped: File?, source: File?): Theme.Custom =
+    suspend fun saveEditedTheme(
+        theme: Theme.Custom, oldName: String?, cropped: File?, source: File?, toolbar: File? = null,
+    ): Theme.Custom =
         editorSaveMutex.withLock {
             require(theme.name != RANDOM_THEME_NAME) { "The random theme must be copied before saving" }
             withContext(NonCancellable) {
@@ -498,9 +578,17 @@ object ThemeManager {
                     theme
                 }
                 val saved = withContext(Dispatchers.IO) {
-                    ThemeFilesManager.saveEditedTheme(toSave, cropped, source, requireNewName = oldName != theme.name)
+                    ThemeFilesManager.saveEditedTheme(toSave, cropped, source,
+                        requireNewName = oldName != theme.name, toolbar = toolbar)
                 }
                 val retained = withContext(Dispatchers.Main.immediate) {
+                    if (oldName != null && oldName != saved.name) {
+                        resourcePrefs.edit { ThemeResource.move(resourcePrefs, this, oldName, saved.name) }
+                    } else if (oldName == null) {
+                        // A new counterpart added to a bound card must keep its settings at night.
+                        ThemeFamily.group(getAllThemes() + saved).firstOrNull { it.contains(saved) && it.isDualMode }
+                            ?.themeFor(!saved.isDark)?.let { other -> copyBindings(other, saved) }
+                    }
                     publishSavedTheme(saved)
                     if (oldName != null && oldName != saved.name) {
                         if (prefs.lightModeTheme.getValue().name == oldName) prefs.lightModeTheme.setValue(saved)
@@ -509,7 +597,7 @@ object ThemeManager {
                             if (prefs.followSystemDayNightTheme.getValue()) prefs.normalModeTheme.setValue(saved)
                             else setNormalModeTheme(saved)
                         }
-                        customThemes.removeAll { it.name == oldName }
+                        customThemes = customThemes.filterNot { it.name == oldName }
                         fireThemeListChange()
                     } else if (oldName == null && !prefs.followSystemDayNightTheme.getValue()) {
                         setNormalModeTheme(saved)
@@ -538,7 +626,8 @@ object ThemeManager {
             withContext(Dispatchers.IO) { ThemeFilesManager.deleteThemeFiles(theme, retained) }
             withContext(Dispatchers.Main.immediate) {
                 themeListRevision++
-                customThemes.removeAll { it.name == name }
+                customThemes = customThemes.filterNot { it.name == name }
+                forgetBindings(name)
                 if (activeTheme.name == name) activeTheme = evaluateActiveTheme()
                 fireThemeListChange()
             }
@@ -666,8 +755,7 @@ object ThemeManager {
             clipboardEntryColor = base.clipboardEntryColor,
             genericActiveBackgroundColor = source.genericActiveBackgroundColor,
             genericActiveForegroundColor = source.genericActiveForegroundColor,
-            boundIconTheme = source.boundIconTheme,
-            boundFontSet = source.boundFontSet,
+            boundFontSet = binding(source, ThemeResource.FONTS),
             boundSoundSet = source.boundSoundSet,
             boundKeyboardLayout = source.boundKeyboardLayout,
         )
@@ -689,7 +777,9 @@ object ThemeManager {
                 ThemeFilesManager.duplicateThemePair(lightSource, darkSource, name, themes)
             }
             withContext(Dispatchers.Main.immediate) {
-                customThemes.addAll(0, copies)
+                copyBindings(lightSource, copies.first())
+                copyBindings(darkSource, copies.last())
+                customThemes = copies + customThemes
                 themeListRevision++
                 val family = getAllThemeFamilies().first { family ->
                     family.isPairGenerated && copies.all { family.contains(it) }
@@ -757,8 +847,8 @@ object ThemeManager {
                     }
                     if (renamed != sources) {
                         // A later import at either name may already have reached the main thread.
-                        customThemes.removeAll(sources.toSet())
-                        customThemes.addAll(0, renamed.filter { target -> customThemes.none { it.name == target.name } })
+                        val retained = customThemes - sources.toSet()
+                        customThemes = renamed.filter { target -> retained.none { it.name == target.name } } + retained
                         themeListRevision++
                         listChanged = true
                     }
@@ -797,7 +887,8 @@ object ThemeManager {
             // Pass all themes except the one being deleted, so we can clean up unused directories
             val otherThemes = customThemes.filter { it.name != name }
             ThemeFilesManager.deleteThemeFiles(it, otherThemes)
-            customThemes.remove(it)
+            customThemes = otherThemes
+            forgetBindings(name)
         }
         if (activeTheme.name == name) {
             activeTheme = evaluateActiveTheme()
@@ -897,7 +988,12 @@ object ThemeManager {
                 RandomThemeSlot(result.theme, result.candidate, result.score, result.attempts)
             }
         val slot = withContext(Dispatchers.Main.immediate) {
-            if (randomSlot == null) { randomSlot = proposed; fireThemeListChange() }
+            if (randomSlot == null) {
+                randomSlot = proposed
+                // A saved random slot did not exist yet when init resolved the selection.
+                if (evaluateActiveTheme().name == RANDOM_THEME_NAME) activeTheme = proposed.theme
+                fireThemeListChange()
+            }
             randomSlot!!
         }
         if (generated && slot === proposed) withContext(Dispatchers.IO) { persistRandomSlot(slot) }

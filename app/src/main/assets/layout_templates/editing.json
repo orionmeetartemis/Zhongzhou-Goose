@@ -1,0 +1,37 @@
+{
+  "editor": [
+    [
+      {"type":"NumPadKey","label":"左","sym":65361,"weight":0.23076923076923078,"column":0,"columnSpan":6,"rowSpan":3,"iconSlot":"keys.cursor_left"},
+      {"type":"NumPadKey","label":"上","sym":65362,"weight":0.23076923076923078,"column":6,"columnSpan":6,"rowSpan":1,"iconSlot":"keys.cursor_up"},
+      {"type":"NumPadKey","label":"右","sym":65363,"weight":0.23076923076923078,"column":12,"columnSpan":6,"rowSpan":3,"iconSlot":"keys.cursor_right"},
+      {"type":"MacroKey","label":"全选","tap":{"macro":[{"type":"edit","action":"selectAll"}]},"weight":0.15384615384615385,"column":18,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.select_all"},
+      {"type":"MacroKey","label":"剪切","tap":{"macro":[{"type":"edit","action":"cut"}]},"weight":0.15384615384615385,"column":22,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.cut"}
+    ],
+    [
+      {"type":"MacroKey","label":"选择","tap":{"macro":[{"type":"edit","action":"toggleSelection"}]},"weight":0.23076923076923078,"column":6,"columnSpan":6,"rowSpan":1,"iconSlot":"text_editor.select"},
+      {"type":"MacroKey","label":"复制","tap":{"macro":[{"type":"edit","action":"copy"}]},"weight":0.15384615384615385,"column":18,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.copy"},
+      {"type":"MacroKey","label":"粘贴","tap":{"macro":[{"type":"edit","action":"paste"}]},"weight":0.15384615384615385,"column":22,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.paste"}
+    ],
+    [
+      {"type":"NumPadKey","label":"下","sym":65364,"weight":0.23076923076923078,"column":6,"columnSpan":6,"rowSpan":1,"iconSlot":"keys.cursor_down"},
+      {"type":"NumPadKey","label":"行首","sym":65360,"weight":0.15384615384615385,"column":18,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.home"},
+      {"type":"NumPadKey","label":"行尾","sym":65367,"weight":0.15384615384615385,"column":22,"columnSpan":4,"rowSpan":1,"iconSlot":"text_editor.end"}
+    ],
+    [
+      {"type":"LayoutSwitchKey","label":"ABC","subLabel":"Text","weight":0.23076923076923078,"column":0,"columnSpan":6,"rowSpan":1,"iconSlot":"text_editor.layout"},
+      {"type":"MiniSpaceKey","label":"空格","weight":0.23076923076923078,"column":6,"columnSpan":6,"rowSpan":1,"iconSlot":"text_editor.space"},
+      {"type":"BackspaceKey","weight":0.23076923076923078,"column":12,"columnSpan":6,"rowSpan":1,"iconSlot":"text_editor.backspace"},
+      {"type":"ReturnKey","weight":0.3076923076923077,"column":18,"columnSpan":8,"rowSpan":1,"iconSlot":"text_editor.return"}
+    ]
+  ],
+  "text_editor": [
+    [
+      {"type":"LayoutSwitchKey","label":"ABC","subLabel":"Text","weight":0.16666666666666666,"iconSlot":"text_editor.layout"},
+      {"type":"MacroKey","label":"全选","weight":0.16666666666666666,"iconSlot":"text_editor.select_all","tap":{"macro":[{"type":"edit","action":"selectAll"}]}},
+      {"type":"MacroKey","label":"剪切","weight":0.16666666666666666,"iconSlot":"text_editor.cut","tap":{"macro":[{"type":"edit","action":"cut"}]}},
+      {"type":"MacroKey","label":"复制","weight":0.16666666666666666,"iconSlot":"text_editor.copy","tap":{"macro":[{"type":"edit","action":"copy"}]}},
+      {"type":"MacroKey","label":"粘贴","weight":0.16666666666666666,"iconSlot":"text_editor.paste","tap":{"macro":[{"type":"edit","action":"paste"}]}},
+      {"type":"BackspaceKey","weight":0.16666666666666666}
+    ]
+  ]
+}

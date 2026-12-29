@@ -135,7 +135,7 @@ internal object TextEditingLayoutResolver {
      * 显式值：完整布局键优先；只写了层名（editor / __layer__:editor）时补上基线再试。
      * 这样旧版本存下来的裸层名也能继续用，而不是变成一个「不可用」的死值。
      */
-    private fun resolveExplicit(
+    internal fun resolveExplicit(
         layoutJson: JsonObject,
         explicit: String,
         preferredBases: List<String>,

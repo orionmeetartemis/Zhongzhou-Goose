@@ -1,0 +1,9 @@
+万象 IME Android 0.1.37 · keyboard layout
+Source: https://github.com/amzxyz/wanxiang-ime/blob/2d91ddf28a91e1a294ed955d8c0813cb0b8cc323/platforms/android/app/src/main/assets/bundled/default_keyboard_layout.json
+License: LGPL-2.1 (platforms/android/LICENSE).
+Zhongzhou Goose adaptation, 2026-12-28: mapped catalog roles, key actions, schema IDs, theme tokens and T9 auxiliary keys.
+R4: Preserve the ordered 17-key layout separately. Use the right-delete Luanxu 17 arrangement with the Wanxiang EVO scheme codes. T9 columns show four items.
+Key map: https://github.com/amzxyz/rime-wanxiang/blob/bfe6d4b49d245a740473bb1132d9fa73f538cdb1/wanxiang_algebra.yaml#L675-L719
+Arrangement reference: https://github.com/zhengxin1993/rime-trime-luan17/blob/95cdf41228c680fe77424aae5a5e63b41fca2bba/luan17.trime.yaml#L230-L250
+R4: The three symbol lists follow the theme's altKeyBackgroundColor. Move the 28 downward shortcuts and labels to upward swipes; leave global space gestures intact.
+R4: Add independent wanxiang and wanxiang_english schema layouts based on the Chinese and English 26-key rows respectively.

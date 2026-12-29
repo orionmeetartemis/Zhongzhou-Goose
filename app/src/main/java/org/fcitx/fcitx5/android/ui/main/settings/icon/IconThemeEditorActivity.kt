@@ -43,6 +43,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.config.ButtonIconFile
 import org.fcitx.fcitx5.android.data.theme.InlinePngIcon
 import splitties.resources.color
@@ -131,6 +132,16 @@ class IconThemeEditorActivity : SettingsUiActivity() {
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.title = themeName
+        if (isEditingExisting) {
+            val global = originalName == IconThemeManager.globalTheme.name
+            val bound = originalName == IconThemeManager.boundThemeName
+            supportActionBar?.subtitle = when {
+                global && bound -> getString(R.string.fontset_global_and_bound)
+                bound -> getString(R.string.fontset_bound_active_profile)
+                global -> "全局选择"
+                else -> null
+            }
+        }
 
         root.addView(buildCategoryControls(), LinearLayout.LayoutParams(matchParent, wrapContent))
         categoryEmptyView = TextView(this).apply {
@@ -173,7 +184,7 @@ class IconThemeEditorActivity : SettingsUiActivity() {
                 getString(R.string.icon_theme_system_buttons) to IconTheme.SYSTEM_SLOTS,
             )),
             CategoryDef(IconTheme.CATEGORY_LETTERS, getString(R.string.icon_theme_category_letters), listOf(
-                getString(R.string.icon_theme_letter_keys) to IconTheme.LETTER_SLOTS,
+                getString(R.string.icon_theme_letter_keys) to (IconTheme.LETTER_SLOTS + IconTheme.LOWERCASE_LETTER_SLOTS),
             )),
         )
     }
@@ -331,8 +342,13 @@ class IconThemeEditorActivity : SettingsUiActivity() {
                 version = stored.version + 1,
                 disabledCategories = mutableDisabledCategories.toSet(),
             )
-            IconThemeManager.saveTheme(updated)
-            theme = updated
+            if (runCatching { IconThemeManager.saveTheme(updated) }.isSuccess) {
+                theme = updated
+            } else {
+                if (enabled) mutableDisabledCategories.add(category.key)
+                else mutableDisabledCategories.remove(category.key)
+                Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
+            }
         }
         refreshCategoryItems()
     }
@@ -388,7 +404,7 @@ class IconThemeEditorActivity : SettingsUiActivity() {
             finish()
             return
         }
-        val existing = IconThemeManager.iconThemes.drop(1).find { it.name == themeName }
+        val existing = IconThemeManager.iconThemes.find { it.name == themeName }
         if (existing != null && themeName != originalName) {
             Toast.makeText(this, getString(R.string.icon_theme_name_exists), Toast.LENGTH_SHORT).show()
             return
@@ -401,15 +417,24 @@ class IconThemeEditorActivity : SettingsUiActivity() {
             version = theme.version + 1,
             thumbnailSvg = generatedThumbnail ?: theme.thumbnailSvg,
             disabledCategories = mutableDisabledCategories.toSet(),
+            // Replacing or removing a slot also replaces its stock night artwork.
+            darkIcons = theme.darkIcons.filterKeys { it in customizedIcons && customizedIcons[it] == theme.icons[it] },
             icons = customizedIcons.toMap()
         )
-        val wasActive = isEditingExisting && IconThemeManager.activeTheme.name == originalName
-        IconThemeManager.saveTheme(updated)
-        if (isEditingExisting && themeName != originalName) {
-            IconThemeManager.deleteTheme(originalName)
-            if (wasActive) {
-                IconThemeManager.selectTheme(updated)
+        val renamed = isEditingExisting && themeName != originalName
+        try {
+            IconThemeManager.saveTheme(updated, requireNewName = !isEditingExisting || renamed)
+            if (renamed) {
+                // 新名称已经可解析。先迁移两类引用再删除旧项，避免中间回退默认或覆盖全局。
+                if (IconThemeManager.globalTheme.name == originalName) {
+                    IconThemeManager.selectTheme(updated)
+                }
+                ThemeManager.updateBoundIconThemeName(originalName, themeName)
+                IconThemeManager.deleteTheme(originalName)
             }
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
+            return
         }
         Toast.makeText(this, getString(R.string.icon_theme_saved), Toast.LENGTH_SHORT).show()
         finish()
@@ -554,7 +579,7 @@ class IconThemeEditorActivity : SettingsUiActivity() {
                     Toast.makeText(this, getString(R.string.icon_theme_name_empty), Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                val nameClashes = IconThemeManager.iconThemes.drop(1).any { installed ->
+                val nameClashes = IconThemeManager.iconThemes.any { installed ->
                     installed.name == newName && installed.name != originalName
                 }
                 if (nameClashes) {
@@ -908,6 +933,7 @@ class SlotRowUi(private val ctx: android.content.Context) {
 
         fun slotToDisplayName(slot: String): String {
             // 字母键槽位直接显示字母本身，比 "Letter / A" 好认。
+            if (slot.startsWith("keys.letter.lowercase.")) return slot.takeLast(1)
             if (slot.startsWith("keys.letter.")) return slot.removePrefix("keys.letter.").uppercase()
             return slot
                 .removePrefix("keys.").removePrefix("toolbar.").removePrefix("system.")

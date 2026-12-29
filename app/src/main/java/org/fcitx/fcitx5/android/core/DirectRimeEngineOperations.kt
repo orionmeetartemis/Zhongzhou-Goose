@@ -150,6 +150,7 @@ internal class DirectRimeEngineOperations(
                 owner.configuredEvoFamily = resolved.evoFamily
             }
         }
+        owner.onActiveSelectionChanged(owner.configuredEvoFamily)
         return forceFullCheck
     }
 
@@ -297,7 +298,7 @@ internal class DirectRimeEngineOperations(
 
     private fun setActiveSelection(selection: RimeEngineSelection) {
         activeSelection = selection
-        owner.onActiveSelectionChanged(selection.kind == RimeEngineKind.BUILTIN)
+        owner.onActiveSelectionChanged(false)
     }
 
     private fun armExternalOperationWatchdog(delayMillis: Long) {

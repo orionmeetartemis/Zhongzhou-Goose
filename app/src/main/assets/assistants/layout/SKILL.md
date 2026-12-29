@@ -30,7 +30,7 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 1. 选择新 profile 或在现有 profile 内新增条目。profile 是一整份文件，方案与层是文件内部结构；不要混用。
 2. 从完整示例复制，再按请求改。最小示例只证明文件结构；生产字母键盘通常需要完整字母、删除、空格、回车及必要切层入口。
-3. 给每行写二维数组，给每键写真实 `type`。默认功能键依键型自带行为，MacroKey 则必须有 `tap` 对象。字段和值精确区分大小写。
+3. 给每行写二维数组，给每键写真实 `type`。默认功能键依键型自带行为，普通 MacroKey 要写 `tap` 对象；有效 `sharedLetters` 共键可用默认点击。字段和值精确区分大小写。
 4. 先决定输入语义：普通字母和控制键发送键事件；固定短语用宏 `text` 直接提交。显示文字不决定输入。
 5. 检查宽度、行高、层的去向与返回路径。分体副本与普通排列独立；改其中一份不会自动同步另一份。
 6. 输出完整、无注释的标准 JSON，使用 UTF-8。不要在 JSON 内放省略号、说明或 Markdown 围栏。
@@ -49,7 +49,7 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 }
 ```
 
-它也保存在[最小文件](<examples/00-minimal.json>)，可直接交给编辑器。新增方案专用条目应放在 `rime` 内，以实际 schema ID 为键。
+它也保存在[最小文件](<examples/00-minimal.json>)，可直接交给编辑器。新增方案专用条目放在 `rime` 内，使用实际方案 ID（优先）或方案名称；勿把预览名当作唯一键。`__meta__.candidate_filter_mode` 由当前布局或子布局持有，普通与分体共用，见[元数据](<references/format.md#selection>)。
 
 ## 修改现有布局
 
@@ -68,4 +68,4 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 ## 避免跨格式误用
 
-中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。Foxy 的 `foxy.keyboard-layout`、`layouts/sections/keys/actions/macros/ref` 不是这里的根结构。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。本 skill 同时用于外部 AI 与应用内布局助手。应用内助手随包加载本文件、结构、按键及动作参考；其他参考按需读取。语法规则仍以本 skill 为准；应用内受限变更协议由宿主的 `assistants/layout/system.md` 单独声明，不把它当作磁盘布局 JSON。外部 AI 没有应用会话时继续输出标准布局文件，不伪造宿主操作结果。应用内助手只提交宿主已有操作：它可改辅助栏位置、尺寸、显示数量、`pin_last_key` 与普通 `aux_bar.keys`，T9 符号、配色与 `t9.keys` 仍须在原生辅助栏设置中修改，具体上下文与操作范围见[助手范围](<references/configuration.md#assistant-scope>)。
+中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。Foxy 的 `foxy.keyboard-layout`、`layouts/sections/keys/actions/macros/ref` 不是这里的根结构。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。本 skill 同时用于外部 AI 与应用内布局助手。应用内助手随包加载本文件、结构、按键及动作参考；其他参考按需读取。语法规则仍以本 skill 为准；应用内受限变更协议由宿主的 `assistants/layout/system.md` 单独声明，不把它当作磁盘布局 JSON。外部 AI 没有应用会话时继续输出标准布局文件，不伪造宿主操作结果。应用内助手只提交宿主已有操作：它可独立改候选筛选方式，也可改辅助栏位置、尺寸、显示数量、`pin_last_key` 与普通 `aux_bar.keys`，T9 符号、配色与 `t9.keys` 仍须在原生辅助栏设置中修改，具体上下文与操作范围见[助手范围](<references/configuration.md#assistant-scope>)。

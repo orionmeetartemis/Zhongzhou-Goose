@@ -24,6 +24,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.data.theme.ThemeStoragePaths
+import org.fcitx.fcitx5.android.data.theme.withDefaultThemeBindings
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
@@ -128,6 +129,54 @@ class ThemeLibraryUiTest {
             View.MeasureSpec.makeMeasureSpec(availableHeight, View.MeasureSpec.AT_MOST))
         panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
         return panel.allViews.filterIsInstance<RecyclerView>().single()
+    }
+
+    @Test fun bindingMenuChangesTheChosenCardWithoutSelectingItAndCanUnlink() = withDefaultThemeBindings(
+        "水彩", ThemePreset.PixelLight.name, ThemePreset.PixelDark.name
+    ) {
+        val controller = Robolectric.buildActivity(Host::class.java).setup()
+        try {
+            val host = controller.get()
+            openLibrary(host).dismiss()
+            val fragment = host.supportFragmentManager.fragments.filterIsInstance<ThemeFragment>().single()
+            val kit = ThemeManager.getAllThemeFamilies().single { it.containsName("水彩") }
+            val builtIn = ThemeManager.getAllThemeFamilies().single { it.containsName(ThemePreset.PixelLight.name) }
+            ThemeManager.selectThemeFamily(builtIn, preferDark = false)
+            val before = ThemeManager.activeTheme
+            val main = shadowOf(Looper.getMainLooper())
+            fun pick(family: ThemeFamily, label: String, choice: String) {
+                ReflectionHelpers.callInstanceMethod<Unit>(fragment, "showFamilyMenu",
+                    ReflectionHelpers.ClassParameter.from(ThemeFamily::class.java, family))
+                val sheet = ShadowDialog.getLatestDialog() as AlertDialog
+                val texts = sheet.window!!.decorView.allViews.filterIsInstance<TextView>().toList()
+                assertTrue(texts.any { it.text == "绑定图标主题" })
+                assertTrue(texts.any { it.text == "绑定字体集" })
+                assertTrue(texts.none { it.text == "使用配套布局" })
+                val title = texts.single { it.text == label }
+                ((title.parent as View).parent as View).performClick()
+                val deadline = System.nanoTime() + 12_000_000_000L
+                while (ShadowDialog.getLatestDialog() === sheet && System.nanoTime() < deadline) {
+                    main.idle()
+                    Thread.sleep(5)
+                }
+                val picker = ShadowDialog.getLatestDialog() as AlertDialog
+                assertNotSame(sheet, picker)
+                val list = picker.listView
+                val index = (0 until list.count).first { list.getItemAtPosition(it).toString().startsWith(choice) }
+                list.performItemClick(list.adapter.getView(index, null, list), index, list.adapter.getItemId(index))
+                picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                main.idle()
+            }
+            assertEquals(listOf("水彩"), ThemeManager.themesBindingFontSet("水彩").map { it.name })
+            pick(kit, "绑定字体集", "跟随全局")
+            assertTrue(ThemeManager.themesBindingFontSet("水彩").isEmpty())
+            assertEquals(before, ThemeManager.activeTheme)
+            pick(builtIn, "绑定字体集", "水彩")
+            assertEquals(2, ThemeManager.themesBindingFontSet("水彩").size)
+            assertEquals("水彩", org.fcitx.fcitx5.android.input.font.FontSets.activeEffectiveSetName(host))
+            pick(builtIn, "绑定字体集", "跟随全局")
+            assertTrue(ThemeManager.themesBindingFontSet("水彩").isEmpty())
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun libraryUsesTheRemainingWindowHeightAndKeepsTheFullActionRowWhenResized() {

@@ -11,7 +11,7 @@
 | 某 Rime 方案未命中 | 子布局应在 rime 内；实际 schema ID 优先显示名；若 ID 与旧名都存在，先看 ID 项 |
 | 分体时用通用键盘而非方案普通键盘 | 按[分体优先顺序](<format.md#selection>)，base split 先于方案普通项；需要方案自己的 split |
 | 横屏专用 Rows 不出现 | 当前没有 landscape/split_landscape 形态；用既有行与横屏高度/边距设置 |
-| 按键消失 | type 缺失、MacroKey 缺 tap、StickyModifierKey.modifier 非法 |
+| 按键消失 | type 缺失、MacroKey 缺 tap 且无有效 sharedLetters、StickyModifierKey.modifier 非法 |
 | 拼错键型却出现空格 | 普通 createKeyDef 未知 type 回退 SpaceKey，逐字核对[14 键型](<keys.md>) |
 | 键面显示问号但点击仍句点 | SymbolKey.label 仅外观；若要发送 question，用 MacroKey 的 Fcitx tap 或字面 text，明确两者语义 |
 | displayText 不随 Shift | 显式非空覆盖按原样显示；删除覆盖恢复固有大小写 |
@@ -23,7 +23,9 @@
 | 滑动方向反了/标签空 | 动作与标签独立；检查旧 swipe 原方向，别将网页预览方向当手机偏好 |
 | 下载丢刚写的 JSON | JSON 面板草稿未应用；核对导出守卫选择和导出内容 |
 | QR 导入后重进丢失 | 原生编辑器导入只更新草稿，仍需保存 |
-| 分享后辅助栏没了 | 当前系统分享路径未完整复制 aux；对照完整 JSON 选择合适导入路径 |
+| 分享后辅助栏没了 | 检查实际套装及 owner、`aux_bar:null`、有效位置和尺寸，分别对照普通 keys 与 t9.keys |
+| 小写图标不切换 | 查 `keys.letter.lowercase.a` 等小写槽和同字母旧槽；显式 `iconSlot` 会固定图标，非空 `displayText` 可固定键面大小写 |
+| 关闭辅助栏后仍按笔画筛选 | 看当前子布局与 base 的 `__meta__.candidate_filter_mode`；要覆盖成拼音用 `pinyin`，要继承删掉字段 |
 | 宏键有图但不输入 | label 不是动作；检查 tap.macro、坏步骤日志、目标 App/插件可用性和授权 |
 | 数字键显示正确但输出错 | NumPadKey.sym 与 label 独立，明确写 KP_*；Android 键码不是 keysym |
 | 编辑网格整体退内置 | 检查每键 column、span、行数、重叠和支持类型；普通网页 Rows 预览不验证网格 |
@@ -37,9 +39,9 @@
 | 原生保存 | 布局 "X" 没有任何行 | Rows 空，补有效行 |
 | 原生保存 | 布局 "X" 第 1 行为空 | 不是合法可保存的空行占位 |
 | 原生保存 | 布局 "X" 第 1 行第 1 个键缺少 type 字段 | 键必须是合法对象并指定类型 |
-| 原生保存 | 布局 "X" 第 1 行第 1 个键 (AlphabetKey) 缺少 main 字段 | main 不得空白；alt 同理 |
+| 原生保存 | 布局 "X" 第 1 行第 1 个键 (AlphabetKey) 缺少 main 字段 | main 不得空白；alt 可省略或为空 |
 | 原生保存 | 布局 "X" 第 1 行第 1 个键 (AlphabetKey) 的 main 字段必须是单个字符 | UTF-16 长度不为 1；文本用宏 |
-| 原生保存 | 布局 "X" 第 1 行第 1 个键 (MacroKey) 缺少 tap 动作 | 缺 tap 在运行时跳过键 |
+| 原生保存 | 布局 "X" 第 1 行第 1 个键 (MacroKey) 缺少 tap 动作 | 缺 tap 且无有效 sharedLetters 时跳过键 |
 | 原生保存 | weight 字段必须在 0.0 到 1.0 之间 | 该片段前有布局/行列/键型；不要写百分整数 |
 | 手机宏日志 | Skipping invalid macro step: Missing step type | 坏步骤被丢弃，不表示整宏成功 |
 | 手机宏日志 | Unknown step type: X | 手写解析器没有该步骤名 |

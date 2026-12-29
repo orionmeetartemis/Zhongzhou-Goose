@@ -12,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import kotlinx.serialization.json.Json
+import org.fcitx.fcitx5.android.data.theme.ThemeBundleArchive
+import org.fcitx.fcitx5.android.data.theme.ThemeResource
 import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
 import org.fcitx.fcitx5.android.input.config.SchemaKeyboardBindings
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
@@ -36,13 +39,16 @@ import java.util.zip.ZipInputStream
  * SharedPreferences 中；默认不覆盖已存在的文件，显式登记更新的资源只在
  * 文件大小和已证上一版 SHA-256 均匹配时替换，保留用户自行修改的版本。
  * 登记更新还记录旧字节数，允许修正旧登记后重试仍存在的原版文件；更新资源须同步登记旧字节数。
- * 目标文件不存在时总是按原名重新写出：用户删除的内置资源会在下次安装时补回，
- * 版本标记只用于判断已存在的文件是否需要更新（见 [installAsset]）。
+ * 缺失文件通常会按原名补回；仅用户主动删除或改名的内置字体集按名称跳过，
+ * 与 [installAsset] 的文件版本标记无关，也不影响主题、图标和共享字体。
  */
 object BundledPresets {
 
     private const val PREF_NAME = "bundled_presets"
     private const val KEY_INSTALLED = "installed"
+    private const val REMOVED_FONT_SET_PREFIX = "removed_font_set:"
+    private const val FONT_SET_ENTRY = "fonts/fontset.json"
+    private const val WATERCOLOR_FONT = "水彩专用字体.otf"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -60,22 +66,23 @@ object BundledPresets {
         prefs.edit { putStringSet(KEY_INSTALLED, handled) }
     }
 
+    // amzxyz/wanxiang-ime Android 0.1.37 (2d91ddf), adapted to the unified T9 model.
+    internal const val WANXIANG_PROFILE = "万象IME"
+    private const val PREVIOUS_WANXIANG = "万象EVO九键与14键"
+    private const val WANXIANG_FILE = "TextKeyboardLayout.$WANXIANG_PROFILE.json"
+    internal const val WANXIANG_ASSET = "bundled/keyboard_layouts/$WANXIANG_FILE"
+
+    private const val WATERCOLOR_FONTSET = "bundled/fonts/theme-fontsets/水彩/fontset.json"
+
     /** Android assets 无法可靠列举中文文件名，直接维护清单最可靠。 */
     private val layoutAssets = listOf(
         "TextKeyboardLayout.大同-9+18+26keys.json",
-        "TextKeyboardLayout.万象EVO九键与14键.json",
+        WANXIANG_FILE,
         "TextKeyboardLayout.QM-朝花.json",
         "TextKeyboardLayout.Sandy-数字行26+万象九键.json",
         "TextKeyboardLayout.Z-新万象9键+26键.json",
         "TextKeyboardLayout.水彩.json",
         "TextKeyboardLayout.普蓝.json"
-    )
-
-    /** 曾安装过的布局只用于识别存量安装，不会再随新安装资源复制。 */
-    private val previouslyBundledLayoutAssets = listOf(
-        "TextKeyboardLayout.九键布局.json",
-        "TextKeyboardLayout.行之-26键.json",
-        "TextKeyboardLayout.行之-万象九键v2.json"
     )
 
     /**
@@ -88,23 +95,24 @@ object BundledPresets {
      * 资源则只在目标文件不存在时才写出。
      */
     private val assetSizes = mapOf(
+        WATERCOLOR_FONTSET to setOf(41),
         // 符号表由 SymbolCatalogs 直接读取。这里只登记上一版 Git 和 Windows APK 的原始字节。
         "bundled/symbols/symbols.json" to setOf(34396, 34653),
         "bundled/symbols/emoji.json" to setOf(19622, 19803),
         "bundled/symbols/emoji-search.json" to setOf(340889, 365817),
         "bundled/symbols/kaomoji.json" to setOf(30323, 30411),
-        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf(47140, 49224),
-        "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf(75300),
+        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf(47140, 49224, 55012),
+        "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf(75300, 75292, 75850),
         "bundled/keyboard_layouts/TextKeyboardLayout.大同-9+18+26keys.json" to setOf(13777),
         "bundled/keyboard_layouts/TextKeyboardLayout.Sandy-数字行26+万象九键.json" to setOf(36265),
         "bundled/icon_themes/谷歌.json" to setOf(68073),
-        // 成套主题：保留既有登记、HEAD 资源及本轮已安装旧包的字节数。
-        "bundled/icon_themes/水彩.json" to setOf(183743, 188289, 262232, 264678, 269247, 266801, 272667, 272801, 273016, 272705, 272839, 289976, 290112),
+        // 保留上游既有登记，并补登记 6c2b47cf 实际随包原件。
+        "bundled/icon_themes/水彩.json" to setOf(183743, 188289, 262232, 264678, 269247, 266801, 272667, 272801, 273016, 272705, 272839, 289976, 290112, 293003, 293140),
         "bundled/keyboard_layouts/TextKeyboardLayout.水彩.json" to setOf(30782, 29432, 34547, 35444),
-        "bundled/themes/水彩.json" to setOf(838, 817, 844),
-        "bundled/icon_themes/普蓝.json" to setOf(62181, 83553, 105328),
-        "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to setOf(9436, 9902, 13424),
-        "bundled/themes/普蓝.json" to setOf(701),
+        "bundled/themes/水彩.json" to setOf(838, 817, 844, 876),
+        "bundled/icon_themes/普蓝.json" to setOf(62181, 83553, 105328, 102311, 102390),
+        "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to setOf(9436, 9902, 13424, 13406),
+        "bundled/themes/普蓝.json" to setOf(701, 865, 895),
         "bundled/fonts/字体图标.otf" to setOf(9020)
     )
 
@@ -116,6 +124,8 @@ object BundledPresets {
      */
     // Match only bytes verified against Git blobs or a previously built APK.
     private val originalAssetDigests = mapOf(
+        // 旧水彩包只有按键副字体。仅升级原件，不重置用户手选的字体或字号。
+        WATERCOLOR_FONTSET to setOf("bda74e6bb0249b3ea6e6ad947ca7de0dddfaa04b501ad23afca94e09a0fc76a3"),
         "bundled/symbols/symbols.json" to setOf(
             "aebdbb64523ada24e4149c9c80c1ac1c47294d113c84c047bd39a369f628dfae",
             "192825bdcf5134d7096c95e67e17d0d79989e424c664704a7a6d2df98dc30bcc"
@@ -132,12 +142,35 @@ object BundledPresets {
             "4010e4b2d25f7015c5aa74ddd3c3e34e36eed90144ee91ee7bdfa86290ec80c5",
             "c825dcf1c754256da3541142970b1d4d61c66299c33aef6f65dde839f3e97018"
         ),
-        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf("2d6fdb403b5f1005b53eedc34500f23b91a40b170f1ac0e0608fc3c714c5c3b9", "b482b2c2c91466a472a06c659fc80be90a63f059fab081c65cc542eb63ceb445"),
-        "bundled/themes/水彩.json" to setOf("be8b517d41aa102aa208b0e3bf584f4ed57031b1bb3e786286f3593194b25e61", "96c8650919c640a6e772a1eb1ee82f4964903a7ac82b1c907abcd453e7ef2117"),
-        "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf("8f2cad4cd902de675a70f972481d7b612cb7bdeeadfc1e1180132ad29ca1f2c8"),
-        "bundled/themes/普蓝.json" to setOf("cf9d28619794404226afa5e8439cca27b34c7040a62533eb00ab6762bc9a13db"),
+        "bundled/keyboard_layouts/TextKeyboardLayout.万象EVO九键与14键.json" to setOf(
+            "2d6fdb403b5f1005b53eedc34500f23b91a40b170f1ac0e0608fc3c714c5c3b9",
+            "b482b2c2c91466a472a06c659fc80be90a63f059fab081c65cc542eb63ceb445",
+            // 6c2b47cf: the actual bundled 9/14-key layout, not a trial-build revision.
+            "3fbad713a7251fabcb87a357ab4388d840cf01aa2df0d452810fc49eb69cb668",
+        ),
+        "bundled/themes/水彩.json" to setOf(
+            "be8b517d41aa102aa208b0e3bf584f4ed57031b1bb3e786286f3593194b25e61",
+            "96c8650919c640a6e772a1eb1ee82f4964903a7ac82b1c907abcd453e7ef2117",
+            "361bcb54342239fce2f1f54e96bd8f96cd6ee739f4afb720db4eb13c209962bc",
+        ),
+        "bundled/keyboard_layouts/TextKeyboardLayout.QM-朝花.json" to setOf(
+            "8f2cad4cd902de675a70f972481d7b612cb7bdeeadfc1e1180132ad29ca1f2c8",
+            // 6c2b47cf: actual Git blob (LF) and Windows checkout (CRLF).
+            "f96ba52f485c50d94344256020d47d65acc4986a6ea83d603384707ba4e0f6c8",
+            "38a5ac40714e54faba9a964d271e07a2a6c020ac6cc7c48572cb28cde74fb5dc",
+        ),
+        "bundled/themes/普蓝.json" to setOf(
+            "cf9d28619794404226afa5e8439cca27b34c7040a62533eb00ab6762bc9a13db",
+            // 6c2b47cf prussian-blue.tgskin light entry (LF / CRLF).
+            "bddf62b161294dc396158ff4be10553ad2863ea40511e3ca8e98194462cf1a77",
+            "95d61feb634008ff149bbf3b02742a336b7903bddfd7013bb6b9f1d557f73290",
+        ),
         "bundled/fonts/字体图标.otf" to setOf("613c6c34aeb93b6d2ab2ff9f35fec27a6a94d8cca05908de9b253c6eeb99776b"),
-        "bundled/icon_themes/普蓝.json" to setOf("b60f8c2d757abc4c46acff75b69cc35dc962c7d04d6b2556250ed1588e66af8b"),
+        "bundled/icon_themes/普蓝.json" to setOf(
+            "b60f8c2d757abc4c46acff75b69cc35dc962c7d04d6b2556250ed1588e66af8b",
+            "6415c4fa8ba382600508b23f34c0a147c411e3f1a9235dab3298487f5c4c3ecf",
+            "36621ee862595d7be4acd76925061808c8785fbcb1c278ab1fbeb4a280bf81f1",
+        ),
         "bundled/icon_themes/水彩.json" to setOf(
             "deb78e0e0df46e6198352d0fa3fbf316e37dbda7d7423d56191d64ab2f121733",
             "dfcf4977d931834089aff9c2de2fc6e9704bf1b060cf4cfa482bb4dfb1af6ab9",
@@ -149,8 +182,14 @@ object BundledPresets {
             // Previous watercolor.tgskin entry before Today (LF), and its checked-out JSON (CRLF).
             "340d9e5bf65dbceb4105535c7b56611856f9e9a3c0b23bd3d7549c59cb09c41c",
             "7efa23aa5eb00f7cac93fdeaf1dde721e928ce8a80555fd15b94d9a42035bc32",
+            // 6c2b47cf watercolor.tgskin icon entry (LF / CRLF).
+            "6ac2d39ef8315a320a3183c2f05126ba7e72a29a93cf89abc805de2152669c6a",
+            "d1a79625483b74a7d25963efe1d383141de72e92c448ad255f391f54ad0f64f4",
         ),
-        "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to setOf("d0ca164a1f9e797026b0fb11b7bc90c2189be50ccde05d8853373778c6f69a48"),
+        "bundled/keyboard_layouts/TextKeyboardLayout.普蓝.json" to setOf(
+            "d0ca164a1f9e797026b0fb11b7bc90c2189be50ccde05d8853373778c6f69a48",
+            "fb6ebe556c8c2af1cc4e3dfa89f4d572fe8ccbb2e4e9bd9d7aa2fd815f206865",
+        ),
         "bundled/keyboard_layouts/TextKeyboardLayout.水彩.json" to setOf("f3133c7393aee97e4febdfee6bb9f9d86734c74b4708e17e320c26f619fdcd97"),
         "bundled/icon_themes/谷歌.json" to setOf("1428a57ea4d63793f0331ead33ca36a48346333321e1a4dc07616b838e671cb6"),
         "bundled/keyboard_layouts/TextKeyboardLayout.大同-9+18+26keys.json" to setOf("af642b985a0acbe54de58af7c5a280c5572a5faaf31422af4bb5e139e54b8c39"),
@@ -186,13 +225,8 @@ object BundledPresets {
         "秋林拾色·文楷版.json"
     )
 
-    /**
-     * 内置字体：安装到 `fonts/`，即「字体设定」列出可选字体的目录。
-     * 成套主题引用的字体必须在这里登记，否则新装设备上主题会指向一个不存在的文件。
-     */
-    private val fontAssets = listOf(
-        "字体图标.otf"
-    )
+    /** 共享文件只提供选择，不改写默认或用户自建字体集。 */
+    private val fontAssets = listOf("字体图标.otf", WATERCOLOR_FONT)
 
     private const val CARAMEL_LIGHT = "焦糖·浅色"
     private const val CARAMEL_DARK = "焦糖·深色"
@@ -200,12 +234,24 @@ object BundledPresets {
 
     // Only shipped entries map to these fixed destinations. The same archives can be shared
     // through the regular importer, which allocates new names for user imports.
-    private fun kitEntries(name: String) = mapOf(
-        "icons/icon_theme.json" to "icon_themes/$name.json",
-        "fonts/files/字体图标.otf" to "fonts/theme-fontsets/$name/字体图标.otf",
-        "fonts/fontset.json" to "fonts/theme-fontsets/$name/fontset.json",
-        "theme/theme.json" to "theme/$name.json",
-    )
+    // Keep the original light name so existing selections and user bindings stay valid.
+    private const val BLUE_LIGHT = "普蓝"
+    private const val BLUE_DARK = "普蓝·深色"
+    @Volatile internal var expandedKit: Pair<String, String>? = null
+        private set
+
+    private fun kitEntries(
+        name: String, mainFont: String? = null, darkName: String? = null,
+    ) = buildMap {
+        put("icons/icon_theme.json", "icon_themes/$name.json")
+        val fontDir = "fonts/theme-fontsets/$name"
+        // 先安装字体，再发布引用它们的配置。
+        if (mainFont != null) put("fonts/files/$mainFont", "$fontDir/$mainFont")
+        put("fonts/files/字体图标.otf", "$fontDir/字体图标.otf")
+        put(FONT_SET_ENTRY, "$fontDir/fontset.json")
+        put("theme/theme.json", "theme/$name.json")
+        if (darkName != null) put("theme_dark/theme.json", "theme/$darkName.json")
+    }
 
     private val skinBundles = mapOf(
         "braun-minimal.tgskin" to mapOf(
@@ -216,13 +262,25 @@ object BundledPresets {
             "theme/theme.json" to "theme/wechat-light.json",
             "theme_dark/theme.json" to "theme/WeChat Dark.json",
         ),
-        "watercolor.tgskin" to kitEntries("水彩"),
-        "prussian-blue.tgskin" to kitEntries("普蓝"),
+        "watercolor.tgskin" to kitEntries("水彩", mainFont = WATERCOLOR_FONT),
+        "prussian-blue.tgskin" to buildMap {
+            // Install the two original dark highlights before publishing the theme definition.
+            put("theme_dark/surfaces-prussian/dark-candidate_highlight.9.png", "theme/surfaces-prussian/dark-candidate_highlight.9.png")
+            put("theme_dark/surfaces-prussian/dark-symbol_highlight.9.png", "theme/surfaces-prussian/dark-symbol_highlight.9.png")
+            putAll(kitEntries(BLUE_LIGHT, darkName = BLUE_DARK))
+        },
         "caramel.tgskin" to mapOf(
             "theme/theme.json" to "theme/$CARAMEL_LIGHT.json",
             "theme_dark/theme.json" to "theme/$CARAMEL_DARK.json",
         ),
     )
+
+    /** Only a successful user delete/rename suppresses the original kit name, across asset versions. */
+    fun markFontSetRemoved(name: String) {
+        val original = name.trim()
+        if (skinBundles.values.none { it[FONT_SET_ENTRY] == "fonts/theme-fontsets/$original/fontset.json" }) return
+        prefs.edit(commit = true) { putBoolean(REMOVED_FONT_SET_PREFIX + original, true) }
+    }
 
     const val POPUP_PRESET_ASSET = "bundled/keyboard_layouts/PopupPreset.json"
 
@@ -251,12 +309,12 @@ object BundledPresets {
 
         // 键盘布局：安装到 config/
         val configDir = UserConfigFiles.configDir() ?: File(extDir, "config").apply { mkdirs() }
-        // 只有第一次铺内置布局时才自动选中第一套；之后用户显式选择 "default" 也要保留，
-        // 不能因为每次启动都跑一遍而把他改回内置布局。
-        val hadBundledLayout = (layoutAssets + previouslyBundledLayoutAssets).any { File(configDir, it).isFile }
+        // 预设只供选择；首次启动沿用设置中的「默认」，不按资源顺序自动启用布局。
         layoutAssets.forEach { name ->
             installAsset("bundled/keyboard_layouts/$name", File(configDir, name)).let { installedCount += it }
         }
+
+        migrateWanxiangPreset(configDir)
 
         // 退役资源：只删除仍与上一版内置内容一致的文件，用户改过的保留。
         // 必须排在下面的改名迁移之前：迁移是否安全取决于旧文件是否还在——
@@ -276,13 +334,18 @@ object BundledPresets {
             }
         }
 
-        // 改名迁移必须每次跑；首次默认布局的选择只在还没有任何内置布局时做。
-        ensureLayoutProfile(allowDefaultProfileSelection = !hadBundledLayout)
+        ensureLayoutProfile()
 
         // 主题：安装到 theme/（与用户自定义主题同目录）
         val themeDir = File(extDir, "theme").apply { mkdirs() }
         themeAssets.forEach { name ->
             installAsset("bundled/themes/$name", File(themeDir, name)).let { installedCount += it }
+        }
+
+        // 先提供共享字体，避免成套主题在配置发布后才拿到主字体。
+        val fontDir = UserConfigFiles.fontsDir() ?: File(extDir, "fonts")
+        fontAssets.forEach { name ->
+            installedCount += installAsset("bundled/fonts/$name", File(fontDir, name))
         }
 
         skinBundles.forEach { (archive, targets) ->
@@ -291,12 +354,6 @@ object BundledPresets {
 
         // 图标主题：安装到 icon_themes/
         installedCount += installIconThemes(File(extDir, "icon_themes"))
-
-        // 字体：安装到 fonts/（「字体设定」与成套主题的按键副字体都从这里取）
-        val fontDir = UserConfigFiles.fontsDir() ?: File(extDir, "fonts").apply { mkdirs() }
-        fontAssets.forEach { name ->
-            installAsset("bundled/fonts/$name", File(fontDir, name)).let { installedCount += it }
-        }
 
         if (installedCount > 0) {
             Timber.i("Bundled presets installed %d file(s)", installedCount)
@@ -326,21 +383,80 @@ object BundledPresets {
 
     private fun installSkinBundle(extDir: File, archive: String, targets: Map<String, String>): Int = runCatching {
         val contents = mutableMapOf<String, ByteArray>()
+        var manifestBytes: ByteArray? = null
         ZipInputStream(appContext.assets.open("bundled/skins/$archive")).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.name in targets) contents[entry.name] = zip.readBytes()
+                if (entry.name == ThemeBundleArchive.MANIFEST_FILE) manifestBytes = zip.readBytes()
+                else if (entry.name in targets) contents[entry.name] = zip.readBytes()
             }
         }
         require(contents.keys == targets.keys) { "Missing component in $archive" }
-        // Install bindings before publishing their theme. Keep the original logical asset IDs
-        // so upgrades use the same digest checks as previously standalone definitions/icons.
-        targets.entries.sumOf { (entry, relative) ->
+        val manifest = Json { ignoreUnknownKeys = true }.decodeFromString<ThemeBundleArchive.Manifest>(
+            requireNotNull(manifestBytes).decodeToString()
+        )
+        // The manifest describes relationships, never destination paths. Install only into
+        // the allowlisted targets and retain the original bytes for upgrade fingerprinting.
+        val installed = targets.entries.sumOf { (entry, relative) ->
             val file = File(extDir, relative)
-            val path = if (relative.startsWith("theme/")) "bundled/themes/${file.name}" else "bundled/$relative"
-            installAsset(path, file, contents.getValue(entry)).also { check(file.isFile) { "Cannot install $relative" } }
+            val bytes = contents.getValue(entry)
+            if (entry == "fonts/files/$WATERCOLOR_FONT") {
+                // 主题包仍自带完整字体。独立资源无法读取时也能从包内补齐共享文件。
+                val shared = File(extDir, "fonts/$WATERCOLOR_FONT")
+                if (!shared.exists() && installAsset("bundled/fonts/$WATERCOLOR_FONT", shared, bytes) == 1) {
+                    return@sumOf 1
+                }
+                // 私有文件优先于共享文件解析。只在共享文件冲突或不可用时补私有副本，
+                // 已有私有文件既不覆盖也不删除。
+                if (matchesBytes(shared, bytes)) return@sumOf 0
+            }
+            if (entry.startsWith("fonts/")) {
+                val name = file.parentFile!!.name
+                // 字体集配置和私有文件整组跳过，避免遮住用户后来在 sets/ 重建的同名集。
+                if (prefs.getBoolean(REMOVED_FONT_SET_PREFIX + name, false) ||
+                    File(extDir, "fonts/sets/$name.json").isFile) return@sumOf 0
+            }
+            val path = if (relative.startsWith("theme/")) "bundled/themes/${relative.removePrefix("theme/")}" else "bundled/$relative"
+            installAsset(path, file, bytes).also { check(file.isFile) { "Cannot install $relative" } }
         }
+        val names = listOfNotNull(manifest.themeEntry, manifest.darkThemeEntry).mapNotNull { entry ->
+            val relative = targets[entry] ?: return@mapNotNull null
+            val bytes = contents.getValue(entry)
+            // Never assign kit defaults to an unrelated local file occupying the stock path.
+            if (!matchesBytes(File(extDir, relative), bytes)) return@mapNotNull null
+            ThemeFilesManager.decodeDefinition(bytes.decodeToString()).first.name
+        }
+        ThemeResource.installDefaults(
+            names,
+            manifest.iconTheme?.takeIf { it.entry in targets }?.name,
+            manifest.fontSet?.takeIf { it.entry in targets }?.name,
+        )
+        if (archive == "prussian-blue.tgskin") {
+            // Never migrate a user's own replacement or a partly installed pair.
+            expandedKit = if (names == listOf(BLUE_LIGHT, BLUE_DARK)) BLUE_LIGHT to BLUE_DARK else null
+        }
+        installed
     }.onFailure { Timber.w(it, "Failed to install bundled skin %s", archive) }.getOrDefault(0)
+
+    private fun matchesBytes(file: File, bytes: ByteArray): Boolean =
+        file.isFile && file.length() == bytes.size.toLong() &&
+            runCatching { file.readBytes().contentEquals(bytes) }.getOrDefault(false)
+
+    /** Only retire an unmodified 9/14 preset after a verified install. Never bind to an unrelated same-name file. */
+    internal fun migrateWanxiangPreset(configDir: File, load: (String) -> ByteArray? = ::readAsset) {
+        val old = File(configDir, "TextKeyboardLayout.$PREVIOUS_WANXIANG.json")
+        val path = "bundled/keyboard_layouts/${old.name}"
+        val selection = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
+        val selected = selection.getValue() == PREVIOUS_WANXIANG
+        if (!old.exists() && !selected && PREVIOUS_WANXIANG !in SchemaKeyboardBindings.profiles()) return
+        if (old.exists() && knownOriginalDigest(path, old, assetSizes[path]) == null) return
+        val installed = File(configDir, WANXIANG_FILE)
+        val bundled = load(WANXIANG_ASSET) ?: return
+        if (!matchesBytes(installed, bundled)) return
+        if (old.exists() && !old.delete()) return
+        SchemaKeyboardBindings.replaceProfile(PREVIOUS_WANXIANG, WANXIANG_PROFILE)
+        if (selected) selection.setValue(WANXIANG_PROFILE)
+    }
 
     /** 安装单个 asset。返回 1 表示本次实际写出了文件，0 表示跳过。 */
     private fun installAsset(assetPath: String, dest: File, assetBytes: ByteArray? = readAsset(assetPath)): Int {
@@ -397,13 +513,8 @@ object BundledPresets {
         }.getOrNull()
     }
 
-    /**
-     * 首次铺完内置布局后，把"布局文件"选择指向第一份内置布局，让用户开机即得完整布局；
-     * 用户已选择过其它 profile 时保持其选择不动。改名迁移每次都会执行；
-     * [allowDefaultProfileSelection] 为 false 时连显式选择 "default" 也保留，
-     * 避免每次启动都把默认布局改回第一套内置布局。
-     */
-    private fun ensureLayoutProfile(allowDefaultProfileSelection: Boolean) {
+    /** 先迁移已退役的布局及其方案引用，再检查非默认布局是否仍可用。 */
+    internal fun ensureLayoutProfile() {
         val keyboardPrefs = AppPrefs.getInstance().keyboard
         val current = keyboardPrefs.textKeyboardLayoutProfile.getValue()
         // 蓝狐狸改名为普蓝：只有旧文件确实不存在（原版已在本轮退役）时才迁移。
@@ -421,19 +532,13 @@ object BundledPresets {
                 }
             }
         }
-        if (current != UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE) {
-            // 用户已选择过：仅当指向的文件确实不存在时才回退
-            val file = UserConfigFiles.textKeyboardLayoutJson(current)
-            if (file?.exists() == true) return
-        } else {
-            // 显式选择 "default" 时保留其选择；首次铺内置布局时才自动落到第一套。
-            // 同时不覆盖用户自己放在 config/TextKeyboardLayout.json 的默认布局。
-            if (!allowDefaultProfileSelection) return
-            if (UserConfigFiles.textKeyboardLayoutJson()?.exists() == true) return
-        }
-        val defaultProfile = layoutProfileOf(layoutAssets.first()) ?: return
-        if (UserConfigFiles.textKeyboardLayoutJson(defaultProfile)?.exists() == true) {
-            keyboardPrefs.textKeyboardLayoutProfile.setValue(defaultProfile)
+        // 「默认」没有自定义文件时使用程序内置键盘，不属于布局丢失。
+        if (current == UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE) return
+        // 仅当原先选中的非默认布局已丢失时，保留原有的回退逻辑。
+        if (UserConfigFiles.textKeyboardLayoutJson(current)?.exists() == true) return
+        val fallback = layoutProfileOf(layoutAssets.first()) ?: return
+        if (UserConfigFiles.textKeyboardLayoutJson(fallback)?.exists() == true) {
+            keyboardPrefs.textKeyboardLayoutProfile.setValue(fallback)
         }
     }
 

@@ -34,31 +34,38 @@ class LegacyThemeFilenameTest {
         val fixtures = File("src/main/assets/bundled/themes").takeIf { it.isDirectory }
             ?: File("app/src/main/assets/bundled/themes")
         val files = requireNotNull(fixtures.listFiles()).filter { it.extension == "json" }
-        val standaloneNames = files.map { file ->
+        val standaloneThemes = files.map { file ->
             val bytes = file.readBytes()
             File(root, file.name).writeBytes(bytes)
-            Json.decodeFromString(CustomThemeSerializer, bytes.decodeToString()).name
+            Json.decodeFromString(CustomThemeSerializer, bytes.decodeToString())
         }
         val bundles = requireNotNull(File(fixtures.parentFile, "skins").listFiles())
             .filter { it.extension == "tgskin" }
-        val bundledNames = bundles.flatMap { bundle ->
+        val bundledThemes = bundles.flatMap { bundle ->
             ZipFile(bundle).use { zip ->
                 listOf("theme/theme.json", "theme_dark/theme.json").mapNotNull { path ->
                     zip.getEntry(path)?.let { entry ->
                         zip.getInputStream(entry).bufferedReader().use {
-                            Json.decodeFromString(CustomThemeSerializer, it.readText()).name
+                            Json.decodeFromString(CustomThemeSerializer, it.readText())
                         }
                     }
                 }
             }
         }
-        val expected = (standaloneNames + bundledNames).toSet()
+        val definitions = standaloneThemes + bundledThemes
+        val expected = definitions.map { it.name }.toSet()
         ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
         val loaded = ThemeFilesManager.listThemes()
-        // 内置主题数量：新增或删除内置主题时同步更新，防止资源漏打包
-        assertEquals(14, expected.size)
+        // Count definitions, not cards: 普蓝 and 普蓝·深色 share one card.
+        assertEquals(15, definitions.size)
+        assertEquals(definitions.size, expected.size)
+        assertEquals(expected.size, loaded.size)
         assertEquals(expected, loaded.map { it.name }.toSet())
-        assertEquals(expected.map { "$it.json" }.toSet(), root.listFiles()!!.map { it.name }.toSet())
+        // Check every file, including nested artwork; a surface directory is not a theme alias.
+        val jsonFiles = expected.map { "$it.json" }.toSet()
+        val surfaces = definitions.flatMap { it.surfacePaths() }.toSet()
+        val installed = root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath }.toSet()
+        assertEquals(jsonFiles + surfaces, installed)
         assertEquals(expected, ThemeFilesManager.listThemes().map { it.name }.toSet())
     }
 

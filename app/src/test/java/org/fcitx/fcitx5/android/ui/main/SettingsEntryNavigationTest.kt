@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main
 
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
@@ -31,6 +32,8 @@ import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.testing.FcitxDaemonTestDelegate
 import org.fcitx.fcitx5.android.testing.FcitxDaemonTestShadow
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.editing.TextEditingStyle
 import org.fcitx.fcitx5.android.input.keyboard.StrokeGestureSensitivityLevel
 import org.fcitx.fcitx5.android.ui.main.modified.MyListPreferenceDialogFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
@@ -61,6 +64,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 
@@ -380,6 +384,55 @@ class SettingsEntryNavigationTest {
         val categories = current().preferenceScreen.entries().filterIsInstance<PreferenceGroup>()
         assertEquals(activity.getString(R.string.settings_home_category_rime_engine), categories.first().title)
         assertEquals(activity.getString(R.string.settings_home_category_daily), categories[1].title)
+    }
+
+    @Test fun layoutSelectorsOnlyOfferBuiltinAutoAndLocalEntriesWithoutOpeningAnEditor() = page { activity, current ->
+        val prefs = AppPrefs.getInstance()
+        val profile = "picker-only"
+        val file = requireNotNull(UserConfigFiles.textKeyboardLayoutJson(profile))
+        val original = """{"数字":[[{"type":"ReturnKey"}]],"editor":[[{"type":"ReturnKey"}]]}"""
+        file.parentFile!!.mkdirs()
+        file.writeText(original)
+        prefs.keyboard.textKeyboardLayoutProfile.setValue(profile)
+        prefs.keyboard.numericLayoutOverride.setValue("@wanxiang-number")
+        prefs.textEditing.style.setValue(TextEditingStyle.Default)
+        prefs.textEditing.layoutOverride.setValue("deleted")
+        fun check(pref: Preference, auto: Int, builtin: Int) {
+            pref.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val list = requireNotNull(dialog.listView)
+            assertEquals(0, list.checkedItemPosition)
+            assertEquals(listOf(activity.getString(auto), activity.getString(builtin), "editor", "数字"),
+                (0 until list.count).map { list.adapter.getItem(it).toString() })
+            assertFalse(dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.isShown == true)
+            list.performItemClick(list.getChildAt(1), 1, list.adapter.getItemId(1))
+            assertEquals(activity.getString(builtin), pref.summary.toString())
+            assertNull(shadowOf(activity).nextStartedActivity)
+            assertEquals(original, file.readText())
+        }
+        try {
+            current().preferenceScreen.find(activity.getString(R.string.settings_group_keyboard)).performClick()
+            val keyboard = current()
+            val numeric = requireNotNull(keyboard.findPreference<Preference>("tool_numeric_layout_override"))
+            assertEquals(activity.getString(R.string.numeric_layout_override_auto_summary, "数字"), numeric.summary.toString())
+            check(numeric, R.string.numeric_layout_override_auto, R.string.numeric_layout_override_builtin)
+            assertEquals("@builtin", prefs.keyboard.numericLayoutOverride.getValue())
+            assertTrue(keyboard.findNavController().popBackStack())
+            current().preferenceScreen.find(activity.getString(R.string.settings_group_convenience)).performClick()
+            current().preferenceScreen.find(activity.getString(R.string.text_editing)).performClick()
+            val panel = current()
+            assertNull(panel.findPreference<Preference>("text_editing_layout_editor"))
+            val regular = requireNotNull(panel.findPreference<Preference>(prefs.textEditing.layoutOverride.key))
+            assertTrue(regular.summary.toString().contains("editor"))
+            check(regular, R.string.text_editing_layout_override_auto, R.string.text_editing_layout_override_builtin)
+            prefs.textEditing.style.setValue(TextEditingStyle.FoxySwipe)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(regular.isEnabled)
+            assertEquals(activity.getString(R.string.text_editing_foxy_builtin_bar), regular.summary.toString())
+            assertEquals("@builtin", prefs.textEditing.layoutOverride.getValue())
+            assertEquals(original, file.readText())
+        } finally { file.delete() }
     }
 
     @Test fun keyboardSettingsPromoteLayoutToolsIntoTheParentPage() = page { activity, current ->

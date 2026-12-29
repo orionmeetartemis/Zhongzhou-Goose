@@ -1014,7 +1014,9 @@ class FontsetEditorActivity : SettingsUiActivity() {
             initialSizes = selectedFontSizes.toMap()
             initialFaces = selectedFaces.toList()
             initialFacesEnabled = facesEnabled
-            FontProviders.markNeedsRefresh()
+            if (FontSets.activeEffectiveSetName(this@FontsetEditorActivity) == editingSetName) {
+                FontProviders.markNeedsRefresh()
+            }
             toast(getString(R.string.fontset_saved_at))
             refreshFontSetCard()
             refreshActionBarSubtitle()
@@ -1166,7 +1168,10 @@ class FontsetEditorActivity : SettingsUiActivity() {
                             .onSuccess { renamed ->
                                 dialog.dismiss()
                                 editingSetName = renamed
-                                switchFontSet(renamed)
+                                // Renaming must not replace an unsaved draft with the on-disk config.
+                                fontsetFile = FontSets.configFile(this@FontsetEditorActivity, renamed)
+                                refreshActionBarSubtitle()
+                                refreshFontSetCard()
                                 toast(getString(R.string.fontset_renamed, FontSets.displaySetName(renamed)))
                             }
                             .onFailure { input.error = it.message ?: getString(R.string.fontset_operation_failed) }
@@ -1175,11 +1180,26 @@ class FontsetEditorActivity : SettingsUiActivity() {
             }
     }
 
+    private fun showFontSetInUse(reason: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("无法删除字体集")
+            .setMessage(reason)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     private fun confirmDeleteFontSet() {
         val deleting = editingSetName
+        FontSets.deletionBlockReason(deleting)?.let {
+            showFontSetInUse(it)
+            return
+        }
+        val message = if (deleting == FontSets.activeGlobalSetName(this)) {
+            "这是当前全局字体集。删除后，全局设置将切换为「默认」字体集。已导入的字体文件会保留。"
+        } else getString(R.string.fontset_delete_message)
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.fontset_delete_title, FontSets.displaySetName(deleting)))
-            .setMessage(R.string.fontset_delete_message)
+            .setMessage(message)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.fontset_delete) { _, _ ->
                 lifecycleScope.launch {
@@ -1189,7 +1209,11 @@ class FontsetEditorActivity : SettingsUiActivity() {
                             switchFontSet(target)
                             toast(R.string.fontset_deleted)
                         }
-                        .onFailure { toast(it.message ?: getString(R.string.fontset_operation_failed)) }
+                        .onFailure { error ->
+                            val reason = FontSets.deletionBlockReason(deleting)
+                            if (reason != null) showFontSetInUse(reason)
+                            else toast(error.message ?: getString(R.string.fontset_operation_failed))
+                        }
                 }
             }
             .show()
@@ -1219,10 +1243,7 @@ class FontsetEditorActivity : SettingsUiActivity() {
     }
 
     private fun refreshAvailableFonts() {
-        val profileDir = FontSets.themeProfileFile(this, editingSetName)?.parentFile
-        availableFonts = (fontsDir.listFiles().orEmpty().asList() + profileDir?.listFiles().orEmpty().asList())
-            .filter { it.isFile && FontSet.validFileName(it.name) }
-            .map { it.name }.distinct().sorted()
+        availableFonts = FontSets.availableFontFilesBlocking(this, editingSetName)
     }
 
     private fun manageFontFiles() {

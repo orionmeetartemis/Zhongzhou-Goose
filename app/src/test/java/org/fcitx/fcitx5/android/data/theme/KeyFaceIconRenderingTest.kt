@@ -4,9 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager.KeyFaceIconInfo
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
@@ -16,7 +13,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -164,11 +160,9 @@ class KeyFaceIconRenderingTest {
         }
     }
 
-    @Test fun watercolorPairMatchesBothIndependentlyRenderedLetterCellsPixelForPixel() {
-        val relative = "src/main/assets/bundled/icon_themes/水彩.json"
-        val file = listOf(File(relative), File("app/$relative")).first { it.isFile }
-        val icons = Json.parseToJsonElement(file.readText()).jsonObject.getValue("icons").jsonObject
-        withIcons(listOf(left, right).associateWith { icons.getValue(it).jsonPrimitive.content }) {
+    @Test fun legacyWatercolorPairMatchesBothIndependentlyRenderedLetterCellsPixelForPixel() {
+        val icons = legacyWatercolorIcons().icons
+        withIcons(listOf(left, right).associateWith { icons.getValue(it) }) {
             val combined = requireNotNull(pair(180, 64))
             assertEquals(128 to 64, combined.widthPx to combined.heightPx)
             val bitmap = combined.drawn()

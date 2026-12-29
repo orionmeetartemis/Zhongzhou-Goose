@@ -26,7 +26,6 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyRef
 import org.fcitx.fcitx5.android.input.keyboard.MacroAction
 import org.fcitx.fcitx5.android.input.keyboard.MacroStep
-import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
@@ -318,10 +317,7 @@ class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(Tex
                 bindFoxyActions(it)
             }
         } else {
-            val ime = TextKeyboard.ime
-            val bases = listOfNotNull(ime?.uniqueName, ime?.displayName, ime?.subMode?.name, "rime", "default")
-                .filter { it.isNotBlank() }.distinct()
-            val layout = TextEditingLayoutLoader.load(bases)
+            val layout = TextEditingLayoutLoader.load()
             if (layout != null) ConfiguredTextEditingUi(
                 context, theme, buttonRipple, buttonBorder, context.dp(buttonRadius.toFloat()),
                 layout, ::executeTextEditingAction

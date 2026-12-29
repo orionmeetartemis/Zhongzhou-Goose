@@ -125,7 +125,8 @@ internal object ThemeRenameTransaction {
 
             // The selection names and removal of the recovery record are one preferences commit.
             val editor = prefs.edit().remove(PENDING)
-            val previous = mutableMapOf<String, String>()
+            val previous = mutableMapOf<String, String?>()
+            names.forEach { (old, new) -> ThemeResource.move(prefs, editor, old, new, previous) }
             for (key in selectionKeys) {
                 val old = prefs.getString(key, null) ?: continue
                 val new = names[old] ?: continue

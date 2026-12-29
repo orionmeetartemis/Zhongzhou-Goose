@@ -3,16 +3,23 @@ package org.fcitx.fcitx5.android.ui.main.settings.assistant.layout
 
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.core.KeyCodec
+import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.input.editing.TextEditingLayoutLoader
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.keyboard.CandidateFilterMode
 import org.fcitx.fcitx5.android.input.editing.TextEditingLayoutResolver
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
+import org.fcitx.fcitx5.android.input.keyboard.normalizeSharedKeyLetters
 import org.fcitx.fcitx5.android.input.voice.js.JsAppButtonBinding
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDocument
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutObjects
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.LayoutKeyOperations
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
+
+/** Metadata belongs to the ordinary entry, including when the edited rows are split. */
+internal fun Map<String, CandidateFilterMode>.effectiveFilterMode(owner: String): CandidateFilterMode =
+    this[owner] ?: this[LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)] ?: CandidateFilterMode.PINYIN
 
 /** All mutations are on a detached copy. A failed operation never changes the editor. */
 internal object LayoutAssistantPatch {
@@ -21,11 +28,11 @@ internal object LayoutAssistantPatch {
     private val colors = setOf("backgroundColor", "textColor", "altTextColor", "activeBackgroundColor", "activeTextColor", "shadowColor")
     private val monetColors = colors.mapTo(mutableSetOf()) { it + "Monet" }
     private val actions = setOf("tap", "swipeUp", "swipeDown", "swipe", "longPress")
-    private val fields = setOf("type", "main", "alt", "displayText", "label", "subLabel", "modifier", "sym", "transparent", "weight", "rowHeightPercent", "splitAfter", "splitRowDisabled", "column", "columnSpan", "rowSpan", "swipeUpLabel", "swipeDownLabel", "swipeLabel", "altLabel", "longPressLabel", "iconSlot", "independentColor", "composeOverride") + colors + monetColors + actions
+    private val fields = setOf("type", "main", "alt", "displayText", "sharedLetters", "label", "subLabel", "modifier", "sym", "transparent", "weight", "rowHeightPercent", "splitAfter", "splitRowDisabled", "column", "columnSpan", "rowSpan", "swipeUpLabel", "swipeDownLabel", "swipeLabel", "altLabel", "longPressLabel", "iconSlot", "independentColor", "composeOverride") + colors + monetColors + actions
     private val boolFields = setOf("transparent", "splitAfter", "splitRowDisabled", "independentColor")
     private val gridFields = setOf("column", "columnSpan", "rowSpan")
     private val dualSwipe = setOf("MacroKey", "StickyModifierKey", "CapsKey", "LayoutSwitchKey", "SymbolKey", "ReturnKey", "BackspaceKey")
-    private val appIds = setOf("undo", "redo", "cursor_move", "floating_toggle", "split_keyboard", "clipboard", "voice_input", "theme_toggle", "random_theme", "language_switch", "theme", "icon_theme", "input_method_options", "switch_input_method", "rime_schema_menu", "reload_config", "virtual_keyboard", "one_handed_keyboard", "edit_text_keyboard_layout", "text_keyboard_layout_file_select", "text_keyboard_layout_profiles", "ai_assistant", "js_tools", "browse_user_data_dir", "settings_global_options", "settings_input_methods", "settings_candidates_window", "settings_clipboard", "settings_symbol", "settings_input_stats", "settings_js_plugins", "settings_scheme_updates", "settings_data_backup", "settings_advanced", "settings_developer", "settings_about", "settings_license", "edit_fontset", "more")
+    private val appIds = setOf("undo", "redo", "cursor_move", "floating_toggle", "split_keyboard", "key_alt_labels_toggle", "clipboard", "voice_input", "theme_toggle", "random_theme", "language_switch", "theme", "icon_theme", "input_method_options", "switch_input_method", "rime_schema_menu", "reload_config", "virtual_keyboard", "one_handed_keyboard", "edit_text_keyboard_layout", "text_keyboard_layout_file_select", "text_keyboard_layout_profiles", "ai_assistant", "js_tools", "browse_user_data_dir", "settings_global_options", "settings_input_methods", "settings_candidates_window", "settings_clipboard", "settings_symbol", "settings_input_stats", "settings_js_plugins", "settings_scheme_updates", "settings_data_backup", "settings_advanced", "settings_developer", "settings_about", "settings_license", "edit_fontset", "more")
     private const val MAX_AUX_KEYS = 64
     private const val DEFAULT_AUX_SIZE_PERCENT = 15f
     private val modifierNames = setOf("Ctrl_L", "Ctrl_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R", "Meta_L", "Meta_R", "Super_L", "Super_R", "Hyper_L", "Hyper_R", "Mode_switch", "ISO_Level3_Shift", "ISO_Level5_Shift")
@@ -38,6 +45,7 @@ internal object LayoutAssistantPatch {
         val editing = isTextEditingLayout || rows.flatten().any { key -> gridFields.any { it in key } }
         val heights = base.heights.toMutableMap()
         val landscape = base.landscapeHeights.toMutableMap()
+        val filterModes = base.filterModes.toMutableMap()
         val auxConfigs = base.auxConfigs.toMutableMap()
         val auxKeys = base.auxKeys.mapValues { (_, keys) -> keys.map { copyMap(it) }.toMutableList() }.toMutableMap()
         val touchedAux = mutableSetOf<String>()
@@ -148,6 +156,23 @@ internal object LayoutAssistantPatch {
                     else destination[owner] = integer(value, "value").also { require(it in 10..90) { "Height must be 10–90" } }
                     changes += "set_height: "+owner+" / "+string(op["orientation"], "orientation")+" = "+value
                 }
+                "set_candidate_filter_mode" -> {
+                    allowed("value")
+                    val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
+                    val value = op["value"]
+                    if (value == JsonNull) {
+                        // Remove the override. A literal null on disk would instead select pinyin.
+                        filterModes.remove(owner)
+                    } else {
+                        val name = string(value, "value")
+                        filterModes[owner] = CandidateFilterMode.entries.firstOrNull { it.value == name }
+                            ?: error("Candidate filter mode must be pinyin or stroke")
+                    }
+                    auxConfigs[owner]?.let { config ->
+                        auxConfigs[owner] = config.copy(filterMode = filterModes.effectiveFilterMode(owner))
+                    }
+                    changes += "set_candidate_filter_mode: $owner = $value"
+                }
                 "set_aux_bar" -> {
                     allowed("position", "sizePercent", "tabVisibleCount", "pinLastKey", "clear")
                     val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
@@ -162,7 +187,11 @@ internal object LayoutAssistantPatch {
                         require(op.containsKey("position") || op.containsKey("sizePercent") || op.containsKey("tabVisibleCount") || op.containsKey("pinLastKey")) { "set_aux_bar needs a field or clear" }
                         val current = auxConfigs[owner]
                         val position = if (op.containsKey("position")) auxPosition(op["position"]) else current?.position ?: AuxBarPosition.Top
-                        val sizePercent = if (op.containsKey("sizePercent")) auxSizePercent(op["sizePercent"], position) else current?.sizePercent ?: DEFAULT_AUX_SIZE_PERCENT
+                        val sizePercent = when {
+                            op.containsKey("sizePercent") -> auxSizePercent(op["sizePercent"], position)
+                            position == AuxBarPosition.AbovePreedit -> 0f
+                            else -> current?.sizePercent?.takeIf { it in 5f..95f } ?: DEFAULT_AUX_SIZE_PERCENT
+                        }
                         val tabVisibleCount = if (op.containsKey("tabVisibleCount")) auxTabVisibleCount(op["tabVisibleCount"]) else current?.tabVisibleCount ?: AuxBarConfig.DEFAULT_TAB_VISIBLE_COUNT
                         val pinLastKey = if (op.containsKey("pinLastKey")) boolean(op["pinLastKey"], "pinLastKey") else current?.pinLastKey ?: false
                         val next = AuxBarConfig(
@@ -170,10 +199,8 @@ internal object LayoutAssistantPatch {
                             sizePercent = sizePercent,
                             tabVisibleCount = tabVisibleCount,
                             pinLastKey = pinLastKey,
-                            filterMode = current?.filterMode ?: CandidateFilterMode.PINYIN,
-                            t9 = current?.t9?.immutableCopy(),
-                            codeChoiceFullWidthBottomRow = current?.codeChoiceFullWidthBottomRow,
-                            fixedSymbols = current?.fixedSymbols?.toList()
+                            filterMode = current?.filterMode ?: filterModes.effectiveFilterMode(owner),
+                            t9 = current?.t9?.immutableCopy()
                         )
                         require(!next.pinLastKey || next.position == AuxBarPosition.Left || next.position == AuxBarPosition.Right) { "T9 needs the auxiliary bar on the left or right" }
                         auxConfigs[owner] = next
@@ -201,7 +228,7 @@ internal object LayoutAssistantPatch {
                     val index = integer(op["index"], "index").also {
                         require(it in 0..keys.size) { "Auxiliary key index is outside the bar" }
                     }
-                    keys.add(index, newKey(op["key"], keys.getOrNull(index), base, entryKey, false, jsAppActionIds, menus))
+                    keys.add(index, newKey(op["key"], null, base, entryKey, false, jsAppActionIds, menus))
                     touchedAux += owner
                     changes += "insert_aux_key: "+owner+" — "+index
                 }
@@ -234,7 +261,7 @@ internal object LayoutAssistantPatch {
             require(parsed != null && parsed.rows.map { it.size } == rows.map { it.size }) { "Invalid text-editing keys or overlapping/out-of-bounds grid cells" }
         }
         require(toJson(auxKeys.filterKeys { it in touchedAux }).toString().length <= 256 * 1024) { "The auxiliary bar exceeds the context size limit" }
-        return Result(base.copy(entries = base.entries + (entryKey to rows), heights = heights, landscapeHeights = landscape, auxConfigs = auxConfigs, auxKeys = auxKeys), changes)
+        return Result(base.copy(entries = base.entries + (entryKey to rows), heights = heights, landscapeHeights = landscape, auxConfigs = auxConfigs, auxKeys = auxKeys, filterModes = filterModes), changes)
     }
 
     private fun newKey(value: JsonElement?, old: Map<String, Any?>?, base: LayoutDocument, entry: String, editing: Boolean, jsAppActionIds: Set<String>, menus: () -> LayoutMenuTargets): MutableMap<String, Any?> {
@@ -266,7 +293,24 @@ internal object LayoutAssistantPatch {
                 name == "rowHeightPercent" -> number(value, name, 1.0, 100.0)
                 name in colors -> require(LayoutJsonUtils.parseOptionalInt(toJson(value)) != null && (value !is Number || (value.toDouble().isFinite() && value.toDouble() == value.toLong().toDouble() && value.toLong() in Int.MIN_VALUE.toLong()..0xffffffffL))) { "Invalid color: "+name }
                 name in monetColors -> require(value is String && value.length <= 80) { "Invalid Monet color" }
-                name == "displayText" -> require(value is String || (value is Map<*, *> && value.all { it.key is String && it.value is String })) { "displayText must be text or schema/text pairs" }
+                name == "iconSlot" -> {
+                    // Custom theme slots remain legal. Only the reserved letter family is enumerated.
+                    require(value is String && (value == previous?.get(name) ||
+                        (value.isNotBlank() && value == value.trim() && value.length <= 16384 &&
+                            (!value.startsWith("keys.letter.", ignoreCase = true) ||
+                                value in IconTheme.LETTER_SLOTS || value in IconTheme.LOWERCASE_LETTER_SLOTS)))) {
+                        "Use keys.letter.a–z or keys.letter.lowercase.a–z for letter slots"
+                    }
+                }
+                name == "sharedLetters" -> require(type == "MacroKey" && value is List<*> &&
+                    normalizeSharedKeyLetters(value) != null) { "sharedLetters needs 1–4 distinct ASCII letters" }
+                name == "displayText" -> {
+                    val oldLabels = previous?.get(name) as? Map<*, *>
+                    require(value is String || (value is Map<*, *> && value.all { (label, text) ->
+                        label is String && text is String && (label.isEmpty() || label == "default" ||
+                            LayoutObjects.validName(label) || oldLabels?.get(label) == text)
+                    })) { "displayText must be text or schema/text pairs" }
+                }
                 name in actions -> {
                     // Only this original key and action field may retain an unknown legacy value.
                     val unchanged = previous != null && type == previous["type"] && previous.containsKey(name) && toJson(previous[name]) == toJson(value)
@@ -291,8 +335,17 @@ internal object LayoutAssistantPatch {
         }
         fun nonblank(name: String) = require((key[name] as? String)?.isNotBlank() == true) { name+" must not be empty" }
         when (type) {
-            "AlphabetKey" -> { nonblank("main"); nonblank("alt"); require((key["main"] as? String)?.length == 1 && (key["alt"] as? String)?.length == 1) { "AlphabetKey main/alt need one UTF-16 unit each" } }
-            "MacroKey" -> { nonblank("label"); require(key["tap"] != null) { "MacroKey requires tap" } }
+            "AlphabetKey" -> {
+                nonblank("main")
+                val alt = key["alt"]
+                require((key["main"] as String).length == 1 && (alt == null || alt is String && alt.length <= 1)) {
+                    "AlphabetKey needs one UTF-16 unit for main and at most one for alt"
+                }
+            }
+            "MacroKey" -> if (key["sharedLetters"] == null) {
+                nonblank("label")
+                require(key["tap"] != null) { "MacroKey requires tap or sharedLetters" }
+            }
             "StickyModifierKey" -> require(key["modifier"] in setOf("ctrl", "shift", "alt")) { "Invalid sticky modifier" }
             "LayoutSwitchKey", "SymbolKey", "NumPadKey" -> nonblank("label")
         }
@@ -304,29 +357,16 @@ internal object LayoutAssistantPatch {
     }
 
     private fun resolvesLayerTarget(target: String, baseName: String, base: LayoutDocument): Boolean {
+        val parsed = LayoutJsonUtils.parseEntryKey(target) ?: return false
         val normalized = target.trim()
-        if (normalized.isEmpty()) return false
+        val bareLayer = LayoutJsonUtils.isLayerSubModeLabel(target)
+        val validBase = parsed.layoutName == "default" || LayoutObjects.validName(parsed.layoutName)
+        val validChild = parsed.subLayout?.let {
+            LayoutObjects.validName(if (bareLayer) it else LayoutJsonUtils.childNameFromLayerLabel(it))
+        } ?: true
+        if (target != normalized || parsed.isSplit || !(bareLayer || validBase) || !validChild) return false
 
-        if (normalized.contains(':')) {
-            val subMode = normalized.substringAfter(':')
-            if (subMode.isNotEmpty()) {
-                if ("$baseName:$subMode" in base.entries) return true
-                val layerSubMode = if (LayoutJsonUtils.isLayerSubModeLabel(subMode)) {
-                    subMode
-                } else {
-                    LayoutJsonUtils.toLayerSubModeLabel(subMode)
-                }
-                if ("$baseName:$layerSubMode" in base.entries) return true
-            }
-        }
-
-        if (normalized in base.entries) return true
-        val layerSubMode = if (LayoutJsonUtils.isLayerSubModeLabel(normalized)) {
-            normalized
-        } else {
-            LayoutJsonUtils.toLayerSubModeLabel(normalized)
-        }
-        return "$baseName:$layerSubMode" in base.entries
+        return LayoutJsonUtils.resolveLayerTarget(normalized, baseName, base.entries::containsKey) != null
     }
 
     private fun validateAction(value: Any?, base: LayoutDocument, entry: String, editing: Boolean, jsAppActionIds: Set<String>, menus: () -> LayoutMenuTargets) {
@@ -363,7 +403,10 @@ internal object LayoutAssistantPatch {
                     require(mode != "osl" || target.isNotBlank()) { "Layer target required" }
                     if (mode != "back" && target.isNotEmpty()) {
                         val baseName = LayoutJsonUtils.baseLayoutNameFromEntryKey(entry)
-                        require("__variant__" !in target && (resolvesLayerTarget(target, baseName, base) || (mode == "to" && target in setOf("Symbol", "Emoji", "Kaomoji")))) { "Layer target does not exist in this profile" }
+                        val panels = setOf("Symbol", "Emoji", "Kaomoji")
+                        require(if (target in panels) mode == "to" else resolvesLayerTarget(target, baseName, base)) {
+                            "Layer target does not exist in this profile"
+                        }
                     }
                 }
                 else -> error("Unknown macro step: "+type)
@@ -397,8 +440,10 @@ internal object LayoutAssistantPatch {
         when {
             ref.containsKey("fcitx") -> {
                 val name = ref["fcitx"] as? String ?: error("fcitx must be text")
-                require(name.length in 1..64 && KeyCodec.parse(name).sym != 0) { "Unknown Fcitx key name" }
+                // BaseKeyboard's shortcut grammar accepts Ctrl_L/Ctrl_R, whereas the X11
+                // catalogue uses Control_L/Control_R. Validate these by their runtime role.
                 if (modifier) require(name in modifierNames) { "Not a shortcut modifier" }
+                else require(name.length in 1..64 && KeyCodec.parse(name).sym != 0) { "Unknown Fcitx key name" }
             }
             ref.containsKey("android") -> {
                 val code = ref["android"] as? Number ?: error("android must be an integer")

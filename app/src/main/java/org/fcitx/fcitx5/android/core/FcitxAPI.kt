@@ -64,8 +64,7 @@ interface FcitxAPI : FcitxImmediateState {
     val schemeConfigurationRevision: kotlinx.coroutines.flow.StateFlow<Long>? get() = null
 
     /**
-     * Whether the active engine is the built-in librime-evo. External engine variants use the
-     * generic Rime assistant knowledge instead of the EVO-specific skill.
+     * Whether the configured engine uses EVO, including an authenticated external variant.
      */
     val engineUsesBuiltinEvo: Boolean get() = false
 

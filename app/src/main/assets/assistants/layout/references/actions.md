@@ -40,7 +40,7 @@ shortcut 的 Fcitx 修饰名：Ctrl_L/R、Alt_L/R、Shift_L/R、Meta_L/R、Super
 
 | 键型 | 自定义 tap | swipeUp/Down | 自定义长按宏 | 备注 |
 | --- | --- | --- | --- | --- |
-| MacroKey | 必须 | 支持 | 支持 | 标签分别配置；长按宏候选可与 popup 共存 |
+| MacroKey | 普通宏必须；有效 sharedLetters 共键可省略 | 支持 | 支持 | 标签分别配置；长按宏候选可与 popup 共存 |
 | StickyModifierKey | 不支持 | 支持 | 支持 | 内置点击负责锁存修饰 |
 | CapsKey/LayoutSwitchKey/SymbolKey/ReturnKey/BackspaceKey | 不支持 | 支持 | 不替换预设长按 | 要全自定义点击/长按，改 MacroKey 并明确保留原动作 |
 | SpaceKey | 不支持 | 不走这套双槽 | 不替换预设 | 专用旧 swipe，受空格光标滑动设置影响 |
@@ -71,7 +71,7 @@ TO 的 Symbol、Emoji、Kaomoji 是内置选择窗口特殊目标，OSL 不走�
 
 ## App 动作 ID
 
-常用精确 ID：undo、redo、cursor_move、floating_toggle、split_keyboard、clipboard、voice_input、theme_toggle、random_theme、language_switch、theme、icon_theme、input_method_options、switch_input_method、rime_schema_menu、reload_config、virtual_keyboard、one_handed_keyboard、edit_text_keyboard_layout、text_keyboard_layout_file_select、text_keyboard_layout_profiles、ai_assistant、js_tools。
+常用精确 ID：undo、redo、cursor_move、floating_toggle、split_keyboard、key_alt_labels_toggle（切换「显示按键副标签」）、clipboard、voice_input、theme_toggle、random_theme、language_switch、theme、icon_theme、input_method_options、switch_input_method、rime_schema_menu、reload_config、virtual_keyboard、one_handed_keyboard、edit_text_keyboard_layout、text_keyboard_layout_file_select、text_keyboard_layout_profiles、ai_assistant、js_tools。
 
 设置入口：browse_user_data_dir、settings_global_options、settings_input_methods、settings_candidates_window、settings_clipboard、settings_symbol、settings_input_stats、settings_js_plugins、settings_scheme_updates、settings_data_backup、settings_advanced、settings_developer、settings_about、settings_license、edit_fontset。more 是历史兼容 ID，不能据此推导新的任意命令。动态 JS App 动作必须从当前编辑器/插件读取稳定 pluginId/appId，编码为 `js_app:js:<pluginId>/<appId>`，不编造下标或把显示名称当 ID。只使用当前上下文明确列出的 App 动作；纯语音来源不自动等同于 App 动作，插件/App 缺失时不回退到另一个工具。插件来源或源码改变后重新取上下文和确认，旧提案不能据旧 ID 或旧授权继续应用；是否可用和网络/模型授权以手机为准。([P9](<sources.md#p9>))
 

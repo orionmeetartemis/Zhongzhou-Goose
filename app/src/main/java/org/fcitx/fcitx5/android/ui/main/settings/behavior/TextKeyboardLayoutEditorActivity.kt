@@ -42,6 +42,9 @@ import org.fcitx.fcitx5.android.ui.main.settings.assistant.AssistantPanel
 import org.fcitx.fcitx5.android.ui.main.settings.assistant.layout.LayoutAssistantState
 import org.fcitx.fcitx5.android.ui.main.settings.assistant.layout.LayoutAssistantWorkspace
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDocument
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutPurposeTemplates
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutClipboard
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutObjects
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutEditTarget
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutEditorHistoryModel
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.copyKeyData
@@ -87,6 +90,7 @@ import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.ConfigProvider
 import org.fcitx.fcitx5.android.input.config.SchemaKeyboardBindings
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.config.UserJsonConfigStore
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarT9Config
@@ -456,13 +460,19 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 )
             },
             layoutAuxBarConfigProvider = { key ->
-                document.auxConfigs[LayoutJsonUtils.auxBarOwnerKey(key)]
-                    ?: document.auxConfigs[LayoutJsonUtils.baseLayoutNameFromEntryKey(key)]
+                val owner = LayoutJsonUtils.auxBarOwnerKey(key)
+                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(key)
+                val config = if (owner in document.auxConfigs) document.auxConfigs[owner] else document.auxConfigs[base]
+                config?.copy(filterMode = document.filterModes[owner] ?: document.filterModes[base] ?: config.filterMode)
             },
             layoutAuxBarKeysProvider = { key ->
-                document.auxKeys[LayoutJsonUtils.auxBarOwnerKey(key)].orEmpty().ifEmpty {
-                    document.auxKeys[LayoutJsonUtils.baseLayoutNameFromEntryKey(key)].orEmpty()
-                }
+                val owner = LayoutJsonUtils.auxBarOwnerKey(key)
+                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(key)
+                document.auxKeys[if (owner in document.auxConfigs || owner in document.auxKeys) owner else base].orEmpty()
+            },
+            candidateFilterProvider = { key ->
+                (document.filterModes[LayoutJsonUtils.auxBarOwnerKey(key)]
+                    ?: document.filterModes[LayoutJsonUtils.baseLayoutNameFromEntryKey(key)])?.value
             },
             subModeNameToIdProvider = { subModeManager.nameToIdMap },
             forcedVariantProvider = { if (source.target.split) LayoutVariant.Split else LayoutVariant.Docked },
@@ -854,14 +864,17 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 )
             },
             layoutAuxBarConfigProvider = { layoutKey ->
-                dataManager.getLayoutAuxBarConfig(layoutKey)
-                    ?: dataManager.getLayoutAuxBarConfig(LayoutJsonUtils.baseLayoutNameFromEntryKey(layoutKey))
+                val owner = LayoutJsonUtils.auxBarOwnerKey(layoutKey)
+                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
+                dataManager.getLayoutAuxBarConfig(if (owner in dataManager.layoutAuxBarConfigs) owner else base)
             },
             layoutAuxBarKeysProvider = { layoutKey ->
-                val baseKey = LayoutJsonUtils.baseLayoutNameFromEntryKey(layoutKey)
-                dataManager.getLayoutAuxBarKeys(layoutKey)
-                    .ifEmpty { dataManager.getLayoutAuxBarKeys(baseKey) }
+                val owner = LayoutJsonUtils.auxBarOwnerKey(layoutKey)
+                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
+                dataManager.getLayoutAuxBarKeys(if (owner in dataManager.layoutAuxBarConfigs ||
+                    owner in dataManager.layoutAuxBarKeys) owner else base)
             },
+            candidateFilterProvider = { dataManager.getLayoutCandidateFilterMode(it).value },
             subModeNameToIdProvider = {
                 subModeManager.nameToIdMap
             },
@@ -1198,7 +1211,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
 
         // 初始化子模式管理器（必须在 loadState 之前）
-        subModeManager = SubModeManager(fcitxConnection, allImesFromJson, dataManager.entries)
+        subModeManager = SubModeManager(fcitxConnection, allImesFromJson, dataManager.entries, dataManager::ownerKeys)
         // A resumed editor owns its original file even if the active keyboard profile changed.
         currentLayoutProfile = savedInstanceState?.getString(STATE_LAYOUT_PROFILE)
             ?.let(UserConfigFiles::normalizeTextKeyboardLayoutProfile)
@@ -1221,6 +1234,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         // loadState() reads the layout file on IO, so the rest of setup runs after it.
         lifecycleScope.launch {
             loadState()
+            if (isFinishing) return@launch
             // Restore an unsaved edit across a configuration change. loadState() has already
             // read the file, so the draft (if any) simply replaces the in-memory entries.
             savedInstanceState?.let { restoreDraftState(it) }
@@ -1252,7 +1266,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             run { val layoutName = currentLayout ?: return@run; previewManager.updatePreview(layoutName, resolvePreviewLabel(), fcitxConnection) }
             workspace.restoreScrollPositions(pendingWorkspaceScroll)
             pendingWorkspaceScroll = null
-            maybePromptSwitchToFcitxIme()
+            if (pendingManagerAction != ACTION_CHOOSE_TEMPLATE) maybePromptSwitchToFcitxIme()
 
             // Show toast to indicate current editing layout
             // Only show submode-specific message if there's actually a dedicated submode layout
@@ -1274,6 +1288,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             pendingManagerAction = null
             intent.removeExtra(EXTRA_MANAGER_ACTION)
             when (action) {
+                ACTION_CHOOSE_TEMPLATE -> showTemplateChooser()
                 ACTION_CREATE_PROFILE -> openCreateLayoutFileDialog()
                 ACTION_RENAME_PROFILE -> openRenameLayoutFileDialog()
                 ACTION_DELETE_PROFILE -> confirmDeleteCurrentLayoutFile()
@@ -1641,7 +1656,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         // 使用 dataManager 加载数据（IO 线程）
         dataManager.loadFromFileAsync(file)
 
-        val initialEntry = intent.getStringExtra(EXTRA_INITIAL_LAYOUT)
+        val requested = intent.getStringExtra(EXTRA_INITIAL_LAYOUT)
+        val initialEntry = requested
             ?.takeIf { entries.containsKey(it) }
             ?.let(LayoutJsonUtils::parseEntryKey)
         if (initialEntry != null) currentLayout = initialEntry.layoutName
@@ -1653,7 +1669,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
         // 查找与当前 IME 匹配的布局
         if (currentLayout == null && currentImeUniqueName != null) {
-            val matchingLayoutKey = entries.keys.find { key ->
+            val matchingLayoutKey = dataManager.layoutNames().find { key ->
                 key == currentImeUniqueName ||
                 key == currentIme.displayName ||
                 (!key.contains(':') && allImesFromJson.any { ime ->
@@ -1665,9 +1681,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         }
 
         // 默认选择第一个布局
-        if (currentLayout == null) {
-            currentLayout = entries.keys.firstOrNull { !it.contains(':') }
-        }
+        if (currentLayout == null) currentLayout = dataManager.layoutNames().firstOrNull()
 
         // 设置 previewSubModeLabel
         val layoutLabels = subModeManager.extractSubModeLabelsFromLayout(currentLayout.orEmpty())
@@ -1917,6 +1931,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         if (!finishInlineEdit()) return
         clearKeySelection()
         PopupMenu(this, addLayoutButton).apply {
+            menu.add(R.string.layout_template_new).setOnMenuItemClickListener {
+                showTemplateChooser(); true
+            }
             menu.add(R.string.layout_editor_new_layout).setOnMenuItemClickListener {
                 openGlobalLayoutNameInput(); true
             }
@@ -1927,6 +1944,27 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 isEnabled = previewSubModeLabel != null && currentLayout?.let { resolveExistingSubModeKey(it) == null } == true
                 setOnMenuItemClickListener { addSubModeForCurrentSelection(); true }
             }
+            menu.add("重命名当前布局").apply {
+                isEnabled = currentLayout != null
+                setOnMenuItemClickListener { currentLayout?.let(::renameParent); true }
+            }
+            val selected = selectedOwner()
+            menu.add("创建副本…").apply {
+                isEnabled = selected != null
+                setOnMenuItemClickListener { copyOwner(duplicate = true); true }
+            }
+            menu.add("复制当前布局或子布局").apply {
+                isEnabled = selected != null
+                setOnMenuItemClickListener { copyOwner(duplicate = false); true }
+            }
+            menu.add("粘贴布局到…").apply {
+                isEnabled = historyModel.clipboard != null
+                setOnMenuItemClickListener { historyModel.clipboard?.let { promptPaste(it, false) }; true }
+            }
+            menu.add(R.string.layout_editor_submode_rename).apply {
+                isEnabled = selected?.contains(':') == true
+                setOnMenuItemClickListener { openRenameSubModeDialog(); true }
+            }
             menu.add(R.string.layout_editor_split_copy).apply {
                 isEnabled = currentLayout?.let { !dataManager.hasSplitLayout(it, currentSubLayoutLabel()) } == true
                 setOnMenuItemClickListener { onSplitCheckBoxToggled(true); true }
@@ -1934,20 +1972,78 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         }.show()
     }
 
+    /** Merely entering the manager or opening a missing entry never populates a draft. */
+    private fun showTemplateChooser() {
+        if (!stateLoaded || saving || !finishInlineEdit()) return
+        val file = layoutFile
+        if (file == null || dataManager.lastLoadWarning != null) {
+            showToast(getString(R.string.layout_template_failed))
+            return
+        }
+        val profile = currentLayoutProfile
+        val existing = dataManager.layoutNames()
+        val options = LayoutPurposeTemplates.purposes.entries.toList()
+        val labels = options.map { (name, label) ->
+            if (name in existing) getString(R.string.layout_template_exists, getString(label))
+            else getString(label)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.layout_template_title, displayProfile(profile)))
+            .setItems(labels.toTypedArray()) { _, which ->
+                val target = options[which].key
+                if (target in existing) {
+                    showToast(getString(R.string.text_keyboard_layout_layout_name_exists))
+                    return@setItems
+                }
+                lifecycleScope.launch {
+                    val rows = try {
+                        withContext(Dispatchers.IO) {
+                            // The tolerant editor reader can skip a malformed owner. A name
+                            // present on disk is still taken, even if it produced no rows.
+                            if (file.exists()) {
+                                val root = requireNotNull(UserJsonConfigStore.readJson<JsonObject>(
+                                    file, stripLineComments = true
+                                )).value
+                                require(target !in root)
+                            } else require(profile == UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE)
+                            LayoutPurposeTemplates.rows(applicationContext, target).also { draft ->
+                                require(draft.isNotEmpty() && draft.none { it.isEmpty() })
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        showToast(getString(R.string.layout_template_failed))
+                        return@launch
+                    }
+                    if (!stateLoaded || saving || isFinishing || layoutFile != file || currentLayoutProfile != profile ||
+                        dataManager.lastLoadWarning != null || !finishInlineEdit()) return@launch
+                    editHistory.record(LayoutDocument.capture(dataManager), editTarget())
+                    if (!LayoutPurposeTemplates.prepare(dataManager, target, rows)) {
+                        showToast(getString(R.string.text_keyboard_layout_layout_name_exists))
+                        return@launch
+                    }
+                    clearKeySelection()
+                    editingSplit = false
+                    previewManager.clear()
+                    selectNewLayout(target)
+                    showToast(getString(R.string.layout_template_created, target, displayProfile(profile)))
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun openGlobalLayoutNameInput() {
         if (!stateLoaded) return
         val currentEditingLayoutKey = currentEditingLayoutKey()
-        val copySourceOptions = entries.keys.sorted().toMutableList()
+        val copySourceOptions = entries.keys.sorted()
         val copySourceLabels = copySourceOptions.map {
             if (it == TEXT_EDITOR_LAYOUT_NAME) {
                 getString(R.string.text_keyboard_layout_copy_source_text_editor)
             } else {
                 it
             }
-        }.toMutableList()
-        if (TEXT_EDITOR_LAYOUT_NAME !in copySourceOptions) {
-            copySourceOptions += TEXT_EDITOR_LAYOUT_NAME
-            copySourceLabels += getString(R.string.text_keyboard_layout_copy_source_text_editor)
         }
         val intent = Intent(this, LayoutNameInputActivity::class.java).apply {
             putExtra(LayoutNameInputActivity.EXTRA_TITLE, getString(R.string.text_keyboard_layout_add_layout))
@@ -1961,46 +2057,13 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         layoutNameInputLauncher.launch(intent)
     }
 
-    private fun defaultTextEditorRows(): MutableList<MutableList<MutableMap<String, Any?>>> {
-        val weight = 1f / 6f
-        fun editKey(label: String, action: String): MutableMap<String, Any?> = mutableMapOf(
-            "type" to "MacroKey",
-            "label" to label,
-            "displayText" to label,
-            "weight" to weight,
-            "tap" to mapOf(
-                "macro" to listOf(
-                    mapOf("type" to "edit", "action" to action)
-                )
-            )
-        )
-        return mutableListOf(
-            mutableListOf(
-                mutableMapOf(
-                    "type" to "LayoutSwitchKey",
-                    "label" to "ABC",
-                    "subLabel" to "",
-                    "weight" to weight
-                ),
-                editKey("All", "selectAll"),
-                editKey("Cut", "cut"),
-                editKey("Copy", "copy"),
-                editKey("Paste", "paste"),
-                mutableMapOf(
-                    "type" to "BackspaceKey",
-                    "weight" to weight
-                )
-            )
-        )
-    }
-
     private fun createGlobalSharedLayout(rawName: String, copySourceKey: String? = null) {
         val newName = rawName.trim()
         if (newName.isEmpty()) {
             showToast(getString(R.string.text_keyboard_layout_name_empty))
             return
         }
-        if (newName.contains(":")) {
+        if (!LayoutObjects.validName(newName)) {
             showToast(getString(R.string.text_keyboard_layout_global_layout_name_invalid))
             return
         }
@@ -2011,30 +2074,27 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             showToast(getString(R.string.text_keyboard_layout_global_layout_name_invalid))
             return
         }
-        if (entries.containsKey(newName)) {
+        if (newName in dataManager.layoutNames()) {
             showToast(getString(R.string.text_keyboard_layout_layout_name_exists))
             return
         }
 
-        val sourceRows = if (
-            copySourceKey == TEXT_EDITOR_LAYOUT_NAME && !entries.containsKey(TEXT_EDITOR_LAYOUT_NAME)
-        ) {
-            defaultTextEditorRows()
-        } else {
-            copySourceKey
-                ?.takeIf { it.isNotBlank() }
-                ?.let { entries[it] }
-                ?: currentRowsRef.takeIf { it.isNotEmpty() }
-                ?: currentEditingLayoutKey()?.let { entries[it] }
-                ?: mutableListOf()
-        }
+        val sourceRows = copySourceKey
+            ?.takeIf { it.isNotBlank() }
+            ?.let { entries[it] }
+            ?: currentRowsRef.takeIf { it.isNotEmpty() }
+            ?: currentEditingLayoutKey()?.let { entries[it] }
+            ?: mutableListOf()
 
-        entries[newName] = sourceRows.map { row ->
-            row.map { key -> key.toMutableMap() }.toMutableList()
-        }.toMutableList()
+        entries[newName] = dataManager.copyLayout(sourceRows)
         (copySourceKey?.takeIf { entries.containsKey(it) } ?: currentEditingLayoutKey())
-            ?.let { dataManager.copyLayoutCandidateFilterMode(it, newName) }
+            ?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
 
+        selectNewLayout(newName)
+        showToast(getString(R.string.text_keyboard_layout_editing_default, newName))
+    }
+
+    private fun selectNewLayout(newName: String) {
         currentLayout = newName
         previewSubModeLabel = null
         lastEditingTarget = "$newName:default"
@@ -2043,7 +2103,6 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         buildRows()
         run { val layoutName = currentLayout ?: return@run; previewManager.updatePreview(layoutName, resolvePreviewLabel(), fcitxConnection) }
         updateSaveButtonState()
-        showToast(getString(R.string.text_keyboard_layout_editing_default, newName))
     }
 
     private fun bindSubModeSpinner(labels: List<String>) {
@@ -2133,6 +2192,246 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         }
     }
 
+    private fun selectedOwner(): String? {
+        val base = currentLayout ?: return null
+        val label = currentSubLayoutLabel() ?: return base
+        val key = "$base:$label"
+        return key.takeIf { it in dataManager.ownerKeys() }
+    }
+
+    private fun referenceNotice(owner: String): String {
+        val affected = LayoutObjects.referring(LayoutDocument.capture(dataManager), owner)
+        val parent = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
+        val child = LayoutJsonUtils.parseEntryKey(owner)?.subLayout
+        val schemas = subModeManager.enabledSchemas.filter { (name, id) ->
+            val profile = SchemaKeyboardBindings.profile(id) ?: AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile.getValue()
+            profile == currentLayoutProfile && (child == null && subModeManager.isCurrentLayoutRime(parent) || child == name || child == id)
+        }
+        return buildString {
+            if (affected.isNotEmpty()) append("\n引用此布局：${affected.joinToString()}")
+            if (schemas.isNotEmpty()) append("\n涉及方案：${schemas.joinToString { "${it.first} (${it.second})" }}")
+        }
+    }
+
+    private fun copyOwner(duplicate: Boolean) {
+        val selected = selectedOwner() ?: return
+        val clip = try {
+            LayoutClipboard.capture(displayProfile(currentLayoutProfile), LayoutDocument.capture(dataManager), selected)
+        } catch (error: IllegalArgumentException) {
+            showToast(error.message.orEmpty()); return
+        }
+        if (duplicate) promptPaste(clip, true) else {
+            historyModel.clipboard = clip
+            showToast("已复制：${clip.profile} › ${clip.root}")
+        }
+    }
+
+    private fun renameParent(old: String) {
+        val field = EditText(this).apply { setSingleLine(true); setText(old); selectAll() }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle("重命名布局：$old").setView(field)
+            .setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = field.text.toString().trim()
+                if (applyStructure(field, name, currentSubLayoutLabel()) { d -> LayoutObjects.rename(d, old, name) })
+                    dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun promptPaste(clip: LayoutClipboard, duplicate: Boolean) {
+        if (duplicate) {
+            promptPasteAt(clip, currentLayout ?: return, true)
+            return
+        }
+        val parents = dataManager.layoutNames().filterNot { it == TEXT_EDITOR_LAYOUT_NAME }
+            .sortedBy { it != currentLayout }
+        val targets = buildList<String?> {
+            if (!clip.child) add(null)
+            addAll(parents)
+        }
+        if (targets.isEmpty()) {
+            showToast("当前文件中没有可用的父布局")
+            return
+        }
+        val options = targets.map { parent ->
+            when {
+                parent == null -> "文件顶层（完整布局）"
+                parent == currentLayout -> "$parent › 新子布局（当前）"
+                else -> "$parent › 新子布局"
+            }
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("粘贴到：${displayProfile(currentLayoutProfile)}")
+            .setItems(options.toTypedArray()) { _, index ->
+                val parent = targets[index]
+                try {
+                    if (parent == null) promptPasteAt(clip, "", false)
+                    else promptPasteAt(clip.forChild(), parent, false)
+                } catch (error: IllegalArgumentException) {
+                    showToast(error.message.orEmpty())
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun promptPasteAt(clip: LayoutClipboard, parent: String, duplicate: Boolean) {
+        val schemeChild = clip.child && !LayoutJsonUtils.isLayerSubModeLabel(clip.label(clip.name).orEmpty())
+        val pendingSchema = currentSubLayoutLabel()?.takeIf {
+            schemeChild && parent == currentLayout && LayoutObjects.validName(it) &&
+                "$parent:$it" !in dataManager.ownerKeys()
+        }
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            hint = if (schemeChild) "子布局名称或方案 ID" else "布局名称"
+            setText(if (duplicate) "${clip.name} 副本" else pendingSchema ?: clip.name)
+            selectAll()
+        }
+        val details = clip.describe(parent)
+        val dest = displayProfile(currentLayoutProfile) + if (clip.child) " › $parent" else " › 顶层"
+        val title = when {
+            duplicate -> "创建副本"
+            clip.child -> "粘贴为子布局"
+            else -> "粘贴布局"
+        }
+        val builder = MaterialAlertDialogBuilder(this).setTitle(title)
+            .setMessage("来源：${clip.profile} › ${clip.root}\n目标：$dest" + if (details.isEmpty()) "" else "\n$details")
+            .setView(layoutNameInput(field, schemeChild)).setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(if (details.isEmpty()) "确定" else "一并复制", null)
+        if (details.isNotEmpty()) builder.setNeutralButton("关联已有项", null)
+        val dialog = builder.create()
+        fun paste(link: Boolean) {
+            val name = field.text.toString().trim()
+            if (applyStructure(field, if (clip.child) parent else name, clip.label(name)) { d ->
+                    clip.paste(d, parent, name, link)
+                }) dialog.dismiss()
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { paste(false) }
+            if (details.isNotEmpty()) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { paste(true) }
+        }
+        dialog.show()
+    }
+
+    private fun applyStructure(
+        input: EditText, base: String, label: String?, operation: (LayoutDocument) -> LayoutDocument,
+    ): Boolean {
+        if (!stateLoaded || saving || !finishInlineEdit()) return false
+        val before = LayoutDocument.capture(dataManager)
+        val next = try {
+            operation(before).also { result ->
+                val names = LayoutObjects.owners(result).map(LayoutJsonUtils::baseLayoutNameFromEntryKey).toSet()
+                require(allImesFromJson.none { it.uniqueName != it.displayName &&
+                    it.uniqueName in names && it.displayName in names && base in listOf(it.displayName, it.uniqueName) }) {
+                    "同一输入法已存在名称或 ID 对应的布局"
+                }
+                val probe = LayoutDataManager(this)
+                result.restore(probe)
+                val errors = probe.validateEntries() - dataManager.validateEntries().toSet()
+                require(errors.isEmpty()) { errors.first() }
+            }
+        } catch (error: IllegalArgumentException) {
+            input.error = error.message; return false
+        }
+        if (before == next) return true
+        editHistory.record(before, editTarget())
+        next.restore(dataManager)
+        clearKeySelection()
+        currentLayout = base
+        previewSubModeLabel = label
+        lastEditingTarget = editingTargetFor(base, label)
+        normalizeEditingSplit()
+        previewManager.clear()
+        buildSpinner()
+        buildSubModeSpinner()
+        buildRows()
+        updateSaveButtonState()
+        historyModel.pendingStructuralEdit = editHistory.current?.document
+        previewManager.updatePreview(base, resolvePreviewLabel(), fcitxConnection)
+        return true
+    }
+
+    private fun layoutNameInput(input: EditText, showSchemas: Boolean): LinearLayout {
+        val chooser = TextView(this).apply {
+            text = getString(R.string.layout_editor_submode_choose_schema)
+            isClickable = true
+            setPadding(0, dp(12), 0, 0)
+            setTextColor(settingsColor(androidx.appcompat.R.attr.colorPrimary))
+            setOnClickListener {
+                val schemas = subModeManager.enabledSchemas
+                    .filter { it.first.isNotBlank() && it.second.isNotBlank() }
+                    .sortedBy { it.first.lowercase() }
+                if (schemas.isEmpty()) {
+                    showToast(getString(R.string.layout_editor_submode_no_schemas))
+                    return@setOnClickListener
+                }
+                MaterialAlertDialogBuilder(this@TextKeyboardLayoutEditorActivity)
+                    .setTitle(R.string.layout_editor_submode_choose_title)
+                    .setItems(schemas.map { "${it.first}  (${it.second})" }.toTypedArray()) { _, which ->
+                        val schema = schemas[which]
+                        input.setText(schema.second)
+                        input.setSelection(schema.second.length)
+                        MaterialAlertDialogBuilder(this@TextKeyboardLayoutEditorActivity)
+                            .setTitle("使用方案 ID 还是名称？")
+                            .setItems(arrayOf("ID：${schema.second}", "名称：${schema.first}")) { _, choice ->
+                                input.setText(if (choice == 0) schema.second else schema.first)
+                                input.setSelection(input.text.length)
+                            }.show()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(input, LinearLayout.LayoutParams(matchParent, wrapContent))
+            if (showSchemas) addView(chooser, LinearLayout.LayoutParams(matchParent, wrapContent))
+        }
+    }
+
+    private fun openRenameSubModeDialog() {
+        val layoutName = currentLayout ?: return
+        val oldLabel = currentSubLayoutLabel() ?: return
+        val isLayer = LayoutJsonUtils.isLayerSubModeLabel(oldLabel)
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            setText(LayoutJsonUtils.childNameFromLayerLabel(oldLabel))
+            setSelection(text?.length ?: 0)
+            hint = getString(R.string.layout_editor_submode_rename_label)
+        }
+        val container = layoutNameInput(input, !isLayer)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.layout_editor_submode_rename_title)
+            .setView(container)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val newLabel = input.text?.toString()?.trim().orEmpty()
+                val reason = when {
+                    newLabel.isEmpty() -> getString(R.string.layout_editor_submode_rename_empty)
+                    newLabel == "default" || ':' in newLabel || LayoutJsonUtils.isReservedSubModeLabel(newLabel) ->
+                        getString(R.string.layout_editor_submode_rename_invalid)
+                    else -> null
+                }
+                if (reason != null) {
+                    input.error = reason
+                    return@setOnClickListener
+                }
+                if (!applyStructure(input, layoutName, LayoutObjects.childLabel(oldLabel, newLabel)) { document ->
+                        LayoutObjects.rename(document, "$layoutName:$oldLabel", newLabel)
+                    }) return@setOnClickListener
+                showToast(getString(R.string.layout_editor_submode_renamed, newLabel))
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun addSubModeForCurrentSelection() {
         val layoutName = currentLayout ?: return
         val currentSubModeLabel = previewSubModeLabel?.takeIf { it.isNotBlank() }
@@ -2168,7 +2467,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             val target = splitLayoutTargetLabel(layoutName)
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.layout_editor_delete_layout)
-                .setMessage(getString(R.string.text_keyboard_layout_split_layout_delete_confirm, target))
+                .setMessage(getString(R.string.text_keyboard_layout_split_layout_delete_confirm, target) +
+                    selectedOwner()?.let(::referenceNotice).orEmpty())
                 .setPositiveButton(R.string.delete) { _, _ ->
                     clearKeySelection()
                     dataManager.deleteVariantLayout(layoutName, currentSubLayoutLabel(), LayoutVariant.Split)
@@ -2179,7 +2479,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             return
         }
         if (previewSubModeLabel != null) {
-            if (resolveExistingSubModeKey(layoutName) != null) confirmDeleteSubModeLayout(layoutName, previewSubModeLabel!!)
+            if (selectedOwner() != null) confirmDeleteSubModeLayout(layoutName, previewSubModeLabel!!)
             else showToast(getString(R.string.text_keyboard_layout_submode_has_no_dedicated_layout, previewSubModeLabel))
             return
         }
@@ -2204,7 +2504,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete)
-            .setMessage(getString(R.string.text_keyboard_layout_delete_layout_confirm, displayName))
+            .setMessage(getString(R.string.text_keyboard_layout_delete_layout_confirm, displayName) + referenceNotice(keyToDelete))
             .setPositiveButton(R.string.delete) { _, _ ->
                 // Manager owns deletion, metadata cleanup and child promotion for every entry point.
                 dataManager.deleteLayout(keyToDelete)
@@ -2247,7 +2547,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         val actualLabel = subModeManager.resolveStorageLabel(layoutName, subModeLabel) ?: return
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete)
-            .setMessage(getString(R.string.text_keyboard_layout_delete_submode_layout_confirm, subModeLabel))
+            .setMessage(getString(R.string.text_keyboard_layout_delete_submode_layout_confirm, subModeLabel) + referenceNotice("$layoutName:$actualLabel"))
             .setPositiveButton(R.string.delete) { _, _ ->
                 clearKeySelection()
                 dataManager.deleteSubModeLayout(layoutName, actualLabel)
@@ -3131,18 +3431,16 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
                         if (sourceLayout != null) {
                             // Copy the layout content
-                            entries[newName] = sourceLayout.map { row ->
-                                row.map { key -> key.toMutableMap() }.toMutableList()
-                            }.toMutableList()
-                            dataManager.setLayoutHeightPercentOverride(
-                                newName,
-                                dataManager.getLayoutHeightPercentOverride(selectedKey)
-                            )
-                            dataManager.copyLayoutCandidateFilterMode(selectedKey, newName)
+                            entries[newName] = dataManager.copyLayout(sourceLayout)
+                            val copySource = selectedKey.takeIf { entries.containsKey(it) } ?: currentEditingLayoutKey()
+                            copySource?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
                         } else {
                             // Create empty layout, will be loaded from JSON when saving
                             entries[newName] = mutableListOf()
                             dataManager.setLayoutHeightPercentOverride(newName, null)
+                            dataManager.setLayoutHeightPercentOverrideLandscape(newName, null)
+                            dataManager.setLayoutAuxBarConfig(newName, null)
+                            dataManager.setLayoutAuxBarKeys(newName, emptyList())
                         }
                     }
                 } else if (originalLayoutName != null) {
@@ -3151,6 +3449,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 } else {
                     entries[newName] = mutableListOf()
                     dataManager.setLayoutHeightPercentOverride(newName, null)
+                    dataManager.setLayoutHeightPercentOverrideLandscape(newName, null)
+                    dataManager.setLayoutAuxBarConfig(newName, null)
+                    dataManager.setLayoutAuxBarKeys(newName, emptyList())
                 }
 
                 currentLayout = newName
@@ -3213,6 +3514,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         // 使用 dataManager 保存（IO 线程）
         saving = true
         saveMenuItem?.isEnabled = false
+        val structural = historyModel.pendingStructuralEdit?.takeIf { it == editHistory.current?.document }
         val saved = try {
             dataManager.saveToFileAsync(file)
         } catch (cancelled: CancellationException) {
@@ -3225,7 +3527,12 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         } finally {
             saving = false
         }
+        if (!saved && structural != null && structural == LayoutDocument.capture(dataManager) &&
+            structural == editHistory.current?.document && !inlineTransactionActive) {
+            restoreHistory(false)
+        }
         if (saved) {
+            if (historyModel.pendingStructuralEdit === structural) historyModel.pendingStructuralEdit = null
             // The saved file is now the source of truth; a draft of it is dead weight.
             if (!dataManager.hasChanges()) discardPendingDraft()
             showToast(getString(R.string.text_keyboard_layout_file_saved, file.name))
@@ -3528,16 +3835,6 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 ThemeManager.activeTheme.keyBackgroundColor, layoutName, currentLayoutProfile,
                 auxBarDialogConfigDraft?.invoke())
         }
-        // 万象数字盘：左栏可改成可滚动运算符列，并可选择占满底行。
-        val codeChoiceSwitch = MaterialSwitch(this).apply {
-            text = getString(if (currentConfig?.fixedSymbols != null) R.string.wanxiang_number_sidebar
-                else R.string.code_choice_sidebar)
-            isChecked = currentConfig?.codeChoiceFullWidthBottomRow != null
-        }
-        val fullWidthSwitch = MaterialSwitch(this).apply {
-            text = getString(R.string.code_choice_full_width)
-            isChecked = currentConfig?.codeChoiceFullWidthBottomRow != false
-        }
         positionSpinner.setSelection(initialPosIdx)
 
         container.addView(positionLabel)
@@ -3551,18 +3848,6 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         container.addView(tabCountSeek)
         container.addView(tabCountValue)
         container.addView(pinLastKeySwitch)
-        container.addView(codeChoiceSwitch)
-        container.addView(fullWidthSwitch)
-        // 万象数字盘的运算符列沿用配置里的固定符号，可直接改行输入。
-        val symbolsEditor = currentConfig?.fixedSymbols?.let { symbols ->
-            EditText(this).apply {
-                hint = getString(R.string.wanxiang_number_operators)
-                setText(symbols.joinToString("\n"))
-                maxLines = 4
-                setHorizontallyScrolling(false)
-            }
-        }
-        symbolsEditor?.let { container.addView(it) }
         // Reuse per-key add/edit/delete, but select a separate backing list in T9 mode.
         val keysTitle = TextView(this).apply {
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -3602,25 +3887,22 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             }
         })
         keysRv.adapter = auxBarDialogKeysAdapter
-        // 运算符列只在数字盘（固定符号）模式下替代普通辅助按键编辑区。
-        if (symbolsEditor == null) {
-            container.addView(keysTitle)
-            container.addView(keysHint)
-            container.addView(
-                keysRv,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
+        container.addView(keysTitle)
+        container.addView(keysHint)
+        container.addView(
+            keysRv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            container.addView(
-                keysEmpty,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
+        )
+        container.addView(
+            keysEmpty,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
-        }
+        )
         val leftIdx = positions.indexOfFirst { it.second == AuxBarPosition.Left }
         val rightIdx = positions.indexOfFirst { it.second == AuxBarPosition.Right }
         fun updateVerticalOnlyControls(pos: Int, initial: Boolean = false) {
@@ -3635,10 +3917,6 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             // Disable rather than clear T9 when selecting a horizontal bar.
             pinLastKeySwitch.isEnabled = vertical
             pinLastKeySwitch.alpha = if (vertical) 1f else 0.5f
-            // 万象数字盘只作用于左栏；全宽底行仅在数字盘开启后可选。
-            codeChoiceSwitch.visibility = if (pos == leftIdx) View.VISIBLE else View.GONE
-            fullWidthSwitch.visibility =
-                if (pos == leftIdx && codeChoiceSwitch.isChecked) View.VISIBLE else View.GONE
             // Keep the side-bar preference, but edit ordinary keys at all horizontal positions.
             // With no bar selected, retain the previous disabled T9 draft until a position is chosen.
             val editT9 = pinLastKeySwitch.isChecked && (vertical || pos == 0)
@@ -3673,13 +3951,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         pinLastKeySwitch.setOnCheckedChangeListener { _, _ ->
             updateVerticalOnlyControls(positionSpinner.selectedItemPosition.takeIf { it >= 0 } ?: initialPosIdx)
         }
-        codeChoiceSwitch.setOnCheckedChangeListener { _, _ ->
-            updateVerticalOnlyControls(positionSpinner.selectedItemPosition.takeIf { it >= 0 } ?: initialPosIdx)
-        }
         fun currentDialogConfig(): AuxBarConfig {
             val pos = positions.getOrNull(positionSpinner.selectedItemPosition)?.second
                 ?: currentConfig?.position ?: AuxBarPosition.Left
-            val codeChoices = pos == AuxBarPosition.Left && codeChoiceSwitch.isChecked
             return AuxBarConfig(
                 position = pos,
                 sizePercent = if (pos == AuxBarPosition.AbovePreedit) currentConfig?.sizePercent ?: 15f
@@ -3691,9 +3965,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                     filterModes.getOrNull(filterModeSpinner.selectedItemPosition) ?: currentFilterMode
                     else dataManager.getLayoutCandidateFilterMode(layoutName),
                 // Read at commit time: never replace edits made by a nested symbol/key editor.
-                t9 = dataManager.getLayoutAuxBarConfig(layoutName)?.t9,
-                codeChoiceFullWidthBottomRow = if (codeChoices) fullWidthSwitch.isChecked else null,
-                fixedSymbols = symbolsEditor?.text?.lines()?.filter(String::isNotEmpty)?.takeIf { codeChoices }
+                t9 = dataManager.getLayoutAuxBarConfig(layoutName)?.t9
             )
         }
         auxBarDialogConfigDraft = ::currentDialogConfig
@@ -3920,6 +4192,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             ConfigProviders.refreshConfigTargets()
         }
         currentLayoutProfile = normalized
+        currentLayout = null
+        previewSubModeLabel = null
+        editingSplit = false
         layoutFile = UserConfigFiles.textKeyboardLayoutJson(normalized)
         // Any pending draft belongs to the profile being left behind.
         discardPendingDraft()
@@ -4009,7 +4284,12 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.text_keyboard_layout_file_delete)
-            .setMessage(getString(R.string.text_keyboard_layout_file_delete_confirm, label))
+            .setMessage(buildString {
+                append(getString(R.string.text_keyboard_layout_file_delete_confirm, label))
+                val affected = SchemaKeyboardBindings.usingProfile(profile)
+                if (affected.isNotEmpty()) append("\n涉及方案：${affected.joinToString()}，删除后将跟随全局。")
+                if (profile == currentActiveProfile()) append("\n此操作也会影响跟随全局的方案。")
+            })
             .setPositiveButton(R.string.ok) { _, _ ->
                 runCatching {
                     val parent = targetFile.parentFile ?: throw IllegalStateException("Missing parent dir")
@@ -4262,7 +4542,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                             }
                         }
                     }.onSuccess {
-                        switchToLayoutProfile(normalized)
+                        switchToLayoutProfile(normalized, showSwitchToast = !copyCurrent, activate = !copyCurrent)
                         dialog.dismiss()
                     }.onFailure {
                         showToast(getString(R.string.text_keyboard_layout_save_failed))
@@ -4303,7 +4583,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                     }
                 }
             }.onSuccess {
-                switchToLayoutProfile(normalized)
+                switchToLayoutProfile(normalized, showSwitchToast = !copyCurrent, activate = !copyCurrent)
             }.onFailure {
                 showToast(getString(R.string.text_keyboard_layout_save_failed))
             }
@@ -4493,6 +4773,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
     private fun initializeHistory() {
         val document = LayoutDocument.capture(dataManager)
         if (historyModel.profile != currentLayoutProfile || editHistory.current == null) {
+            historyModel.pendingStructuralEdit = null
             editHistory.reset(document, editTarget())
         } else {
             // A valid inline draft may have been saved before its transaction was finished.
@@ -4545,8 +4826,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             clearKeySelection()
             val entry = (if (redo) editHistory.redo() else editHistory.undo()) ?: return
             entry.document.restore(dataManager)
-            currentLayout = entry.target.layout?.takeIf { entries.containsKey(it) }
-                ?: entries.keys.firstOrNull { !it.contains(':') }
+            val available = dataManager.layoutNames()
+            currentLayout = entry.target.layout?.takeIf { it in available } ?: available.firstOrNull()
             previewSubModeLabel = entry.target.subMode
             editingSplit = entry.target.split
             buildSpinner()
@@ -4755,7 +5036,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             val json = JsonFileQrShareManager.decodeChunksToJson(chunks)
             val importedProfile = LayoutQrTransferCodec.extractProfileFromTransferId(firstChunk.transferId)
                 ?.let(UserConfigFiles::normalizeTextKeyboardLayoutProfile)
-            val parsed = dataManager.parseJsonText(json, "qr-import", fallbackToDefault = false)
+            val parsed = dataManager.parseJsonText(json, "qr-import", fallbackToDefault = false, validateTransfer = true)
             if (!dataManager.hasParsedLayoutContent(parsed)) {
                 throw IllegalArgumentException("No valid layout in QR payload")
             }
@@ -4795,7 +5076,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
     private fun tryAssembleAndImportJson(json: String, importedProfile: String? = null) {
         runCatching {
-            val parsed = dataManager.parseJsonText(json, "qr-import", fallbackToDefault = false)
+            val parsed = dataManager.parseJsonText(json, "qr-import", fallbackToDefault = false, validateTransfer = true)
             if (!dataManager.hasParsedLayoutContent(parsed)) {
                 throw IllegalArgumentException("No valid layout in QR payload")
             }
@@ -4856,7 +5137,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                         imported.auxBarKeys.forEach { (key, keys) ->
                             dataManager.layoutAuxBarKeys[key] = keys.map { KeyEditorForm.toSerializableMap(it).toMutableMap() }.toMutableList()
                         }
-                        currentLayout = entries.keys.firstOrNull { !it.contains(':') } ?: entries.keys.firstOrNull()
+                        currentLayout = dataManager.layoutNames().firstOrNull()
                         previewSubModeLabel = null
                         buildSpinner()
                         buildSubModeSpinner(forceResetSelection = true)
@@ -4889,6 +5170,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         const val ACTION_IMPORT_PROFILE = "import_profile"
         const val ACTION_SHARE_PROFILE = "share_profile"
         const val EXTRA_INITIAL_LAYOUT = "text_keyboard_layout_initial_layout"
+        internal const val ACTION_CHOOSE_TEMPLATE = "choose_layout_template"
         private const val TEXT_EDITOR_LAYOUT_NAME = "text_editor"
         private const val MENU_ADD_ROW_ID = 3012
         private const val MENU_DELETE_ARRANGEMENT_ID = 3011

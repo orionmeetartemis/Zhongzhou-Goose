@@ -52,11 +52,17 @@ class BundledIconThemeTest {
             "toolbar.one_handed_keyboard_active", "toolbar.split_keyboard_active", "toolbar.voice_input",
             "toolbar.voice_input_active",
         )
-        val shared = IconTheme.ALL_SLOTS.toSet() - localOnly
+        // These packs ship one drawing per letter. The live face resolves both cases to it.
+        val shared = IconTheme.ALL_SLOTS.toSet() - localOnly - IconTheme.LOWERCASE_LETTER_SLOTS
         for (name in forestNames) {
             for (theme in listOf(readTheme(name), readTheme("${name}·文楷版"))) {
                 val icons = theme.icons
                 assertEquals(theme.name, shared + "toolbar.rime_sync", icons.keys)
+                for (letter in 'a'..'z') {
+                    val lower = requireNotNull(IconTheme.letterSlotOf(letter.toString()))
+                    val upper = requireNotNull(IconTheme.letterSlotOf(letter.uppercase()))
+                    assertEquals("${theme.name}/$letter", icons.getValue(upper), theme.resolveEnabledIcon(lower))
+                }
                 assertEquals(theme.name, 26, IconTheme.LETTER_SLOTS.map { icons.getValue(it) }.distinct().size)
                 assertEquals(theme.name, 10, (0..9).map { icons.getValue("keys.numpad.$it") }.distinct().size)
                 for (digit in 1..3) {

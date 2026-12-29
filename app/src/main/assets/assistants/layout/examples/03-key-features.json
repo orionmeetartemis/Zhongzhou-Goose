@@ -7,7 +7,8 @@
           "main": "a",
           "alt": "1",
           "displayText": {
-            "default": "a",
+            "default": "",
+            "九键": "横",
             "wanxiang_t9": "一"
           },
           "weight": 0.2
@@ -96,6 +97,7 @@
         {
           "type": "MacroKey",
           "label": "a",
+          "iconSlot": "keys.letter.lowercase.a",
           "tap": {
             "macro": [
               {
@@ -126,6 +128,12 @@
             "independentColor": true,
             "backgroundColor": "#FF336699"
           }
+        },
+        {
+          "type": "MacroKey",
+          "label": "A",
+          "iconSlot": "keys.letter.a",
+          "tap": {"macro": [{"type": "text", "text": "A"}]}
         },
         {
           "type": "ReturnKey"

@@ -48,6 +48,7 @@ import org.fcitx.fcitx5.android.input.bar.ToolbarMetrics
 import org.fcitx.fcitx5.android.input.bar.CardOutlineProvider
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.data.theme.ThemePrefs.NavbarBackground
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.bar.ui.idle.ButtonsBarUi
@@ -136,7 +137,26 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
     }
 
     private val iconThemeChangeListener = IconThemeManager.OnIconThemeChangeListener {
+        if (::fakeKeyboardWindow.isInitialized) fakeKeyboardWindow.refreshIconTheme()
         rebuildToolbarPreview(currentTheme ?: theme)
+    }
+
+    // The real keyboard refreshes rows on the font worker's completion. A settings preview
+    // has no KeyboardWindow, so it needs its own callback after a live theme change.
+    private var fontRequest = 0L
+    private val fontChangeListener: () -> Unit = {
+        val request = ++fontRequest
+        backgroundScope.launch {
+            kotlinx.coroutines.yield()
+            if (request != fontRequest || !::fakeKeyboardWindow.isInitialized) return@launch
+            FontProviders.preloadFontsAsync {
+                fakeKeyboardWindow.post {
+                    if (request == fontRequest && fakeKeyboardWindow.isAttachedToWindow) {
+                        fakeKeyboardWindow.refreshFontsIfStale()
+                    }
+                }
+            }
+        }
     }
 
     private val bkg = imageView {
@@ -175,7 +195,7 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
     private var sizeScale = 1f
     private lateinit var fakeKeyboardWindow: TextKeyboard
     private var currentTheme: Theme? = null
-    private var isUpdatingTheme = false
+    private var themeRequest = 0L
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     fun dispose() {
@@ -561,6 +581,8 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
             ConfigProviders.addButtonsLayoutListener(buttonsLayoutChangeListener)
             ConfigProviders.addIconChangeListener(iconChangeListener)
             IconThemeManager.addOnChangedListener(iconThemeChangeListener)
+            FontProviders.addRefreshListener(fontChangeListener)
+            fontChangeListener()
         }
 
         override fun onConfigurationChanged(newConfig: Configuration?) {
@@ -575,6 +597,8 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
             ConfigProviders.removeButtonsLayoutListener(buttonsLayoutChangeListener)
             ConfigProviders.removeIconChangeListener(iconChangeListener)
             IconThemeManager.removeOnChangedListener(iconThemeChangeListener)
+            FontProviders.removeRefreshListener(fontChangeListener)
+            fontRequest++
             super.onDetachedFromWindow()
         }
     }
@@ -728,11 +752,7 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
     }
 
     fun setTheme(theme: Theme, background: Drawable? = null, forceRefresh: Boolean = false) {
-        // Prevent re-entrant calls that could cause infinite loops
-        if (isUpdatingTheme) return
-        
-        val sameTheme = currentTheme != null && currentTheme == theme
-
+        val request = ++themeRequest
         if (background != null) {
             backgroundJob?.cancel()
             backgroundGeneration++
@@ -743,7 +763,6 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
 
         // First-time setup: create new keyboard view
         if (!this::fakeKeyboardWindow.isInitialized) {
-            isUpdatingTheme = true
             // The preview keyboard owns its layout state, so its preview IME never reaches the
             // real keyboard. Pass it at construction time to build the right layout at once.
             // 布局名必须跟随真实输入法：裸的 "Preview" 在布局文件里没有分节，会回退到内置
@@ -785,7 +804,6 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
                 fakeKeyboardWindow.invalidate()
                 blurMaskView.markKeyRegionsDirty()
                 blurMaskView.invalidate()
-                isUpdatingTheme = false
             }
         } else {
             // Recreate toolbar buttons so their icons and colors follow this preview theme.
@@ -793,24 +811,20 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
             applyFakeCardShape()
 
             fakeKeyboardWindow.post {
-                try {
-                    isUpdatingTheme = true
-                    if (forceRefresh || sameTheme) {
-                        // Config changed: rebuild layout
-                        // refreshStyle() reads latest config from ThemeManager.prefs.
-                        // The keyboard still holds its own preview IME, so the rebuilt layout
-                        // stays the previewed one without touching global state.
-                        fakeKeyboardWindow.refreshStyle()
-                    } else {
-                        // Theme changed: update colors without rebuilding
-                        currentTheme = theme
-                        fakeKeyboardWindow.updateTheme(theme)
-                    }
-                    blurMaskView.markKeyRegionsDirty()
-                    blurMaskView.invalidate()
-                } finally {
-                    isUpdatingTheme = false
+                if (request != themeRequest) return@post
+                // Compare with the last *applied* theme, not another queued request.
+                val changed = currentTheme != theme
+                if (changed) {
+                    currentTheme = theme
+                    fakeKeyboardWindow.updateTheme(theme)
+                    fakeKeyboardWindow.clearReusableRowsCache()
+                    if (IconThemeManager.activeTheme.darkIcons.isNotEmpty()) fakeKeyboardWindow.refreshIconTheme()
+                    rebuildToolbarPreview(theme)
                 }
+                if (forceRefresh || !changed) fakeKeyboardWindow.refreshStyle()
+                else fakeKeyboardWindow.refreshFontsIfStale()
+                blurMaskView.markKeyRegionsDirty()
+                blurMaskView.invalidate()
             }
         }
     }
@@ -848,7 +862,7 @@ internal fun applySystemButtonPreview(
         else -> false
     }
     val fromIconTheme = if (fromConfig) false else {
-        val iconInfo = IconThemeManager.resolveIconDrawableInfo(iconThemeSlot)
+        val iconInfo = button.themedIcon(iconThemeSlot)
         if (iconInfo != null) {
             button.setIconFromDrawable(iconInfo.drawable, tintWithTheme = iconInfo.tintWithTheme)
             true

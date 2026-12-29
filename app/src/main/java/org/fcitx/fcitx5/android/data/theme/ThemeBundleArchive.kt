@@ -12,6 +12,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.config.UserJsonConfigStore
+import org.fcitx.fcitx5.android.input.font.FontSet
+import org.fcitx.fcitx5.android.input.font.FontSets
 import org.fcitx.fcitx5.android.utils.appContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -71,31 +73,38 @@ object ThemeBundleArchive {
 
     fun readArchive(src: InputStream): ByteArray = readBounded(src, MAX_ARCHIVE_BYTES)
 
-    /** Export the family and its installed bindings in the same portable format. */
-    fun exportBundle(themes: List<Theme.Custom>, dest: OutputStream): Result<Unit> = runCatching {
+    fun exportBundle(
+        themes: List<Theme.Custom>,
+        dest: OutputStream,
+        independentlySelectedIconTheme: IconTheme? = null,
+    ): Result<Unit> = runCatching {
         require(themes.size in 1..2) { "请选择一套皮肤" }
         val first = themes.first()
-        require(themes.all { it.boundIconTheme == first.boundIconTheme && it.boundFontSet == first.boundFontSet }) {
-            "浅深配色绑定的资源不同，请分别导出"
+        val font = ThemeManager.binding(first, ThemeResource.FONTS)
+        require(themes.all { ThemeManager.binding(it, ThemeResource.FONTS) == font }) {
+            "浅深配色绑定的字体集不同，请分别导出"
         }
         require(themes.all { it.boundKeyboardLayout == null && it.boundSoundSet == null }) {
             "此版本不支持导出布局或音效绑定"
         }
-        val icon = first.boundIconTheme?.let { name ->
-            IconThemeManager.iconThemes.firstOrNull { it.name == name } ?: error("找不到绑定图标主题：" + name)
+        // Local bindings are not encoded as legacy automatic icon links. The importer
+        // still lets the user install just the appearance, just icons or both.
+        val iconName = ThemeManager.binding(first, ThemeResource.ICONS)
+        require(independentlySelectedIconTheme != null || themes.all { ThemeManager.binding(it, ThemeResource.ICONS) == iconName }) {
+            "浅深配色绑定的图标主题不同，请分别导出"
+        }
+        val icon = independentlySelectedIconTheme ?: iconName?.let { name ->
+            IconThemeManager.iconThemes.firstOrNull { it.name == name } ?: error("找不到绑定图标主题：$name")
         }
         require(icon == null || IconThemeManager.collectFileReferences(icon).isEmpty()) {
             "文件图标请使用图标主题的 ZIP 导出"
         }
-        val font = first.boundFontSet?.let { name ->
-            UserConfigFiles.themeFontsetJson(name)?.takeIf { it.isFile } ?: error("找不到绑定字体集：" + name)
-        }
-        val ordered = themes.sortedBy { it.isDark }
+        val ordered = themes.sortedBy { it.isDark }.map { it.copy(boundFontSet = font) }
         val manifest = Manifest(
             name = ThemeFamily.parseBase(first).first,
             darkThemeEntry = if (ordered.size == 2) "theme_dark/theme.json" else null,
             iconTheme = icon?.let { ComponentRef(it.name, "icons/icon_theme.json") },
-            fontSet = font?.let { ComponentRef(requireNotNull(first.boundFontSet), "fonts/fontset.json", "fonts/files") },
+            fontSet = font?.let { ComponentRef(FontSets.displaySetName(it), "fonts/fontset.json", "fonts/files") },
         )
         ZipOutputStream(dest.buffered()).use { zip ->
             var total = 0L
@@ -122,22 +131,35 @@ object ThemeBundleArchive {
                 }
             }
             icon?.let { write("icons/icon_theme.json", json.encodeToString(it).toByteArray(Charsets.UTF_8)) }
-            font?.let { file ->
-                val paths = UserJsonConfigStore.readFontsetPathMapSnapshot(file).getOrThrow()?.value.orEmpty()
-                val files = paths.filterKeys { !it.endsWith("_size") }.values.flatten().distinct().map { name ->
-                    ThemeStoragePaths.within(file.parentFile!!, File(file.parentFile, name)).also {
-                        require(it.isFile && it.length() <= MAX_ENTRY_BYTES) { "字体文件缺失或过大：" + name }
+            font?.let { set ->
+                require(FontSets.fontSetExists(appContext, set)) { "找不到绑定字体集：$set" }
+                val root = FontSets.directory(appContext)
+                val config = ThemeStoragePaths.within(root, FontSets.configFile(appContext, set))
+                require(config.length() <= MAX_JSON_BYTES) { "字体集配置过大" }
+                val profile = FontSets.readFontSetBlocking(appContext, set)
+                require(profile.faces.isEmpty() && !profile.facesEnabled) { "含字符字体规则的字体集请使用字体集 ZIP 导出" }
+                val files = FontSets.referencedFontFiles(profile).map { name ->
+                    val source = FontSets.fontFile(appContext, name, set)
+                    val checked = ThemeStoragePaths.within(root, source)
+                    require(checked == source.absoluteFile && checked.isFile && checked.length() <= MAX_ENTRY_BYTES) {
+                        "字体文件缺失或过大：$name"
                     }
+                    checked
                 }
-                require(file.length() <= MAX_JSON_BYTES) { "字体集配置过大" }
-                write("fonts/fontset.json", file.readBytes())
+                // Emit only the same simple font and size fields the bundle importer supports.
+                val portable = FontSet(fonts = profile.fonts, sizes = profile.sizes)
+                write("fonts/fontset.json", portable.encode().encodeToByteArray())
                 files.forEach { write("fonts/files/" + it.name, it.readBytes()) }
             }
         }
     }
 
     /** Presence selects the bundle parser even when its manifest is invalid or unsupported. */
-    fun containsBundleManifest(bytes: ByteArray): Boolean = runCatching {
+    fun containsBundleManifest(bytes: ByteArray): Boolean = scanManifest(bytes, false)
+
+    fun offersIcons(bytes: ByteArray): Boolean = scanManifest(bytes, true)
+
+    private fun scanManifest(bytes: ByteArray, checkIcon: Boolean): Boolean = runCatching {
         if (bytes.size > MAX_ARCHIVE_BYTES || bytes.size < 4 ||
             bytes[0] != 0x50.toByte() || bytes[1] != 0x4B.toByte()) return false
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
@@ -148,7 +170,11 @@ object ThemeBundleArchive {
                 val entry = zip.nextEntry ?: return false
                 require(++count <= MAX_ENTRIES) { "主题集合包文件数量超过限制" }
                 val name = entry.name.replace('\\', '/').split('/').filter { it != "." }.joinToString("/")
-                if (!entry.isDirectory && name == MANIFEST_FILE) return true
+                if (!entry.isDirectory && name == MANIFEST_FILE) {
+                    if (!checkIcon) return true
+                    val raw = readBounded(zip, MAX_MANIFEST_BYTES)
+                    return json.decodeFromString<Manifest>(raw.decodeToString()).iconTheme != null
+                }
                 var size = 0L
                 while (true) {
                     val read = zip.read(buffer)
@@ -162,10 +188,13 @@ object ThemeBundleArchive {
         false
     }.getOrDefault(false)
 
+    enum class Components { BOTH, APPEARANCE, ICONS }
+
     @Synchronized
     fun importBundle(
         bytes: ByteArray,
         reservedThemeNames: Set<String> = emptySet(),
+        components: Components = Components.BOTH,
     ): Result<ImportResult> = runCatching {
         require(bytes.size <= MAX_ARCHIVE_BYTES) { "主题集合包超过导入大小限制" }
         val tempDir = File(appContext.cacheDir, "theme-bundle-" + UUID.randomUUID()).apply { mkdirs() }
@@ -185,6 +214,12 @@ object ThemeBundleArchive {
                 "该主题集合包包含中州鹅当前尚未支持的布局或音效组件"
             }
 
+            val iconPlan = if (components == Components.APPEARANCE) null
+                else prepareIconPlan(manifest.iconTheme, extracted)
+            if (components == Components.ICONS) {
+                val installed = installIconTheme(requireNotNull(iconPlan) { "此主题集不含图标主题" })
+                return@runCatching ImportResult(emptyList(), installed.first, null, 0)
+            }
             val themeEntries = buildList {
                 add(manifest.themeEntry)
                 val darkEntry = manifest.darkThemeEntry?.takeIf(String::isNotBlank)
@@ -200,7 +235,6 @@ object ThemeBundleArchive {
             }
 
             val fontPlan = prepareFontPlan(manifest.fontSet, extracted)
-            val iconPlan = prepareIconPlan(manifest.iconTheme, extracted)
             val occupied = ThemeManager.getAllThemes().map { it.name }.toMutableSet().apply {
                 addAll(reservedThemeNames)
                 addAll(ThemeFilesManager.installedThemeNames())
@@ -214,7 +248,8 @@ object ThemeBundleArchive {
             val suffixes = decodedThemes.map { if (it.second.isDark) "·深色" else "·浅色" }
             var uniqueFamilyBase = familyBase
             var familyIndex = 1
-            while (suffixes.any { uniqueFamilyBase + it in occupied }) {
+            while (suffixes.any { uniqueFamilyBase + it in occupied } ||
+                (decodedThemes.size > 1 && uniqueFamilyBase in occupied)) {
                 uniqueFamilyBase = familyBase.take(160) + " (imported " + familyIndex++ + ")"
             }
 
@@ -249,21 +284,22 @@ object ThemeBundleArchive {
                 require(finalName !in occupied) {
                     "主题名称冲突：" + finalName
                 }
-                val boundTheme = decoded.copy(
+                // Link only installed components and only after the entire family succeeds.
+                val themeWithFont = decoded.copy(
                     name = finalName,
-                    boundIconTheme = importedIconName,
                     boundFontSet = fontSetName,
                 )
                 val bundleRoot = entry.substringBeforeLast('/', "")
                 val prefix = bundleRoot.takeIf(String::isNotEmpty)?.plus('/') ?: ""
                 val localFiles = extracted.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
                 val imported = ThemeFilesManager.importExtractedTheme(
-                    boundTheme, File(tempDir, bundleRoot), localFiles,
+                    themeWithFont, File(tempDir, bundleRoot), localFiles,
                 ).getOrThrow()
                 importedThemes += imported
                 occupied += imported.name
             }
 
+            ThemeResource.installDefaults(importedThemes.map { it.name }, importedIconName, fontSetName)
             ImportResult(importedThemes.toList(), importedIconName, fontSetName, migratedCount)
         } catch (error: Throwable) {
             val installed = ThemeManager.getAllThemes().filterIsInstance<Theme.Custom>() + importedThemes
@@ -341,7 +377,10 @@ object ThemeBundleArchive {
 
     private fun installIconTheme(plan: IconPlan): Pair<String, Boolean> {
         val existing = IconThemeManager.iconThemes.firstOrNull { current ->
-            current.icons == plan.theme.icons &&
+            current.author == plan.theme.author &&
+                current.version == plan.theme.version &&
+                current.icons == plan.theme.icons &&
+                current.darkIcons == plan.theme.darkIcons &&
                 current.thumbnailSvg == plan.theme.thumbnailSvg &&
                 current.toolbarIconScale == plan.theme.toolbarIconScale &&
                 current.keyIconScale == plan.theme.keyIconScale &&
@@ -349,17 +388,18 @@ object ThemeBundleArchive {
                 current.disabledCategories == plan.theme.disabledCategories
         }
         if (existing != null) return existing.name to false
-        val names = IconThemeManager.iconThemes.map { it.name }.toSet()
-        val name = allocateUniqueName(plan.preferredName, names)
-        IconThemeManager.saveTheme(plan.theme.copy(name = name))
-        require(IconThemeManager.iconThemes.any { it.name == name }) { "无法保存图标主题：" + name }
+        val name = IconThemeManager.installBundleIcon(plan.theme) { occupied ->
+            allocateUniqueName(plan.preferredName, occupied)
+        }
         return name to true
     }
 
     private fun allocateFontProfileName(preferred: String): String {
         val safe = preferred.trim().take(90).ifBlank { "主题字体集" }
         require(UserConfigFiles.themeFontsetJson(safe) != null) { "字体集名称无效" }
-        fun available(name: String) = UserConfigFiles.themeFontsetJson(name)?.parentFile?.let { !it.exists() } == true
+        fun available(name: String) = name != "默认" && !name.equals(FontSets.DEFAULT_SET_NAME, true) &&
+            !FontSets.fontSetExists(appContext, name) &&
+            UserConfigFiles.themeFontsetJson(name)?.parentFile?.let { !it.exists() } == true
         if (available(safe)) return safe
         val imported = safe + " (imported)"
         if (available(imported)) return imported

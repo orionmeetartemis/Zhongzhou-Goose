@@ -150,7 +150,6 @@ sealed class Theme : Parcelable {
         val barUsesSurfaceImage: Boolean = true,
         val boundKeyboardLayout: String? = null,
         val boundSoundSet: String? = null,
-        val boundIconTheme: String? = null,
         val boundFontSet: String? = null,
         /** 配对生成的副本记录其源皮肤名；用于识别可「解散」的皮肤对，序列化兼容旧主题（默认 null）。 */
         val pairedFrom: String? = null,

@@ -199,6 +199,7 @@ class DirectRimeEngineOperationsTest {
         native.onConfigure = { assertFalse(owner.configuredEvoFamily) }
         assertTrue(engine.configureSelectedEngine())
         assertTrue(owner.configuredEvoFamily)
+        assertTrue(owner.selectionChanges.last())
         assertFalse(owner.started)
         configuredDescriptors.forEach { assertFalse(it.valid()) }
         engine.startupSucceeded()
@@ -242,6 +243,10 @@ class DirectRimeEngineOperationsTest {
         assertEquals(false, owner.selectionChanges.last())
         engine.startupSucceeded()
         repository.select(RimeEngineSelection.Builtin)
+        engine.configureSelectedEngine()
+        assertEquals(false, owner.selectionChanges.last())
+        engine.startupSucceeded() // Commit activation before simulating the next startup.
+        native.builtinEvo = true
         engine.configureSelectedEngine()
         assertEquals(true, owner.selectionChanges.last())
     }

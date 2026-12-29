@@ -4,6 +4,7 @@ package org.fcitx.fcitx5.android.ui.main.settings.assistant.layout
 import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
+import org.fcitx.fcitx5.android.input.keyboard.CandidateFilterMode
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.MacroStep
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDocument
@@ -221,6 +222,60 @@ class LayoutAssistantPatchTest {
         assertFalse(next.landscapeHeights.containsKey(entry))
         val invalid = operations("""[{"type":"insert_key","row":0,"column":1,"key":{"type":"StickyModifierKey","modifier":"ctrl"}}]""")
         assertTrue(runCatching { LayoutAssistantPatch.apply(document(), "rime", invalid, isTextEditingLayout = true) }.isFailure)
+    }
+
+    @Test fun candidateOverridesUseOneOwnerAndCanRestoreInheritanceWithoutABar() {
+        val owner = "rime:九键"
+        val entry = "$owner:__variant__:split"
+        val base = document(entry = entry).copy(filterModes = mapOf("rime" to CandidateFilterMode.STROKE))
+        fun set(doc: LayoutDocument, value: String) = apply(doc,
+            """[{"type":"set_candidate_filter_mode","value":$value}]""", entry)
+        val explicit = set(base, "\"pinyin\"")
+        assertEquals(CandidateFilterMode.PINYIN, explicit.filterModes[owner])
+        assertFalse(entry in explicit.filterModes)
+        assertTrue(explicit.auxConfigs.isEmpty())
+        assertEquals(base, set(explicit, "null"))
+        val bar = apply(explicit, """[{"type":"set_aux_bar","position":"left"}]""", entry)
+        assertEquals(CandidateFilterMode.STROKE, set(bar, "null").auxConfigs.getValue(owner)!!.filterMode)
+        for (value in listOf("\"unknown\"", "\"STROKE\"", "false", "1")) {
+            assertTrue(runCatching { set(base, value) }.isFailure)
+        }
+        rejected(document(), """[{"type":"set_candidate_filter_mode"}]""")
+        rejected(document(), """[{"type":"set_candidate_filter_mode","value":"pinyin","owner":"other"}]""")
+    }
+
+    @Test fun letterOverridesAreCaseSensitiveAndSharedMembersUseTheRuntimeContract() {
+        fun insert(key: String) = """[{"type":"insert_key","row":0,"column":1,"key":$key}]"""
+        for (letter in 'a'..'z') {
+            val slot = "keys.letter.lowercase.$letter"
+            val op = insert("""{"type":"AlphabetKey","main":"$letter","iconSlot":"$slot","composeOverride":{"main":"$letter","iconSlot":"keys.letter.$letter"}}""")
+            val key = apply(document(), op).entries.getValue("rime")[0][1]
+            val parsed = LayoutJsonUtils.parseKeyJson(LayoutAssistantPatch.toJson(key).jsonObject)!!
+            assertEquals(slot, parsed.iconSlot)
+            assertEquals("keys.letter.$letter", parsed.composeOverride!!.iconSlot)
+        }
+        listOf("keys.letter.lowercase.A", "keys.letter.lowercase.aa", "keys.letter.A").forEach {
+            rejected(document(), insert("""{"type":"AlphabetKey","main":"a","iconSlot":"$it"}"""))
+        }
+        val shared = """{"type":"MacroKey","sharedLetters":["A","b"]}"""
+        assertEquals(listOf("A", "b"), apply(document(), insert(shared)).entries.getValue("rime")[0][1]["sharedLetters"])
+        rejected(document(), insert(shared.replace("\"b\"", "\"a\"")))
+        rejected(document(), insert(shared.replace("MacroKey", "SpaceKey")))
+    }
+
+    @Test fun reservedNamesAreNotSchemaAliasesButFallbackAndLegacyLabelsSurvive() {
+        fun edit(labels: String) = """[{"type":"update_key","row":0,"column":0,"set":{"displayText":$labels}}]"""
+        val labels = """{"default":"A","":"a","九键":"横","wanxiang_t9":"一"}"""
+        val key = apply(document(), edit(labels)).entries.getValue("rime")[0][0]
+        val map = LayoutAssistantPatch.toJson(key["displayText"])
+        assertEquals("一", LayoutJsonUtils.resolveDisplayText(map, "wanxiang_t9", "九键", "", "?"))
+        assertEquals("横", LayoutJsonUtils.resolveDisplayText(map, "", "九键", "", "?"))
+        for (name in listOf("__meta__", "__variant__:split", "__proto__", "constructor", "@builtin", "bad/name")) {
+            rejected(document(), edit("""{"$name":"bad"}"""))
+        }
+        val old = key("displayText" to mapOf("__legacy" to "old"), "iconSlot" to "keys.letter.custom")
+        val updated = apply(document(listOf(listOf(old))), """[{"type":"update_key","row":0,"column":0,"set":{"weight":0.4}}]""")
+        assertEquals(old + ("weight" to 0.4), updated.entries.getValue("rime")[0][0])
     }
 
     private fun barred() = document().copy(auxConfigs = mapOf("rime" to AuxBarConfig(AuxBarPosition.Top, 15f)))

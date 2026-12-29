@@ -419,6 +419,12 @@ object SettingsSearchIndex {
             route = SettingsRoute.TextEditing
         ),
         SettingsSearchEntry(
+            R.string.text_editing_layout_override_title, P_CONVENIENCE,
+            listOf("text editing layout", "文本编辑布局", "常规面板"),
+            route = SettingsRoute.TextEditing,
+            preferenceKey = "text_editing_layout_override"
+        ),
+        SettingsSearchEntry(
             R.string.text_editing_cursor_step, P_CONVENIENCE,
             listOf("cursor step", "光标步长", "触控板步长", "dp"),
             route = SettingsRoute.TextEditing
@@ -462,7 +468,7 @@ object SettingsSearchIndex {
         /* ===== Android：主题与外观 ===== */
         SettingsSearchEntry(
             R.string.theme, P_ANDROID,
-            listOf("theme", "zhuti", "配色", "夜间", "dark", "亮色", "暗色"),
+            listOf("theme", "zhuti", "配色", "夜间", "dark", "亮色", "暗色", "绑定图标主题", "绑定字体集", "解除绑定", "解绑字体集"),
             route = SettingsRoute.Theme
         ),
         SettingsSearchEntry(
@@ -1044,7 +1050,7 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.text_keyboard_layout_manage_title, P_KEYBOARD,
             listOf("layout manager", "布局管理", "布局文件", "profile",
-                "键盘定义配置", "切换配置"),
+                "键盘定义配置", "切换配置", "新建布局", "布局模板", "Foxy 底栏"),
             activityClass = TextKeyboardLayoutProfileManagerActivity::class.java
         ),
         SettingsSearchEntry(

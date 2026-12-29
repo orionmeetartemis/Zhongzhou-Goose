@@ -140,34 +140,31 @@ class VerticalAuxBarPinnedKeyTest {
         }
     }
 
-    @Test fun codeChoiceSidebarScrollsIdleSymbolsAndLeavesTheBottomRowFullWidth() {
-        val symbols = "，。？！、；：…（）「」".map { SymbolKey(it.toString()) }
+    @Test fun leftBarCoversEveryRowAndUsesTheSharedSyllableList() {
         withKeyboard(
-            keys = { symbols },
-            config = { AuxBarConfig(AuxBarPosition.Left, 15f, codeChoiceFullWidthBottomRow = true) }
+            keys = { emptyList() },
+            config = { AuxBarConfig(AuxBarPosition.Left, 15f, pinLastKey = true,
+                t9 = AuxBarT9Config(symbols = listOf("%", "+", "-", "×", "÷"))) }
         ) { keyboard ->
             layout(keyboard, 400)
             val rows = ReflectionHelpers.getField<List<View>>(keyboard, "keyRows")
-            val rv = recycler(keyboard)
-            assertTrue(rv.adapter is AuxBarKeyAdapter)
-            assertEquals(symbols.size, rv.adapter?.itemCount)
-            assertTrue(rv.canScrollVertically(1))
-            assertEquals(75, rows.first().left)
-            assertEquals(0, rows.last().left)
-            assertEquals(500, rows.last().width)
             val sidebar = ReflectionHelpers.getField<View>(keyboard, "auxBarInnerContainer")
-            assertEquals(rows.last().top, sidebar.bottom)
-
+            val rv = recycler(keyboard)
+            assertEquals(75, sidebar.width)
+            assertEquals(400, sidebar.height)
+            assertEquals(4, rows.size)
+            assertTrue(rows.all { it.left == rows.first().left && it.width == 425 })
+            assertEquals(5, rv.adapter?.itemCount)
             keyboard.updateStrokeFilter(StrokeFilterState(), hasPreedit = true)
             keyboard.updateAuxBarActions(listOf(AuxBarAction(0, "mang")))
             layout(keyboard, 400)
             assertTrue(rv.adapter is AuxBarAdapter)
             assertEquals(1, rv.adapter?.itemCount)
-
+            keyboard.updateAuxBarActions(emptyList())
             keyboard.updateStrokeFilter(StrokeFilterState(), hasPreedit = false)
             layout(keyboard, 400)
-            assertTrue(rv.adapter is AuxBarKeyAdapter)
-            assertEquals(symbols.size, rv.adapter?.itemCount)
+            assertEquals(5, rv.adapter?.itemCount)
+            assertEquals(rows.first().width, rows.last().width)
         }
     }
 

@@ -134,6 +134,7 @@ object LayoutQrTransferCodec {
 
     fun normalizeLayoutJson(jsonText: String): String {
         val element = json.parseToJsonElement(jsonText)
+        org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutTransferValidation.validate(element)
         return prettyJson.encodeToString(element) + "\n"
     }
 

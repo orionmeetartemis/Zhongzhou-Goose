@@ -296,6 +296,7 @@ class MacroEditorDialogFragment : DialogFragment() {
             "cursor_move",
             "floating_toggle",
             "split_keyboard",
+            "key_alt_labels_toggle",
             "language_switch",
             "switch_input_method",
             "rime_schema_menu",

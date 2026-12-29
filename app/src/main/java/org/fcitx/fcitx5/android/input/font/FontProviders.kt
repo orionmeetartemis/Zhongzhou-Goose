@@ -69,7 +69,9 @@ object FontProviders {
 
     init {
         ensureListenerRegistered()
-        FontSets.addListener { markNeedsRefresh() }
+        // Always fetch the *current* snapshot on the main thread. A delayed listener
+        // from the previous global selection must not bring that selection back.
+        FontSets.addListener { applySelection() }
     }
 
     private fun ensureListenerRegistered() {
@@ -84,13 +86,25 @@ object FontProviders {
                 if (!app.isDirectBootMode) FontSets.refresh(app)
             }
         }
-        provider.clearCache()
-        synchronized(fontSizeResultCache) {
-            fontSizeResultCache.clear()
+        markNeedsRefresh()
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+    private val dispatchRefresh = Runnable { refreshListeners.forEach { it() } }
+
+    internal fun addRefreshListener(listener: () -> Unit) { refreshListeners.add(listener) }
+    internal fun removeRefreshListener(listener: () -> Unit) { refreshListeners.remove(listener) }
+
+    internal fun applySelection() {
+        val target = provider
+        if (target !is DefaultFontProvider || ConfigProviders.provider !== DefaultConfigProvider) {
+            markNeedsRefresh()
+            return
         }
-        synchronized(refreshLock) {
-            needsRefresh = true
-        }
+        fontSizeResultCache.clear()
+        target.applySelection(FontSets.snapshot)
+        requestRefresh()
     }
 
     /**
@@ -99,11 +113,17 @@ object FontProviders {
      */
     fun markNeedsRefresh() {
         provider.clearCache()
-        synchronized(fontSizeResultCache) {
-            fontSizeResultCache.clear()
-        }
+        requestRefresh()
+    }
+
+    private fun requestRefresh() {
+        fontSizeResultCache.clear()
         synchronized(refreshLock) {
             needsRefresh = true
+            // Do not wait for the next editor focus. Collapse consecutive A → B → A
+            // changes into a single repaint of the final selection.
+            main.removeCallbacks(dispatchRefresh)
+            main.post(dispatchRefresh)
         }
     }
 

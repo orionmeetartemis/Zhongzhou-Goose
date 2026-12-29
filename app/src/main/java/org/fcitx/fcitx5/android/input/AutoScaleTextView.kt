@@ -173,9 +173,13 @@ class AutoScaleTextView @JvmOverloads constructor(
         }
     }
 
+    // Capture the label's own style, never the font that a previous set painted on it.
+    private var originalLabelTypeface: Typeface? = null
+
     fun setFontTypeFace(key: String) {
         fontTypeFaceKey = key
-        setTypeface(FontProviders.resolveTypeface(key, typeface))
+        if (originalLabelTypeface == null) originalLabelTypeface = typeface ?: Typeface.DEFAULT
+        setTypeface(FontProviders.resolveTypeface(key, originalLabelTypeface))
         FontSets.initialize(context.applicationContext)
     }
 

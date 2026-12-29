@@ -49,7 +49,9 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeBundleArchive
 import org.fcitx.fcitx5.android.data.theme.ThemeFamily
 import org.fcitx.fcitx5.android.data.theme.ThemeFilesManager
-import org.fcitx.fcitx5.android.data.theme.ThemeKits
+import org.fcitx.fcitx5.android.data.theme.IconThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemeResource
+import org.fcitx.fcitx5.android.input.font.FontSets
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.candidates.candidateSurface
 import org.fcitx.fcitx5.android.input.font.FontRole
@@ -158,7 +160,10 @@ class ThemeFragment : SettingsPageFragment() {
     private fun importThemes(uris: List<Uri>) {
         val ctx = requireContext()
         val resolver = ctx.contentResolver
-        viewLifecycleOwner.lifecycleScope.withLoadingDialog(ctx) {
+        viewLifecycleOwner.lifecycleScope.withLoadingDialog(ctx, threshold = 0L) {
+            // Show progress before asking for components. A delayed non-cancelable dialog
+            // could otherwise cover the picker while the import is waiting for its answer.
+            var refreshAppearance = false
             val (successes, failures) = withContext(Dispatchers.IO) {
                 val successes = mutableListOf<String>()
                 val failures = mutableListOf<String>()
@@ -174,12 +179,16 @@ class ThemeFragment : SettingsPageFragment() {
                         }
                         val bytes = resolver.openInputStream(uri)?.use(ThemeBundleArchive::readArchive)
                             ?: error(ctx.getString(R.string.theme_import_file_unreadable))
-                        val message = if (ThemeBundleArchive.containsBundleManifest(bytes)) {
-                            val imported = ThemeBundleArchive.importBundle(bytes, reservedNames).getOrThrow()
+                        val message = if (ext == ThemeBundleArchive.FILE_EXTENSION || ThemeBundleArchive.containsBundleManifest(bytes)) {
+                            val parts = selectBundleComponents(ctx, bytes, name) ?: continue
+                            val imported = ThemeBundleArchive.importBundle(bytes, reservedNames, parts).getOrThrow()
                             reservedNames += imported.themes.map { it.name }
-                            ctx.getString(R.string.theme_bundle_imported, imported.themes.first().name)
+                            if (imported.themes.isNotEmpty()) refreshAppearance = true
+                            imported.themes.firstOrNull()?.let { ctx.getString(R.string.theme_bundle_imported, it.name) }
+                                ?: ctx.getString(R.string.theme_bundle_icons_installed, imported.iconThemeName)
                         } else {
                             val (_, theme, migrated) = ThemeFilesManager.importTheme(bytes, reservedNames = reservedNames).getOrThrow()
+                            refreshAppearance = true
                             reservedNames += theme.name
                             ctx.getString(if (migrated) R.string.theme_migrated else R.string.theme_zip_imported, theme.name)
                         }
@@ -192,9 +201,11 @@ class ThemeFragment : SettingsPageFragment() {
                 }
                 successes to failures
             }
-            // A bundle can write resources before a later entry fails validation.
-            ThemeManager.refreshThemes()
-            refreshFamilies()
+            if (successes.isEmpty() && failures.isEmpty()) return@withLoadingDialog
+            if (refreshAppearance) {
+                ThemeManager.refreshThemes()
+                refreshFamilies()
+            }
             val summary = ctx.getString(R.string.theme_batch_import_summary, successes.size, failures.size)
             when {
                 failures.isNotEmpty() -> {
@@ -703,6 +714,71 @@ class ThemeFragment : SettingsPageFragment() {
             .show()
     }
 
+    private fun bindingTitle(resource: ThemeResource): String = when (resource) {
+        ThemeResource.ICONS -> "绑定图标主题"
+        ThemeResource.FONTS -> "绑定字体集"
+    }
+
+    private fun resourceLabel(resource: ThemeResource, name: String): String = when (resource) {
+        ThemeResource.ICONS -> if (name == IconThemeManager.iconThemes.first().name) "默认（内置图标）" else name
+        ThemeResource.FONTS -> FontSets.displaySetName(name)
+    }
+
+    private fun currentBindings(family: ThemeFamily, resource: ThemeResource) =
+        listOfNotNull(family.light, family.dark).map { ThemeManager.binding(it, resource) }.distinct()
+
+    private fun bindingSummary(family: ThemeFamily, resource: ThemeResource): String {
+        val selected = currentBindings(family, resource)
+        if (selected.size > 1) return "浅色与深色设置不同，点此统一设置"
+        val name = selected.single() ?: return "跟随全局"
+        val available = when (resource) {
+            ThemeResource.ICONS -> IconThemeManager.iconThemes.any { it.name == name }
+            ThemeResource.FONTS -> FontSets.fontSetExists(requireContext(), name)
+        }
+        return if (available) resourceLabel(resource, name) else "$name（缺失，暂用全局）"
+    }
+
+    private fun showBindingPicker(family: ThemeFamily, resource: ThemeResource) {
+        val ctx = requireContext()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val names = when (resource) {
+                ThemeResource.ICONS -> IconThemeManager.iconThemes.map { it.name }
+                ThemeResource.FONTS -> FontSets.listFontSets(ctx)
+            }.distinct()
+            val global = when (resource) {
+                ThemeResource.ICONS -> IconThemeManager.globalTheme.name
+                ThemeResource.FONTS -> FontSets.activeGlobalSetName(ctx)
+            }
+            val current = currentBindings(family, resource)
+            // Index zero explicitly unlinks. A missing binding must also be removable, not
+            // pre-selected as if the user had already chosen to follow global settings.
+            val values = listOf(null) + names
+            var index = if (current.size == 1) values.indexOf(current.single()) else -1
+            val labels = listOf("跟随全局（解除绑定） · ${resourceLabel(resource, global)}") +
+                names.map { resourceLabel(resource, it) }
+            val dialog = MaterialAlertDialogBuilder(ctx)
+                .setTitle("${family.displayName} · ${bindingTitle(resource)}")
+                .setSingleChoiceItems(labels.toTypedArray(), index) { picker, position ->
+                    index = position
+                    (picker as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (index !in values.indices) return@setPositiveButton
+                    val name = values[index]
+                    try {
+                        ThemeManager.setBinding(family, resource, name)
+                        val result = name?.let { resourceLabel(resource, it) } ?: "跟随全局"
+                        ctx.toast("${family.displayName} · ${bindingTitle(resource)}：$result")
+                    } catch (error: IllegalArgumentException) {
+                        ctx.toast(error)
+                    }
+                }
+                .show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = index >= 0
+        }
+    }
+
     private fun showFamilyMenu(family: ThemeFamily) {
         val ctx = requireContext()
         val options = mutableListOf<ThemeActionSheetDialog.Option>()
@@ -712,15 +788,15 @@ class ThemeFragment : SettingsPageFragment() {
         val lightMonet = family.light as? Theme.Monet
         val darkMonet = family.dark as? Theme.Monet
 
-        ThemeKits.kitOf(family.primaryTheme)?.let { kit ->
+        for (resource in ThemeResource.entries) {
             options += ThemeActionSheetDialog.Option(
-                title = "使用配套布局",
-                subtitle = "应用「${kit.layoutProfile}」的键盘布局和操作键形状",
-                iconRes = R.drawable.ic_baseline_keyboard_24,
-            ) {
-                ThemeKits.applyLayout(kit)
-                onFamilySelected(family)
-            }
+                title = bindingTitle(resource),
+                subtitle = bindingSummary(family, resource),
+                iconRes = when (resource) {
+                    ThemeResource.ICONS -> R.drawable.ic_icon_theme_24
+                    ThemeResource.FONTS -> R.drawable.ic_baseline_text_format_24
+                },
+            ) { showBindingPicker(family, resource) }
         }
         when {
             family.isRandom -> {
@@ -1103,7 +1179,7 @@ class ThemeFragment : SettingsPageFragment() {
                 },
                 ThemeActionSheetDialog.Option(
                     title = if (secondary != null) "亮/暗双模主题集合包" else "主题集合包",
-                    subtitle = "导出为 .${ThemeBundleArchive.FILE_EXTENSION}，含主题、布局、图标、字体与音效",
+                    subtitle = "导出为 .${ThemeBundleArchive.FILE_EXTENSION}，含外观、贴图及已绑定的字体集和图标主题",
                     iconRes = R.drawable.ic_baseline_extension_24,
                 ) {
                     exportAsFullBundle = true
@@ -1126,7 +1202,7 @@ class ThemeFragment : SettingsPageFragment() {
                         if (fullBundle) {
                             ThemeBundleArchive.exportBundle(listOfNotNull(exported, exportedDark), out).getOrThrow()
                         } else {
-                            ThemeFilesManager.exportTheme(exported, out).getOrThrow()
+                            ThemeFilesManager.exportTheme(exported.copy(boundFontSet = null), out).getOrThrow()
                         }
                     } ?: error("无法打开输出文件")
                 }
@@ -1253,10 +1329,9 @@ internal fun bindFloatingCandidatePreview(container: LinearLayout, theme: Theme)
         ctx.getString(R.string.text_keyboard_layout_preview),
         ctx.getString(R.string.custom_theme_preview_candidate)
     )
-    val customTheme = theme as? Theme.Custom
-    org.fcitx.fcitx5.android.input.font.FontSets.withPreviewFontSet(
+    FontSets.withPreviewFontSet(
         ctx,
-        customTheme?.boundFontSet,
+        ThemeManager.binding(theme, ThemeResource.FONTS),
         null,
     ) {
         items.forEachIndexed { index, word ->

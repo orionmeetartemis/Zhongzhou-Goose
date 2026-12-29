@@ -105,6 +105,12 @@ class SubModeSchemaLabelsTest {
         assertNull(SubModeManager.resolveSelectedSchemaAction(emptyArray()))
     }
 
+    @Test fun duplicateDisplayNamesRetainBothSchemaIdsForRename() {
+        val menu = schemaMenu(action(100, "fx_t9", names.first()), action(101, "wanxiang_t9", names.first()))
+        assertEquals(listOf(names.first() to "fx_t9", names.first() to "wanxiang_t9"),
+            SubModeManager.schemaOptions(menu, names.first()))
+    }
+
     private val names = listOf("万象拼音", "万象九键")
     private val ids = listOf("wanxiang", "wanxiang_t9")
 

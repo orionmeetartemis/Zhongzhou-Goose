@@ -20,6 +20,7 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import org.fcitx.fcitx5.android.data.theme.ThemeSurface
 import org.fcitx.fcitx5.android.data.theme.keySurfaceImages
+import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.data.theme.surfaceDrawable
 import org.fcitx.fcitx5.android.data.theme.pressedSurface
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
@@ -111,9 +112,9 @@ abstract class KeyView(
     internal val keyFaceHorizontalInset: Int
         get() = if (!bordered && def.viewId == R.id.button_space) dp(10) else hMargin
     internal val keyFaceLeftInset: Int
-        get() = if (themeKeyAddress?.let(theme::keySurfaceImages)?.joinLeft == true) 0 else keyFaceHorizontalInset
+        get() = if (keyImages()?.joinLeft == true) 0 else keyFaceHorizontalInset
     internal val keyFaceRightInset: Int
-        get() = if (themeKeyAddress?.let(theme::keySurfaceImages)?.joinRight == true) 0 else keyFaceHorizontalInset
+        get() = if (keyImages()?.joinRight == true) 0 else keyFaceHorizontalInset
     internal val keyFaceVerticalInset: Int
         get() = if (!bordered && def.viewId == R.id.button_space) spaceBarVerticalInset(bounds.height()) else vMargin
 
@@ -148,6 +149,31 @@ abstract class KeyView(
             field = value
             applySurfaceBackground(height)
         }
+    private var visibleLetterSlot = (def as? KeyDef.Appearance.Text)?.displayText?.let(IconTheme::letterSlotOf)
+    private val lowercaseLetterFace get() = visibleLetterSlot?.startsWith("keys.letter.lowercase.") == true
+
+    private fun keyImages() = visibleLetterSlot?.let(theme::keySurfaceImages)
+        ?: themeKeyAddress?.let(theme::keySurfaceImages)
+
+    internal fun updateLetterFaceCase(displayText: CharSequence) {
+        val next = IconTheme.letterSlotOf(displayText.toString())
+        if (next != visibleLetterSlot) {
+            val custom = theme as? Theme.Custom
+            val hasCaseMaterial = custom != null && (next?.let { it in custom.keySurfaceImages } == true ||
+                visibleLetterSlot?.let { it in custom.keySurfaceImages } == true ||
+                ThemeSurface.LETTER_LOWERCASE in custom.surfaceImages ||
+                ThemeSurface.LETTER_LOWERCASE_PRESSED in custom.surfaceImages)
+            visibleLetterSlot = next
+            if (hasCaseMaterial) {
+                applyStickyAwareBackground()
+                setupPressHighlight(pressHighlightMask)
+                applySurfaceBackground(height)
+                requestLayout()
+            }
+        }
+        if (this is TextKeyView && iconLayer?.isLetterIcon == true) iconLayer?.refresh(force = false)
+    }
+
     private var spaceDecoration: ImageView? = null
     private val directionalHints = mutableListOf<AutoScaleTextView>()
     private var cornerScale = 1f
@@ -436,6 +462,7 @@ abstract class KeyView(
             ThemeSurface.ACTION to ThemeSurface.ACTION_PRESSED
         def.viewId == R.id.button_space || def.viewId == R.id.button_layout_switch ||
             def.variant == Variant.Alternative -> ThemeSurface.FUNCTION to ThemeSurface.FUNCTION_PRESSED
+        lowercaseLetterFace -> ThemeSurface.LETTER_LOWERCASE to ThemeSurface.LETTER_LOWERCASE_PRESSED
         else -> ThemeSurface.LETTER to ThemeSurface.LETTER_PRESSED
     }
 
@@ -451,7 +478,7 @@ abstract class KeyView(
             return
         }
         val (normalSlot, pressedSlot) = surfaceSlot()
-        val images = themeKeyAddress?.let(theme::keySurfaceImages)
+        val images = keyImages()
         val mode = if (images?.preserveArt == true) ScaleMode.PRESERVE_ART else ScaleMode.KEYCAP
         val ownNormal = images?.normal?.let { ThemeSurfaceImage.drawable(it, mode = mode) }
         val ownPressed = images?.pressed?.let { ThemeSurfaceImage.drawable(it, mode = mode) }
@@ -465,10 +492,15 @@ abstract class KeyView(
             R.id.button_backspace -> ThemeSurface.BACKSPACE_PRESSED
             else -> null
         }?.let { theme.surfaceDrawable(it) }
-        val normal = ownNormal ?: specialNormal ?: theme.surfaceDrawable(normalSlot) ?: theme.surfaceDrawable(ThemeSurface.KEY)
+        val normal = ownNormal ?: specialNormal ?: theme.surfaceDrawable(normalSlot)
+            ?: ThemeSurface.LETTER.takeIf { normalSlot == ThemeSurface.LETTER_LOWERCASE }?.let { theme.surfaceDrawable(it) }
+            ?: theme.surfaceDrawable(ThemeSurface.KEY)
         val pressed = ownPressed ?: if (ownNormal != null) null
             else if (def.viewId == R.id.button_space && specialNormal != null) specialPressed
-            else specialPressed ?: theme.surfaceDrawable(pressedSlot) ?: theme.surfaceDrawable(ThemeSurface.KEY_PRESSED)
+            else specialPressed ?: theme.surfaceDrawable(pressedSlot)
+                ?: ThemeSurface.LETTER_PRESSED.takeIf { pressedSlot == ThemeSurface.LETTER_LOWERCASE_PRESSED }
+                    ?.let { theme.surfaceDrawable(it) }
+                ?: theme.surfaceDrawable(ThemeSurface.KEY_PRESSED)
         updateSpaceDecoration(
             if (def.viewId == R.id.button_space && ownNormal == null && specialNormal == null)
                 theme.surfaceDrawable(ThemeSurface.SPACE_DECORATION)
@@ -1927,7 +1959,7 @@ class ImageAltTextKeyView(
 
     fun reapplyIconThemeOverride() {
         if (iconSlot == null) return
-        val iconInfo = IconThemeManager.resolveIconDrawableInfo(iconSlot)
+        val iconInfo = IconThemeManager.resolveIconDrawableInfo(iconSlot, dark = theme.isDark)
         if (iconInfo == null) {
             img.setImageResource(defaultSrc)
             iconThemeTintWithTheme = null
@@ -2510,8 +2542,8 @@ class ImageKeyView(
         val slot = if (asciiMode) iconSlotAlt ?: iconSlot else iconSlot
         if (slot == null) return
         val explicit = iconSlot?.takeIf { asciiMode && hasExplicitIconSlot && it != slot }
-        val iconInfo = explicit?.let { IconThemeManager.resolveIconDrawableInfo(it) }
-            ?: IconThemeManager.resolveIconDrawableInfo(slot)
+        val iconInfo = explicit?.let { IconThemeManager.resolveIconDrawableInfo(it, dark = theme.isDark) }
+            ?: IconThemeManager.resolveIconDrawableInfo(slot, dark = theme.isDark)
         if (iconInfo == null) {
             iconThemeTintWithTheme = null
             // 主题没有该槽位时回落到内置图标。ASCII 态有自己的一枚，不能沿用中文态那枚，
@@ -2576,7 +2608,7 @@ class ImageTextKeyView(
 
     fun reapplyIconThemeOverride() {
         if (iconSlot == null) return
-        val iconInfo = IconThemeManager.resolveIconDrawableInfo(iconSlot)
+        val iconInfo = IconThemeManager.resolveIconDrawableInfo(iconSlot, dark = theme.isDark)
         if (iconInfo == null) {
             img.setImageResource(defaultSrc)
             iconThemeTintWithTheme = null

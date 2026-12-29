@@ -127,7 +127,7 @@ class WebDavClient(
         }
     }
 
-    fun download(relativePath: String, target: File, trustedRoot: File) {
+    fun download(relativePath: String, target: File, trustedRoot: File, maxBytes: Long = Long.MAX_VALUE) {
         val url = config.fileUrl(relativePath)
         val request = authorized(Request.Builder().url(url).get())
         client.newCall(request).execute().use { response ->
@@ -137,7 +137,17 @@ class WebDavClient(
             // atomic replacement succeeds. The root is also checked by the engine before this
             // call, then used here to reject redirected paths and unsafe temporary files.
             FileUtil.writeAtomically(target, trustedRoot) { output ->
-                body.byteStream().use { input -> input.copyTo(output) }
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var remaining = maxBytes
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        if (count > remaining) throw IOException("文件超过下载上限")
+                        output.write(buffer, 0, count)
+                        remaining -= count
+                    }
+                }
             }
         }
     }

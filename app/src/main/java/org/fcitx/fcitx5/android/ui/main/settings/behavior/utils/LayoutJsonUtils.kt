@@ -234,6 +234,26 @@ object LayoutJsonUtils {
         return candidates.firstOrNull { it in existing } ?: id ?: label
     }
 
+    /** Resolve layer actions for the keyboard, assistant and clipboard with identical precedence. */
+    internal inline fun resolveLayerTarget(raw: String, base: String, exists: (String) -> Boolean): String? {
+        val target = raw.trim()
+        if (target.isEmpty() || isVariantSubModeLabel(target) || ":$VARIANT_SUBMODE_PREFIX" in target) return null
+        // An explicitly named layer is never an ordinary schema child with the same suffix.
+        if (isLayerSubModeLabel(target)) return "$base:$target".takeIf(exists)
+        if (':' in target) {
+            val suffix = target.substringAfter(':')
+            if (suffix.isEmpty()) return null
+            val local = "$base:$suffix"
+            if (exists(local)) return local
+            if (!isLayerSubModeLabel(suffix)) {
+                val layer = "$base:${toLayerSubModeLabel(suffix)}"
+                if (exists(layer)) return layer
+            }
+        }
+        if (exists(target)) return target
+        return "$base:${toLayerSubModeLabel(target)}".takeIf(exists)
+    }
+
     private val KEY_FIELD_ORDER = listOf(
         "type",
         "modifier",
@@ -1774,7 +1794,6 @@ object LayoutJsonUtils {
                 }
                 if (config.pinLastKey) auxBarObj["pin_last_key"] = JsonPrimitive(true)
                 config.t9?.let { auxBarObj["t9"] = auxBarT9ConfigToJson(it) }
-                config.codeChoicesJson()?.let { auxBarObj["code_choices"] = it }
                 layoutAuxBarKeys[overrideKey]?.takeIf { it.isNotEmpty() }?.let { keys ->
                     auxBarObj["keys"] = JsonArray(keys.map { keyMap ->
                         JsonObject(
@@ -1852,7 +1871,8 @@ object LayoutJsonUtils {
 
         // A mode-only child deliberately has no rows: runtime keeps its normal row fallback.
         // Keep these owners rather than fabricating an empty (invalid) keyboard arrangement.
-        (layoutCandidateFilterModes.keys + layoutAuxBarConfigs.keys).forEach { key ->
+        (layoutCandidateFilterModes.keys + layoutAuxBarConfigs.keys + layoutHeightPercentOverrides.keys +
+            layoutHeightPercentOverridesLandscape.keys).forEach { key ->
             val identity = parseEntryKey(key) ?: return@forEach
             if (identity.isSplit) return@forEach
             val bucket = buckets.getOrPut(identity.layoutName) { Bucket() }

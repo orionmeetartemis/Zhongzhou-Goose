@@ -83,9 +83,7 @@ class IconThemeListActivity : SettingsUiActivity() {
 
     private val onListChangeListener = IconThemeManager.OnIconThemeListChangeListener { refreshThemes() }
     private val onThemeChangeListener = IconThemeManager.OnIconThemeChangeListener { refreshThemes() }
-    private val onKeyboardThemeChangeListener = ThemeManager.OnThemeChangeListener {
-        adapter.notifyDataSetChanged()
-    }
+    private val onKeyboardThemeChangeListener = ThemeManager.OnThemeChangeListener { refreshThemes() }
 
     private val jsonImportLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -141,7 +139,7 @@ class IconThemeListActivity : SettingsUiActivity() {
         root.addView(recyclerView, LinearLayout.LayoutParams(matchParent, 0, 1f))
 
         setContentView(root)
-
+        refreshThemes()
     }
 
     private fun iconScaleControl(): LinearLayout {
@@ -363,6 +361,12 @@ class IconThemeListActivity : SettingsUiActivity() {
     }
 
     private fun refreshThemes() {
+        val bound = IconThemeManager.boundThemeName
+        supportActionBar?.subtitle = bound?.let { name ->
+            val label = if (name == builtinDefault.name) getString(R.string.default_) else name
+            val missing = if (name != IconThemeManager.activeTheme.name) getString(R.string._not_available_) else ""
+            "${getString(R.string.fontset_bound_active_profile)} · $label$missing"
+        }
         adapter.notifyDataSetChanged()
     }
 
@@ -381,9 +385,9 @@ class IconThemeListActivity : SettingsUiActivity() {
                 NEW_ITEM -> holder.ui.bindNew()
                 else -> {
                     val theme = themes[position - THEME_OFFSET]
-                    val isActive = theme.name == IconThemeManager.activeTheme.name
+                    val isGlobal = theme.name == IconThemeManager.globalTheme.name
                     val isDefault = theme.name == builtinDefault.name
-                    holder.ui.bind(theme, isActive, isDefault)
+                    holder.ui.bind(theme, isGlobal, isDefault)
                     holder.ui.setEditAction(
                         visible = !isDefault,
                         onClick = {
@@ -439,7 +443,10 @@ class IconThemeListActivity : SettingsUiActivity() {
             .setItems(names) { _, which ->
                 val source = customThemes[which]
                 val duplicated = source.copy(name = generateCopyName(source.name))
-                IconThemeManager.saveTheme(duplicated)
+                if (runCatching { IconThemeManager.saveTheme(duplicated, requireNewName = true) }.isFailure) {
+                    Toast.makeText(this, R.string.save_failed, Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
                 refreshThemes()
                 Toast.makeText(this, getString(R.string.icon_theme_duplicated), Toast.LENGTH_SHORT).show()
                 startActivity(
@@ -689,7 +696,8 @@ class ThemeThumbnailUi(private val context: android.content.Context, private val
         }
         nameText.text = if (isDefault) activity.getString(R.string.default_) else theme.name
         nameText.setTextColor(if (isActive) accent else primary)
-        activeIndicator.visibility = android.view.View.GONE
+        activeIndicator.visibility = if (isActive) android.view.View.VISIBLE else android.view.View.GONE
+        activeIndicator.text = "全局选择"
         applySelectionBackground(isActive)
         setEditAction(visible = !isDefault, onClick = null)
     }

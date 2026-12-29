@@ -9,6 +9,7 @@ import org.fcitx.fcitx5.android.utils.errorRuntime
 import org.fcitx.fcitx5.android.utils.withTempDir
 import org.fcitx.fcitx5.android.utils.FileUtil
 import org.fcitx.fcitx5.android.utils.readBounded
+import org.fcitx.fcitx5.android.utils.copyBoundedTo
 import org.fcitx.fcitx5.android.utils.compatibleZipInputStream
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
@@ -36,6 +37,7 @@ object ThemeFilesManager {
      */
     private const val MAX_IMPORT_ARCHIVE_BYTES = 16 * 1024 * 1024
     internal const val MAX_IMPORT_JSON_BYTES = 1024 * 1024
+    internal const val MAX_SURFACE_IMAGE_BYTES = 16 * 1024 * 1024
     private const val MAX_IMPORT_ENTRY_BYTES = 16L * 1024 * 1024
     private const val MAX_IMPORT_TOTAL_BYTES = 32L * 1024 * 1024
     private const val MAX_IMPORT_ENTRIES = 512
@@ -173,9 +175,36 @@ object ThemeFilesManager {
     }
 
     @Synchronized
-    internal fun saveEditedTheme(theme: Theme.Custom, cropped: File?, source: File?, requireNewName: Boolean = false): Theme.Custom {
+    internal fun saveEditedTheme(
+        theme: Theme.Custom, cropped: File?, source: File?, requireNewName: Boolean = false, toolbar: File? = null,
+    ): Theme.Custom {
         ThemeStoragePaths.requireName(theme.name)
         require(!requireNewName || !themeFile(theme).exists()) { appContext.getString(R.string.theme_name_in_use, theme.name) }
+        if (toolbar == null) return publishEditedTheme(theme, cropped, source)
+
+        // The editor may restore a cache path through a different alias of the app directory.
+        val draftPath = requireNotNull(theme.surfaceImages[ThemeSurface.BAR])
+        require(toolbar.canonicalFile == File(draftPath).canonicalFile)
+        val directory = File(themeDir().canonicalFile, "surfaces-${UUID.randomUUID()}")
+        check(directory.mkdir()) { "无法创建工具栏背景目录" }
+        val image = File(directory, if (toolbar.name.endsWith(".9.png")) "bar.9.png" else "bar.png")
+        var published = false
+        try {
+            FileUtil.writeAtomically(image) { output ->
+                toolbar.inputStream().use { it.copyBoundedTo(output, MAX_SURFACE_IMAGE_BYTES.toLong()) }
+            }
+            ThemeSurfaceImage.validate(image)
+            val prepared = theme.copy(surfaceImages = theme.surfaceImages + (ThemeSurface.BAR to image.path))
+            return publishEditedTheme(prepared, cropped, source).also { published = true }
+        } finally {
+            if (!published) {
+                image.delete()
+                directory.delete()
+            }
+        }
+    }
+
+    private fun publishEditedTheme(theme: Theme.Custom, cropped: File?, source: File?): Theme.Custom {
         if (cropped == null || theme.backgroundImage == null) {
             saveThemeFiles(theme)
             return theme

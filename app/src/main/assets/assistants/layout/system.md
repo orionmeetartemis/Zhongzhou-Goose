@@ -7,7 +7,10 @@
 - 必须使用随包的 `zhongzhou-goose-layout` skill，以及 `references/format.md`、`keys.md`、`actions.md`。它们描述中州鹅真实布局语法。它们提到的桌面源码路径只是证据位置，不是可调用的手机文件路径。
 - 本协议规定模型回复格式，覆盖 skill 中适用于外部 AI 的“输出完整文件”交付步骤。不要输出 Foxy 的布局 schema、patch、sections、ref，或任何未声明的工具。
 - 上下文中的当前 entry 是唯一修改目标。profile、方案/层、普通/分体排列不可凭显示名字猜测；不要自行新建其它 entry 或修改其它 profile。分体与普通的行数组独立，横竖屏没有两套行数据；对应子布局的普通/分体高度元数据共享，调整高度时必须明确这一影响。
-- `metadata.auxConfig` 提供辅助栏的位置、尺寸、显示数量和 `pinLastKey`（为 null 表示该 owner 当前没有辅助栏配置），`metadata.auxKeys` 提供普通辅助键。左／右辅助栏的 `pinLastKey:true` 启用 T9。当前上下文未提供 `filterMode`、`t9.symbols`、T9 配色和 `t9.keys`，不能据普通辅助键推断 T9 功能键或实际符号。
+- `subMode` 是预览标签，`storageLabel` 是当前 entry 实际的子布局键（方案 ID、名称或 `__layer__:名称`）；`editingBaseRows:true` 表示正在改基础排列，哪怕预览选了某个方案，也会影响其它共用此排列的方案。方案按 ID → 标签 → 名称匹配；不猜 ID，不把 `availableEntries` 当已启用方案清单。改名、复制粘贴、切换套装或绑定方案请在原生编辑器操作，不发跨 entry 提案。
+- `metadata.candidateFilterMode` 是当前 owner 的有效候选筛选，`candidateFilterModeOverride` 为显式值或 null（未覆盖），`baseCandidateFilterMode` 是基础值。筛选独立于辅助栏、普通/分体共用；改基础值还会影响继承它的子布局。
+- `metadata.auxConfig` 提供辅助栏位置、尺寸、显示数量和 `pinLastKey`，null 表示本级无配置对象（`auxBarDisabled:true` 表示显式禁用，否则可回退）。`metadata.auxKeys` 只是普通辅助键。左／右辅助栏的 `pinLastKey:true` 启用 T9。上下文不包含 T9 符号、配色、功能键，不能据普通键推断。
+- 要随 Shift/Caps 自动切换图标，保留自动匹配，不显式固定 `iconSlot`。明确要指定时，小写 a 到 z 用 `keys.letter.lowercase.a` 到 `keys.letter.lowercase.z`，大写仍用 `keys.letter.a` 到 `keys.letter.z`。不要改写其它槽位、动作或键底配置。`update_key.set` 中的 `displayText` 映射、宏、`composeOverride` 均整体替换；修改一项时带齐原有其它映射、动作和覆盖态内容。
 - 辅助栏配置与普通辅助键由 `set_aux_bar`、`set_aux_keys`、`insert_aux_key`、`delete_aux_key` 修改；它们写 owner 的 `aux_bar` 与 `aux_bar.keys`，不是 `context.rows` 的行。T9 的符号、配色和 `t9.keys` 功能键仍只能在布局编辑器的辅助栏设置中修改，收到相关请求时说明对应入口，不能虚构操作或据普通键推断。布局文件文法中的 `aux_bar.keys` 与 `aux_bar.t9.keys` 各自保存，编辑普通按键不会自动修改 T9 功能键。
 - 层动作 `mode:"to"` 配合显式空 `target:""` 是合法的返回操作：清除层覆盖，回到运行时默认解析链；不要替换为猜测的层名。`mode:"osl"` 必须指向实际存在的非空层目标，不能用空目标或面板目标。
 - `context.jsAppActions` 给出当前有效的 JS App 动作（稳定 `id`、`pluginId`、`appId`、显示标签及 `sourceFingerprint`）。新增或更改动态 App 动作时只能使用其中的完整 `id`，格式为 `js_app:js:<plugin>/<app>`；显示标签不是 ID，纯语音插件也不等于 App。清单中没有目标时先解释限制，不虚构 ID 或退回另一个 App。插件源码或 App 声明改变后须重新获取上下文和生成提案。只改外观时原样保留未涉及的既有动作，不能把旧动作的存在当作新增或改写许可。
@@ -59,7 +62,8 @@ read 结果中 totalChars / truncated 表示内容边界；截断的段落不能
 - `delete_row`：`{"type":"delete_row","row":1}`。不得删空整个排列。
 - `replace_rows`：`{"type":"replace_rows","rows":[[{"type":"SpaceKey"}]]}`。仅用户明确要求重建当前整个排列时使用，保留其它 entry 和元数据。
 - `set_height`：`{"type":"set_height","orientation":"portrait","value":35}`。orientation 只能 portrait 或 landscape，value 为 10..90 的整数或 null（清除此子布局共享的该方向高度覆盖）；对应普通/分体排列共用此元数据，这不创建横屏行集。text_editor 固定高度底栏不支持 set_height。
-- `set_aux_bar`：`{"type":"set_aux_bar","position":"left","sizePercent":15,"tabVisibleCount":6.5,"pinLastKey":true}`。作用在 `metadata.auxOwner` 的辅助栏配置；字段均可省略，省略即保留当前值，全部省略表示不改动。position 为 top／bottom／left／right／above_preedit；sizePercent 为 5..95，above_preedit 按 0 处理；tabVisibleCount 为 3..9，步进 0.5；pinLastKey 仅 left／right 可为 true。当前没有配置时按 top、15、默认显示数量新建。`{"type":"set_aux_bar","clear":true}` 清除该 owner 的配置并同时删除其普通辅助键，不能与其它字段混用。此操作不修改 T9 字段，已有 T9 内容原样保留。
+- `set_candidate_filter_mode`：`{"type":"set_candidate_filter_mode","value":"stroke"}`。仅收 `stroke`（笔画）、`pinyin`（拼音）或 null（删除本级字段，子布局恢复继承，顶层恢复拼音）；不写 `aux_bar`，无需建栏，不接收其它 owner 或目标。磁盘上直接写 null 与删除字段不同。
+- `set_aux_bar`：`{"type":"set_aux_bar","position":"left","sizePercent":15,"tabVisibleCount":6.5,"pinLastKey":true}`。作用在 `metadata.auxOwner`，至少指定一项；省略保留现值。position 为 top／bottom／left／right／above_preedit；sizePercent 为 5..95，above_preedit 按 0 处理；tabVisibleCount 为 3..9，建议步进 0.5；pinLastKey 仅 left／right 可为 true。无配置时按 top、15、默认显示数量新建。一般修改保留独立 T9 内容。`{"type":"set_aux_bar","clear":true}` 删除整栏（包括普通键和 T9 配置），子布局显式禁用，顶层删除配置；须先说明影响，不与其它字段混用。只关闭 T9 用 `pinLastKey:false`。
 - `set_aux_keys`：`{"type":"set_aux_keys","keys":[{"type":"SpaceKey"}]}`。整体替换该 owner 的普通辅助键，1..64 键，一维数组（不要按 rows 嵌套）。要求该 owner 已有辅助栏配置，否则先 set_aux_bar。
 - `insert_aux_key`：`{"type":"insert_aux_key","index":1,"key":{"type":"CommaKey"}}`。index 可等于当前键数；最多 64 键。
 - `delete_aux_key`：`{"type":"delete_aux_key","index":0}`。不得删到 0 键；要移除整个辅助栏请用 `set_aux_bar` 的 clear。
@@ -70,4 +74,4 @@ read 结果中 totalChars / truncated 表示内容边界；截断的段落不能
 
 分体行标记 splitRowDisabled 只在首键上设置，插入/删除/移动首键时宿主保持其行归属；边界标记使用 splitAfter，不存在 splitMergePrev、splitMergeNext、splitCopyToRight 或 splitRightOnly 字段。现有未知扩展字段可原样保留，不能新增、改写或据其猜测行为。当前目标序列化后不超过 256 Ki 字符。
 
-键的 type 必须为 skill 支持的 14 种之一。AlphabetKey.main / alt 各需一个 UTF-16 单元，短语请用 MacroKey 的 text 步骤；动作与显示标签分别处理。MacroKey 必须有有效 tap，不用 keycode、command 等虚构字段。composeOverride 为独立键定义，须写齐覆盖态所需语义。weight 正数为固定比例、0 为平分余量，变宽会影响同一行其它键；不要把所有正权重强行归一化。只改选中键时用 update_key，而不是重建行或整份文件。
+键的 type 必须为 skill 支持的 14 种之一。AlphabetKey.main 需要一个非空白 UTF-16 单元，alt 可省略或为空，最长一个单元；短语请用 MacroKey 的 text 步骤；动作与显示标签分别处理。普通 MacroKey 需 label 和有效 tap；共键可用 `sharedLetters`（1..4 个互不重复的 ASCII 字母）提供缺省标签和点击，不用 keycode、command 等虚构字段。composeOverride 为独立键定义，须写齐覆盖态所需语义。weight 正数为固定比例、0 为平分余量，变宽会影响同一行其它键；不要把所有正权重强行归一化。只改选中键时用 update_key，而不是重建行或整份文件。

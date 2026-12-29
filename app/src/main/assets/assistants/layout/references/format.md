@@ -13,13 +13,13 @@ Entry   := Rows | {
   "default": Rows,
   "__meta__": Metadata?,
   "__variant__:split": Rows?,
-  SchemaId: Rows | { "default": Rows, "__variant__:split": Rows?, "__meta__": Metadata? },
+  SchemaIdOrName: Rows | { "default": Rows, "__variant__:split": Rows?, "__meta__": Metadata? },
   "__layer__:名称": Rows | { "default": Rows, "__variant__:split": Rows?, "__meta__": Metadata? }
 }
 Rows    := [ [ Key, Key, ... ], ... ]
 ```
 
-上面的问号和 SchemaId 是文法说明，不能粘进 JSON。实际范例见[层与分体文件](<../examples/02-layers-split.json>)。只有需要元数据、方案或 split 时才把数组提升成对象，并把原数组放入 `default`；不要丢原有内容。
+上面的问号和 SchemaIdOrName 是文法说明，不能粘进 JSON。实际范例见[层与分体文件](<../examples/02-layers-split.json>)。只有需要元数据、方案或 split 时才把数组提升成对象，并把原数组放入 `default`；不要丢原有内容。
 
 推荐：根至少一个有效布局，行和键都非空。新文件仅用 `default`，不新建空字符串回退键。顶层 `default` 是全局回退布局；`rime.default` 是 Rime 无专用条目时的普通排列，两者不是同一层。
 
@@ -42,7 +42,9 @@ Rows    := [ [ Key, Key, ... ], ... ]
 | split | 该子布局内 `__variant__:split`，与它自己的 `default` 同级 |
 | 编辑器 entryKey | 内部选择标识，例如 `rime:luna_pinyin:__variant__:split`；不能把它直接平铺成根 JSON 键 |
 
-用户起的布局名、层名避免空串、冒号和保留前缀；机器键 `__layer__:`、`__variant__:` 自带冒号，不能任意 split 或删去。`__meta__`、`default` 及空字符串是结构键。未知 `__variant__:xxx` 可能被兼容成普通子布局保留，并不会创建一种新运行形态。([P1](<sources.md#p1>)、[E1](<sources.md#e1>))
+新增或重命名时，方案子布局可手填或从已启用方案中选 ID（优先）或实际名称，如 `fx_t9` 或 `九键`。两者是可匹配的不同键，不是别名同步写入。已有名称键继续用原键；ID 与名称都有可用行时先取 ID。改名须一并检查指向原对象的宏（含合成态、辅助键和 T9）、`displayText` 映射、分体行及全部元数据。遇同级重名或同一映射两键值冲突先停止，不覆盖。
+
+共享布局、输入法布局、子布局及 `__layer__:` 后的自定义名称不得为空、带首尾空白、控制字符、冒号、斜杠、反斜杠或以 `__` 开头；保留 `default`、`@builtin`、`@wanxiang-number`、`constructor`、`prototype`、`.`、`..`。顶层回退 `default`、普通排列 `default`（旧式 `""` 二选一）、`__meta__`、`__layer__:名称`、`__variant__:split` 是结构，不能挪作用户名称、重复嵌套或任意拆分。旧磁盘解析可保留未知变体，严格传输不接受，不要批量删改原文件。([P1](<sources.md#p1>))
 
 <a id="selection"></a>
 ## 选择与回退顺序
@@ -80,6 +82,7 @@ Rows    := [ [ Key, Key, ... ], ... ]
 
 | 字段 | 规范值 | 行为 |
 | --- | --- | --- |
+| candidate_filter_mode | `pinyin` / `stroke` | 拼音或笔画筛选；子布局缺省继承 base，base 缺省拼音。独立于 `aux_bar` 及 T9 |
 | keyboard_height_percent | 整数 10..90 | 该布局键盘总高度覆盖；不是行高 |
 | keyboard_height_percent_landscape | 整数 10..90 | 横屏优先；缺省回普通高度，再随布局/全局偏好回退 |
 | aux_bar.position | top / bottom / left / right / above_preedit | 辅助选择栏位置；省略或未知位置不构造有效配置 |
@@ -88,6 +91,8 @@ Rows    := [ [ Key, Key, ... ], ... ]
 | aux_bar.pin_last_key | 布尔，缺省 false | left/right 的 T9 模式开关；保存沿用此字段名 |
 | aux_bar.keys | 一维按键对象数组 | 普通辅助键，使用键型/宏文法；与 T9 功能键独立 |
 | aux_bar.t9 | 对象，可省略 | T9 独立符号、颜色及功能键，见下文 |
+
+候选筛选单独按 ID → 标签 → 名称取首个存在的子布局（包括仅有元数据的子布局），不要求能提供行。该对象没有筛选字段就查 base，不继续试后面的别名。显式 null 或非法值按拼音处理；要继承请省略字段，不要写 null。强制层看层自身再回 base。只有筛选设置而没有自定义行也可保存，例如 `{"rime":{"九键":{"__meta__":{"candidate_filter_mode":"stroke"}}}}`；保留这类对象，不用空行占位。
 
 推荐完整片段：
 

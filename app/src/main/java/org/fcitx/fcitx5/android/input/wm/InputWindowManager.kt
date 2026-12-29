@@ -174,4 +174,11 @@ class InputWindowManager : UniqueViewComponent<InputWindowManager, FrameLayout>(
     fun isAttached(window: InputWindow) = currentWindow === window
 
     fun currentWindowOrNull(): InputWindow? = currentWindow
+
+    /** Whole InputView replacement also ends the active window's engine and listener work. */
+    fun onScopeTeardown() {
+        currentWindow?.onDetached()
+        currentWindow = null
+        currentView = null
+    }
 }

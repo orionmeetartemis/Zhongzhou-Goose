@@ -41,6 +41,7 @@ enum class ThemeSurface {
     BAR,
     KEY, KEY_PRESSED,
     LETTER, LETTER_PRESSED,
+    LETTER_LOWERCASE, LETTER_LOWERCASE_PRESSED,
     FUNCTION, FUNCTION_PRESSED,
     ACTION, ACTION_PRESSED,
     CANDIDATE, CANDIDATE_PRESSED, CANDIDATE_HIGHLIGHT,
@@ -56,6 +57,7 @@ internal fun Theme.surfaceDrawable(surface: ThemeSurface, useNinePatch: Boolean 
             // 空格与相邻按键都要填满实际键帽高度，避免宽贴图居中后在上下留白。
             ThemeSurface.KEY, ThemeSurface.KEY_PRESSED,
             ThemeSurface.LETTER, ThemeSurface.LETTER_PRESSED,
+            ThemeSurface.LETTER_LOWERCASE, ThemeSurface.LETTER_LOWERCASE_PRESSED,
             ThemeSurface.FUNCTION, ThemeSurface.FUNCTION_PRESSED,
             ThemeSurface.ACTION, ThemeSurface.ACTION_PRESSED,
             ThemeSurface.BACKSPACE, ThemeSurface.BACKSPACE_PRESSED,

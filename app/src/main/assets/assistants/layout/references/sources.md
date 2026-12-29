@@ -2,6 +2,8 @@
 
 ## baseline
 
+本次布局重构涉及以下规则时，优先看当前分支而非下方旧版行号：`LayoutObjects.validName/transform`、`LayoutTransferValidation`、`LayoutJsonUtils.resolveSubLayoutStorageLabel/resolveDisplayText/resolveCandidateFilterMode/convertToSaveJson`、`LayoutDataManager.loadSharedLayout`、`SchemaKeyboardBindings`、`CurrentLayoutSource`、`IconTheme.letterSlotOf/resolveEnabledIcon`、`KeyFaceIconLayer`、`LayoutAssistantPatch` 与 `LayoutAssistantWorkspace`。下方网页与上游测试数据只代表各自记录的历史版本。
+
 长按菜单、文件夹及布局助手查询依据 `PopupProfiles`、`PopupCandidate`、`PopupComponent`、`TextKeyboard`、`LayoutJsonUtils`、`LayoutMenuCapabilities` 与 `LayoutAssistantPatch`。字段与回退顺序见 [弹出菜单配置](<special-layouts.md#popup-presets>)，自动化覆盖 `PopupProfilesTest`、`LayoutMenuCapabilitiesTest` 和 `LayoutAssistantPatchTest`。
 
 2026-12-15 增量核对了 `LayoutJsonUtils.normalizeGestureKey`、`parseMacroStep`、`JsAppCommand.resolve`、`JsAppButtonBinding`、`CustomActionExecutor`、`LayoutAssistantPatch.validateAction` 与布局助手宿主协议。手机导入兼容写法和 AI 提案允许的标准动作分别见 [JS 手势](<actions.md#js-gestures>)。
