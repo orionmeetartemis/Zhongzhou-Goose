@@ -66,7 +66,6 @@
     <string name="no_more_input_methods">没有输入法可供切换</string>
     <string name="add_more_input_methods">您想添加更多输入法吗？</string>
     <string name="about">关于</string>
-    <string name="about_summary">版本、许可与项目信息</string>
     <string name="faq">常见问题</string>
     <string name="current_version">当前版本</string>
     <string name="real_time_logs">实时日志</string>
@@ -1626,7 +1625,7 @@
     <string name="webdav_sync_failed_files">%1$d 个文件失败：\n%2$s</string>
     <string name="webdav_sync_no_local_dir">无法访问 Rime 当前同步目录</string>
     <string name="webdav_sync_empty_local">本地 sync 目录为空，请先在 Rime 中执行一次同步</string>
-    <string name="webdav_sync_invalid_url">请填写有效的服务器地址和端口（1–65535）</string>
+    <string name="webdav_sync_invalid_url">请检查服务器地址。端口可留空，填写时范围为 1–65535。</string>
     <string name="webdav_sync_missing_remote_dir">请填写远端目录</string>
     <string name="webdav_sync_local_info">词典快照：%1$d · 上次同步：%2$s</string>
     <string name="webdav_sync_never">从未同步</string>

@@ -13,9 +13,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.config.UserJsonConfigStore
+import org.fcitx.fcitx5.android.utils.FileUtil
 import org.fcitx.fcitx5.android.utils.Locales
 import org.fcitx.fcitx5.android.utils.appContext
+import org.fcitx.fcitx5.android.utils.readBounded
 import timber.log.Timber
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.InputStream
 
 /**
  * 符号 / 表情 / 颜文字面板的数据模型与加载器。
@@ -104,6 +109,9 @@ enum class SymbolCatalogType(
  */
 object SymbolCatalogs {
 
+    private const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
+    private val unsafeFileCharacters = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -111,6 +119,7 @@ object SymbolCatalogs {
 
     /** 按 "种类|所选文件" 缓存，避免切换选择后拿到旧内容。 */
     private val cache = LinkedHashMap<String, SymbolCatalog>()
+    private val importLock = Any()
 
     private val zhHantTags = setOf("zh-TW", "zh-HK", "zh-MO")
 
@@ -168,17 +177,48 @@ object SymbolCatalogs {
         return loadBuiltin(type)
     }
 
+    /** 打开选中的数据源原文件，供面板加载与设置页导出复用。 */
+    internal fun openDocument(type: SymbolCatalogType, selection: String): InputStream {
+        if (selection == UserConfigFiles.SYMBOL_CATALOG_BUILTIN) {
+            return appContext.assets.open(type.assetPath)
+        }
+        val file = UserConfigFiles.symbolCatalogFile(type.subDir, selection)
+            ?: throw FileNotFoundException(selection)
+        val directory = file.parentFile ?: throw FileNotFoundException(selection)
+        if (!file.isFile || !file.canonicalPath.startsWith(directory.canonicalPath + File.separator)) {
+            throw FileNotFoundException(selection)
+        }
+        return file.inputStream()
+    }
+
+    /** 校验后创建独立的导入副本；重名时追加序号，不覆盖已有文件。 */
+    internal fun importDocument(type: SymbolCatalogType, displayName: String?, input: InputStream): String {
+        val text = input.readBounded(MAX_IMPORT_BYTES).decodeToString(throwOnInvalidSequence = true)
+        require(parse(text).groups.isNotEmpty()) { "No usable group" }
+        val directory = UserConfigFiles.symbolCatalogDir(type.subDir)
+            ?: throw FileNotFoundException(type.subDir)
+        val stem = displayName?.substringBeforeLast('.').orEmpty()
+            .replace(unsafeFileCharacters, "").trim().trim('.').take(60).dropLastWhile { it.isHighSurrogate() }
+            .ifEmpty { type.subDir }
+        return synchronized(importLock) {
+            val existing = directory.list().orEmpty().toHashSet()
+            var name = "$stem.json"
+            var suffix = 1
+            while (name in existing || File(directory, name).exists()) {
+                name = "$stem-${suffix++}.json"
+            }
+            FileUtil.writeAtomically(File(directory, name), text)
+            name
+        }
+    }
+
     /**
      * 读取用户自备 catalog。任一环节失败（文件不存在、解析异常、解析后无有效分组）
      * 都返回 null，由调用方回退内置。
      */
     private fun loadUserCatalog(type: SymbolCatalogType, selection: String): SymbolCatalog? {
-        val file = UserConfigFiles.symbolCatalogFile(type.subDir, selection) ?: return null
-        if (!file.exists()) return null
         return runCatching {
-            // 与其它用户 JSON 配置一致：容忍 // 行注释
-            val text = UserJsonConfigStore.stripLineComments(file.readText())
-            parse(text)
+            loadDocument(type, selection)
         }.onFailure {
             Timber.w(it, "Failed to parse user symbol catalog %s", selection)
         }.getOrNull()?.takeIf { it.groups.isNotEmpty() }
@@ -186,16 +226,19 @@ object SymbolCatalogs {
 
     private fun loadBuiltin(type: SymbolCatalogType): SymbolCatalog =
         runCatching {
-            val text = appContext.assets.open(type.assetPath)
-                .use { it.readBytes().decodeToString() }
-            parse(text)
+            loadDocument(type, UserConfigFiles.SYMBOL_CATALOG_BUILTIN)
         }.onFailure {
             Timber.w(it, "Failed to load builtin symbol catalog %s", type.assetPath)
         }.getOrNull() ?: SymbolCatalog(emptyList(), multiLine = false)
 
+    private fun loadDocument(type: SymbolCatalogType, selection: String): SymbolCatalog =
+        openDocument(type, selection).bufferedReader(Charsets.UTF_8).use { parse(it.readText()) }
+
     /** 按 [languageTag] 选择组名，面板默认使用应用的固定界面语言。 */
     internal fun parse(text: String, languageTag: String = Locales.uiLanguageTag): SymbolCatalog {
-        val file = json.decodeFromString<SymbolCatalogFile>(text)
+        val content = text.removePrefix("\uFEFF")
+        val jsonText = if ("//" in content) UserJsonConfigStore.stripLineComments(content) else content
+        val file = json.decodeFromString<SymbolCatalogFile>(jsonText)
         val groups = file.groups.mapNotNull { entry ->
             val name = resolveName(entry.names, languageTag) ?: return@mapNotNull null
             if (entry.symbols.isEmpty()) null else SymbolGroup(name, entry.symbols, entry.names.values.toList())

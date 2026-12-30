@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
-import android.text.format.Formatter
 import android.widget.LinearLayout
 import android.text.InputType
 import androidx.lifecycle.Lifecycle
@@ -302,11 +301,15 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
                         if (isNotEmpty()) append('\n')
                         if (percent != null) append(getString(R.string.wanxiang_current_file_progress,
                             java.text.NumberFormat.getPercentInstance().format(percent / 100.0))).append(" · ")
-                        append(Formatter.formatFileSize(this@WanxiangUpdateActivity, bytes.coerceAtLeast(0)))
-                        if (percent != null) append(" / ").append(Formatter.formatFileSize(this@WanxiangUpdateActivity, total))
+                        val locale = resources.configuration.locales[0]
+                        append(WanxiangDownloadProgress.formatSize(bytes, locale))
+                        if (percent != null) append(" / ").append(WanxiangDownloadProgress.formatSize(total, locale))
                         else append(" · ").append(getString(R.string.wanxiang_size_unknown))
                         val speed = data?.getLong(WanxiangUpdateWorker.SPEED, 0) ?: 0
-                        if (speed > 0) append(" · ").append(getString(R.string.wanxiang_speed, Formatter.formatFileSize(this@WanxiangUpdateActivity, speed)))
+                        if (speed > 0) {
+                            val rate = WanxiangDownloadProgress.formatSize(speed, locale)
+                            append(" · ").append(getString(R.string.wanxiang_speed, rate))
+                        }
                     }
                 }
                 form.status.show(title, details, State.WORKING, progressPercent = percent)

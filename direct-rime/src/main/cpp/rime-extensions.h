@@ -70,7 +70,7 @@ inline size_t rimeApiDataEnd(const RimeApi* api) {
 inline Ptr rimeApiSlot(const RimeApi* api, size_t index) {
     const size_t offset = rimeApiExtensionBase() + index * sizeof(void*);
     Ptr slot = nullptr;
-    if (rimeApiDataEnd(api) > offset)
+    if (rimeApiDataEnd(api) >= offset + sizeof(slot))
         std::memcpy(&slot, reinterpret_cast<const char*>(api) + offset, sizeof(slot));
     return slot;
 }

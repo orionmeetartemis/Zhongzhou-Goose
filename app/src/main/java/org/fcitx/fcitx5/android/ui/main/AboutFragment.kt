@@ -91,10 +91,7 @@ class AboutFragment : PaddingPreferenceFragment() {
             try {
                 val latest = UpdateRepository.fetchLatestRelease(context)
                 val versionFallback = latest.assets.firstOrNull()?.name ?: latest.releaseName
-                versionPreference.summary = if (UpdateRepository.isNewerVersion(
-                        latest.tagName, Const.versionName, latest.publishedAt,
-                        BuildConfig.BUILD_TIME, versionFallback
-                    )) {
+                versionPreference.summary = if (UpdateRepository.isUpdateAvailable(latest)) {
                     val versionFromAsset = Regex("""([\w.]+-\d+-g[0-9a-fA-F]+)""")
                         .find(versionFallback)?.value
                     context.getString(R.string.about_current_version_new_available,

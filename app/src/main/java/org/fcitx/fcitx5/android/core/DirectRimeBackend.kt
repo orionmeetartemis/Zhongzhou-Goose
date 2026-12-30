@@ -22,7 +22,6 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.data.DataManager
-import org.fcitx.fcitx5.android.core.engine.RimeEngineSelection
 import org.fcitx.fcitx5.android.core.engine.RimeEngineStore
 import org.fcitx.fcitx5.android.data.WanxiangAdvancedFiles
 import org.fcitx.fcitx5.android.data.RimeProfileImportTransaction
@@ -111,9 +110,8 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
     private var inputEventBarrierId = 0L
     private val flow = MutableSharedFlow<FcitxEvent<*>>(extraBufferCapacity = 64)
     override val eventFlow = flow.asSharedFlow()
-    private val engineBuiltinEvo = MutableStateFlow(false)
-    override val engineUsesBuiltinEvo get() = engineBuiltinEvo.value
-    override val engineUsesBuiltinEvoFlow = engineBuiltinEvo.asStateFlow()
+    private val publishedEvoFamily = MutableStateFlow(false)
+    override val engineUsesBuiltinEvoFlow = publishedEvoFamily.asStateFlow()
     private val config = DirectRimeConfig(this.context)
     private val engineRepository by lazy { RimeEngineStore.repository(this.context) }
     private val profileOperations by lazy {
@@ -147,9 +145,6 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
             override var configuredEvoFamily: Boolean
                 get() = this@DirectRimeBackend.configuredEvoFamily
                 set(value) { this@DirectRimeBackend.configuredEvoFamily = value }
-            override fun onActiveSelectionChanged(usesBuiltinEvo: Boolean) {
-                engineBuiltinEvo.value = usesBuiltinEvo
-            }
             override fun clearSnapshot() { snapshot = null }
             override fun clearStartupError() { startupError = "" }
             override fun refreshSchemas() = this@DirectRimeBackend.refreshSchemas()
@@ -194,6 +189,8 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
     }
 
     private fun publishDeploymentSettings() {
+        // During a switch, configuration may briefly point at a failing slot before rollback.
+        publishedEvoFamily.value = started && configuredEvoFamily
         if (!configurationChanged) return
         configurationChanged = false
         if (started && !directBootMode) {
@@ -379,6 +376,7 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
                 engineOperations.startupSucceeded()
                 publishDeploymentSettings()
             } catch (e: Exception) {
+                publishedEvoFamily.value = false
                 engineOperations.startupFailed(e)
                 startupError = e.message ?: "引擎启动失败"
                 Timber.e(e, "Direct Rime startup failed")
@@ -401,7 +399,12 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
             invalidateDeploymentSettings()
             publishedConfiguration.value = schemaConfigurationRevision
             try { if (started) Native.stop() }
-            finally { started = false; configuredEvoFamily = false; snapshot = null }
+            finally {
+                started = false
+                configuredEvoFamily = false
+                publishedEvoFamily.value = false
+                snapshot = null
+            }
         },
     )
 
@@ -850,9 +853,7 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
             !interactionTargets.actionStillCurrent(current, expected, null)) return@onOwner emptyArray()
         if (Native.candidateEditAvailable()) {
             val mask = Native.candidateEditMask(current.generation, current.revision, idx, global)
-            // Earlier external EVO builds have edit_candidate but reject every can_* query.
-            val legacy = mask == 0 && engineOperations.activeSelection != RimeEngineSelection.Builtin
-            return@onOwner DirectRimeCandidateSequence.nativeActions(if (legacy) -1 else mask).toTypedArray()
+            return@onOwner DirectRimeCandidateSequence.nativeActions(mask).toTypedArray()
         }
         val sequence = DirectRimeCandidateSequence.actions(sequenceKeys(), configuredEvoFamily)
         val forget = if (sequence.any { it.id == DirectRimeCandidateSequence.Operation.AutoDelete.id })
@@ -1224,8 +1225,9 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
             "runtime-setting" -> {
                 val request = currentCoroutineContext()
                 onOwner {
-                    inputTypeOperations.selectRuntimeSetting(config) { request.ensureActive() }
+                    // JNI can persist the change before the presentation refresh fails.
                     deploymentSettings?.groups?.remove(config.findByName("Schema")?.value)
+                    inputTypeOperations.selectRuntimeSetting(config) { request.ensureActive() }
                 }
             }
             "input-type" -> {
@@ -1276,6 +1278,7 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
                     context,
                     this@DirectRimeBackend.config,
                     config,
+                    configuredEvoFamily,
                 )
                 RimeProfileUpdateInstaller.install(plan, ::stopNativeForRestart, ::restartNative)
             } }
@@ -1285,6 +1288,7 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
                     context,
                     this@DirectRimeBackend.config,
                     config,
+                    configuredEvoFamily,
                 )
                 RimeProfileUpdateInstaller.install(plan, ::stopNativeForRestart, ::restartNative)
             } }

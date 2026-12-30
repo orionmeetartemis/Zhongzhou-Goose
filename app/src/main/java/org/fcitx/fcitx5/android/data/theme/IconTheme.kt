@@ -183,6 +183,7 @@ data class IconTheme(
             "toolbar.split_keyboard",
             "toolbar.split_keyboard_active",
             "toolbar.clipboard",
+            "toolbar.emoji",
             "toolbar.ai_assistant",
             "toolbar.text_processing",
             "toolbar.js_tools",

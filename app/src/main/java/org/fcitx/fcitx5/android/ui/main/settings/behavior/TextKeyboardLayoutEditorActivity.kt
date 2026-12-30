@@ -463,7 +463,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 val owner = LayoutJsonUtils.auxBarOwnerKey(key)
                 val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(key)
                 val config = if (owner in document.auxConfigs) document.auxConfigs[owner] else document.auxConfigs[base]
-                config?.copy(filterMode = document.filterModes[owner] ?: document.filterModes[base] ?: config.filterMode)
+                config?.takeUnless { it.isDisabled }?.copy(
+                    filterMode = document.filterModes[owner] ?: document.filterModes[base] ?: config.filterMode)
             },
             layoutAuxBarKeysProvider = { key ->
                 val owner = LayoutJsonUtils.auxBarOwnerKey(key)
@@ -2086,9 +2087,14 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             ?: currentEditingLayoutKey()?.let { entries[it] }
             ?: mutableListOf()
 
+        val selectedSource = copySourceKey?.takeIf { entries.containsKey(it) } ?: currentEditingLayoutKey()
+        try {
+            selectedSource?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
+        } catch (error: IllegalArgumentException) {
+            showToast(error.message.orEmpty())
+            return
+        }
         entries[newName] = dataManager.copyLayout(sourceRows)
-        (copySourceKey?.takeIf { entries.containsKey(it) } ?: currentEditingLayoutKey())
-            ?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
 
         selectNewLayout(newName)
         showToast(getString(R.string.text_keyboard_layout_editing_default, newName))
@@ -3430,10 +3436,15 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                         }
 
                         if (sourceLayout != null) {
-                            // Copy the layout content
-                            entries[newName] = dataManager.copyLayout(sourceLayout)
                             val copySource = selectedKey.takeIf { entries.containsKey(it) } ?: currentEditingLayoutKey()
-                            copySource?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
+                            try {
+                                copySource?.let { dataManager.copyLayoutOwnerMetadata(it, newName) }
+                            } catch (error: IllegalArgumentException) {
+                                showToast(error.message.orEmpty())
+                                return@setOnClickListener
+                            }
+                            // Publish rows only after every potentially rejecting metadata check.
+                            entries[newName] = dataManager.copyLayout(sourceLayout)
                         } else {
                             // Create empty layout, will be loaded from JSON when saving
                             entries[newName] = mutableListOf()
@@ -3995,7 +4006,10 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 val selectedIdx = positionSpinner.selectedItemPosition
                 val selectedMode = filterModes.getOrNull(filterModeSpinner.selectedItemPosition) ?: currentFilterMode
                 val config = if (selectedIdx > 0) currentDialogConfig() else null
-                dataManager.setLayoutAuxBarConfig(layoutName, config)
+                // Keeping an already-disabled none object is not an instruction to discard its extensions.
+                if (config != null || dataManager.layoutAuxBarConfigs[layoutName]?.isDisabled != true) {
+                    dataManager.setLayoutAuxBarConfig(layoutName, config)
+                }
                 if (selectedMode != currentFilterMode) {
                     dataManager.setLayoutCandidateFilterMode(filterOwner, selectedMode)
                 }

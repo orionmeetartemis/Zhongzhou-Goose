@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="symbol_catalog_format_hint">仅支持 JSON 文件，单个文件最大 4 MiB。</string>
+    <string name="symbol_catalog_export_template">导出内置模板</string>
+    <string name="symbol_catalog_export_current">导出当前来源</string>
+    <string name="symbol_catalog_export_ok">已导出</string>
+    <string name="symbol_catalog_export_failed">导出失败：数据源不可读取</string>
+</resources>

@@ -18,7 +18,7 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 | 从零生成普通键盘 | [结构](<references/format.md>)、[按键](<references/keys.md>) | [四行 QWERTY 示例](<examples/01-qwerty.json>) |
 | 加方案专用键盘、数字层、分体排列 | [选择顺序](<references/format.md#selection>)、[层动作](<references/actions.md#layers>) | [方案/层/分体示例](<examples/02-layers-split.json>) |
 | 改显示、颜色、宽高、合成态 | [显示与尺寸](<references/keys.md#appearance>)、[合成态](<references/keys.md#compose>) | [键型与手势示例](<examples/03-key-features.json>) |
-| 改辅助栏、T9 符号与功能键 | [Android 辅助栏契约](<references/format.md#aux-bar>)、[网页预览差异](<references/configuration.md#aux-preview-differences>)、[助手范围](<references/configuration.md#assistant-scope>) | 网页合成预览仍固定普通末键，不能用来验收 Android T9 |
+| 改辅助栏、T9 符号与功能键 | [Android 辅助栏契约](<references/format.md#aux-bar>)、[网页预览差异](<references/configuration.md#aux-preview-differences>)、[助手范围](<references/configuration.md#assistant-scope>) | 网页可编辑纵向 T9，真实方案音节须在手机上核对 |
 | 改点击、上下滑、长按、快捷键 | [动作语法与支持范围](<references/actions.md>) | 同上；先检查键型是否消费该槽 |
 | 让手势调用计算器等 JS 工具 | [JS App 调用](<references/actions.md#js-gestures>) | 从当前插件清单确定完整绑定，再改动作和方向标签 |
 | 让长按菜单混排字符、短语、动作或工具图标 | [菜单引用](<references/actions.md#popup-keys>) | [弹出配置和工具栏文件夹](<references/special-layouts.md#popup-presets>)，先核实当前配置与目标 ID |
@@ -28,7 +28,7 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 ## 新建一份布局
 
-1. 选择新 profile 或在现有 profile 内新增条目。profile 是一整份文件，方案与层是文件内部结构；不要混用。
+1. 选择新 profile 或在现有 profile 内新增条目。profile 是一整份文件，方案与层是文件内部结构；不要混用。手机已有用途模板：添加布局菜单 →「从模板新建布局…」可新建 `数字`、`editor`、`text_editor` 草稿，详见[原生流程](<references/configuration.md>)。应用内助手应主动引导用户在此创建并切到目标后再请求修改，不能提交新建或跨 entry 操作。
 2. 从完整示例复制，再按请求改。最小示例只证明文件结构；生产字母键盘通常需要完整字母、删除、空格、回车及必要切层入口。
 3. 给每行写二维数组，给每键写真实 `type`。默认功能键依键型自带行为，普通 MacroKey 要写 `tap` 对象；有效 `sharedLetters` 共键可用默认点击。字段和值精确区分大小写。
 4. 先决定输入语义：普通字母和控制键发送键事件；固定短语用宏 `text` 直接提交。显示文字不决定输入。

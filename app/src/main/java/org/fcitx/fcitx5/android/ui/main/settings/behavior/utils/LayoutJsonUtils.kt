@@ -501,7 +501,7 @@ object LayoutJsonUtils {
     private val gestureSlots = listOf("tap", "longPress", "swipe", "swipeUp", "swipeDown")
 
     // Import the gesture portion of a Foxy key into the same slots the layout editor saves.
-    private fun normalizeGestureKey(key: JsonObject, allowCompose: Boolean = true): JsonObject {
+    internal fun normalizeGestureKey(key: JsonObject, allowCompose: Boolean = true): JsonObject {
         if ("ref" !in key && "composeOverride" !in key && gestureSlots.none { it in key }) return key
         val fields = key.toMutableMap()
         if ("type" !in key && (key["ref"] as? JsonPrimitive)?.contentOrNull == "rime.KP_Enter") {
@@ -1777,6 +1777,11 @@ object LayoutJsonUtils {
             landscape?.let { meta["keyboard_height_percent_landscape"] = JsonPrimitive(it) }
             if (overrideKey in layoutAuxBarConfigs && auxBarConfig == null) meta["aux_bar"] = JsonNull
             auxBarConfig?.let { config ->
+                val disabled = config.disabledJson
+                if (disabled != null) {
+                    meta["aux_bar"] = disabled
+                    return@let
+                }
                 val posStr = when (config.position) {
                     AuxBarPosition.Top -> "top"
                     AuxBarPosition.Bottom -> "bottom"

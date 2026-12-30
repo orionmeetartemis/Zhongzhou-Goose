@@ -82,10 +82,12 @@ internal object DirectRimeMaintenanceFiles {
         context: Context,
         directConfig: DirectRimeConfig,
         raw: RawConfig,
+        evo: Boolean,
     ): PreparedRimeInstall {
         val id = UUID.fromString(raw.findByName("RequestId")!!.value)
         val job = WanxiangPayload.child(context.noBackupFilesDir.canonicalFile, "rime-assistant/$id")
         val plan = RimeAssistantFiles.readPlan(job)
+        require(plan.target.evo == evo) { "输入引擎已改变，请重新加载当前配置" }
         directConfig.requireUpdateTarget(plan.target.profile, plan.target.path)
         val payload = RimeAssistantFiles.validatedPayload(job, directConfig.user, plan)
         val source = RimeAssistantFiles.capture(plan.target)
@@ -105,9 +107,11 @@ internal object DirectRimeMaintenanceFiles {
         context: Context,
         directConfig: DirectRimeConfig,
         raw: RawConfig,
+        evo: Boolean,
     ): PreparedRimeInstall {
         val id = UUID.fromString(raw.findByName("RequestId")!!.value)
         val record = RimeAssistantFiles.takeUndo(id)
+        require(record.target.evo == evo) { "输入引擎已改变，请重新加载当前配置" }
         directConfig.requireUpdateTarget(record.target.profile, record.target.path)
         val payload = RimeAssistantFiles.stageUndo(
             WanxiangPayload.child(context.noBackupFilesDir.canonicalFile, "rime-assistant-undo/$id"),

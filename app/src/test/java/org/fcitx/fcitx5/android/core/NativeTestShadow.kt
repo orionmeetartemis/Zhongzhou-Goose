@@ -21,15 +21,21 @@ internal interface NativeTestDelegate {
     fun key(value: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean): Snapshot = key(value, sym, mask, release)
     fun action(value: Long, previous: Long, action: Int, index: Int, name: String): Snapshot = error("Unexpected native action")
     fun action(value: Long, previous: Long, action: Int, index: Int, name: String, statistics: Boolean): Snapshot = action(value, previous, action, index, name)
+    fun candidateEditAvailable(): Boolean = false
+    fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean): Int =
+        error("Unexpected native candidateEditMask")
     fun sequenceKeys(evo: Boolean): Array<String> = error("Unexpected native sequenceKeys")
     fun options(): Array<String> = error("Unexpected native options")
     fun schemaEntries(): Array<String> = error("Unexpected native schemaEntries")
     fun candidates(value: Long, offset: Int, limit: Int): Array<String> = error("Unexpected native candidates")
     fun rawInput(value: Long, previous: Long): RawInputState? = error("Unexpected native rawInput")
     fun end(value: Long): Snapshot = error("Unexpected native end")
+    fun runtimeSettings(schema: String): Array<Array<String>> = emptyArray()
+    fun selectRuntimeSetting(schema: String, group: String, values: Array<String>): Boolean =
+        error("Unexpected native selectRuntimeSetting")
     fun selectBuiltin(): Boolean = error("Unexpected native selectBuiltin")
     fun builtinVersion(): String = error("Unexpected native builtinVersion")
-    fun configureExternal(fd: Int, entrySymbol: String, identity: String): Unit = error("Unexpected native configureExternal")
+    fun configureExternal(fd: Int, entrySymbol: String, identity: String): Array<String> = error("Unexpected native configureExternal")
     fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int): Unit = error("Unexpected native start")
     fun stop(): Unit = error("Unexpected native stop")
     fun sync(): Boolean = error("Unexpected native sync")
@@ -50,9 +56,13 @@ internal class NativeTestShadow {
     @Implementation fun key(value: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean) = delegate.key(value, sym, mask, release, statistics)
     @Implementation fun action(value: Long, previous: Long, action: Int, index: Int, name: String, statistics: Boolean) =
         delegate.action(value, previous, action, index, name, statistics)
-    @Implementation fun candidateEditAvailable() = false
+    @Implementation fun candidateEditAvailable() = delegate.candidateEditAvailable()
+    @Implementation fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean) =
+        delegate.candidateEditMask(generation, revision, index, global)
     @Implementation fun nativeSettingsAvailable() = false
-    @Implementation fun runtimeSettings(schema: String): Array<Array<String>> = emptyArray()
+    @Implementation fun runtimeSettings(schema: String) = delegate.runtimeSettings(schema)
+    @Implementation fun selectRuntimeSetting(schema: String, group: String, values: Array<String>) =
+        delegate.selectRuntimeSetting(schema, group, values)
     @Implementation fun setCodeChoiceReadable(readable: Boolean) = true
     @Implementation fun schemaSwitchSelectionAvailable() = false
     @Implementation fun deploymentDegraded() = false

@@ -1,6 +1,6 @@
 # 验证记录与复现方法
 
-## 本地检查入口
+## 当前应用检查入口
 
 - 仓库根运行 `python3 tools/sync-layout-assistant-skill.py --check` 检查清单；只验证随包文件集合与哈希，不代表示例可执行。
 - `LayoutAssistantPatchTest` 检查字母槽、共键、筛选覆盖和标签；`LayoutAssistantWorkspaceTest` 检查提案审阅，并将示例经分享导入、助手行操作、导出和复读。记录本次实际 JUnit 结果，不沿用下方旧报告。

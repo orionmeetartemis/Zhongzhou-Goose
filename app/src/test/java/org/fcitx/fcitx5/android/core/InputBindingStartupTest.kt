@@ -87,6 +87,63 @@ class InputBindingStartupTest {
         assertTrue(result.ascii)
     }
 
+    @Test fun assistantFamilyIsPublishedOnlyWhenTheConfiguredSlotIsRunning() = runBlocking {
+        createBackend()
+        val family = backend.engineUsesBuiltinEvoFlow
+        assertFalse(family.value)
+        withContext(owner) {
+            fun publish() = ReflectionHelpers.callInstanceMethod<Unit>(backend, "publishDeploymentSettings")
+            ReflectionHelpers.setField(backend, "configuredEvoFamily", true)
+            assertFalse(family.value)
+            publish()
+            assertTrue(family.value)
+            ReflectionHelpers.setField(backend, "configuredEvoFamily", false)
+            assertTrue(family.value)
+            publish()
+            assertFalse(family.value)
+            ReflectionHelpers.setField(backend, "started", false)
+            ReflectionHelpers.setField(backend, "configuredEvoFamily", true)
+            publish()
+            assertFalse(family.value)
+        }
+    }
+
+    @Test fun failedRuntimeWriteReadsBackTheActualGroupInsteadOfTheWarmCache() = runBlocking {
+        createBackend(schemas = listOf("initial" to "Initial"))
+        var selected = false
+        NativeTestShadow.delegate = object : NativeTestDelegate {
+            override fun runtimeSettings(schema: String) = arrayOf(
+                arrayOf("filters", "过滤器", "2", "0", "a", "甲", "1", "b", "乙", if (selected) "1" else "0")
+            )
+
+            override fun selectRuntimeSetting(schema: String, group: String, values: Array<String>): Boolean {
+                assertEquals("initial", schema)
+                assertEquals("filters", group)
+                assertEquals(listOf("a", "b"), values.toList())
+                selected = true
+                return false
+            }
+        }
+        withContext(owner) {
+            ReflectionHelpers.getField<DirectRimeConfig>(backend, "config").load()
+            ReflectionHelpers.setField(backend, "configuredEvoFamily", true)
+            ReflectionHelpers.callInstanceMethod<Unit>(backend, "invalidateDeploymentSettings")
+            ReflectionHelpers.callInstanceMethod<Unit>(backend, "publishDeploymentSettings")
+        }
+        suspend fun read() = backend.getAddonSubConfig("rime", "runtime-settings/initial")
+        fun values(raw: RawConfig) = DirectRimeInputTypeOperations.decodeRuntimeSettings(raw)
+            .single().values.filter { it.selected }.map { it.id }
+        val before = read()
+        assertEquals(listOf("a"), values(before))
+        val command = RawConfig(arrayOf(
+            requireNotNull(before.findByName("Target")), RawConfig("Schema", "initial"),
+            RawConfig("Group", "filters"), RawConfig("Values", arrayOf(RawConfig("a", ""), RawConfig("b", "")))
+        ))
+        val failure = runCatching { backend.setAddonSubConfig("rime", "runtime-setting", command) }.exceptionOrNull()
+        assertEquals("引擎拒绝设置变更", failure?.message)
+        assertEquals(listOf("a", "b"), values(read()))
+    }
+
     @Test fun switchingEngineSlotsInvalidatesNativeRevisionScopedOptions() {
         createBackend()
         ReflectionHelpers.setField(backend, "optionRows",

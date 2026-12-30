@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import org.fcitx.directrime.Native
 import org.fcitx.fcitx5.android.core.engine.ResolvedRimeEngine
+import org.fcitx.fcitx5.android.core.engine.RimeEngineFamily
 import org.fcitx.fcitx5.android.core.engine.RimeEngineKind
 import org.fcitx.fcitx5.android.core.engine.RimeEnginePlugins
 import org.fcitx.fcitx5.android.core.engine.RimeEngineRepository
@@ -32,7 +33,6 @@ internal class DirectRimeEngineOperations(
     interface Owner {
         var started: Boolean
         var configuredEvoFamily: Boolean
-        fun onActiveSelectionChanged(usesBuiltinEvo: Boolean) = Unit
         fun clearSnapshot()
         fun clearStartupError()
         fun refreshSchemas()
@@ -56,7 +56,7 @@ internal class DirectRimeEngineOperations(
     fun resetStartupState() {
         owner.configuredEvoFamily = false
         newActivation = false
-        setActiveSelection(RimeEngineSelection.Builtin)
+        activeSelection = RimeEngineSelection.Builtin
     }
 
     fun startupSucceeded() {
@@ -104,14 +104,14 @@ internal class DirectRimeEngineOperations(
     fun configureSelectedEngine(): Boolean {
         owner.configuredEvoFamily = false
         if (directBootMode) {
-            setActiveSelection(RimeEngineSelection.Builtin)
+            activeSelection = RimeEngineSelection.Builtin
             return false
         }
         val (state, forceFullCheck) = repository().beginActivation()
         newActivation = forceFullCheck
         // Set this before payload publication, provider revalidation or profile checks. Any of
         // those can fail and must roll back the persisted external selection, not blame builtin.
-        setActiveSelection(state.active)
+        activeSelection = state.active
         if (state.active.kind != RimeEngineKind.BUILTIN) {
             armExternalOperationWatchdog(EXTERNAL_START_TIMEOUT_MS)
         }
@@ -144,13 +144,14 @@ internal class DirectRimeEngineOperations(
             is ResolvedRimeEngine.External -> {
                 val file = File(resolved.filePath)
                 require(file.isFile) { "外部引擎文件不存在" }
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                val runtime = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                     Native.configureExternal(descriptor.fd, resolved.entrySymbol, resolved.payloadSha256)
                 }
-                owner.configuredEvoFamily = resolved.evoFamily
+                // Older authorizations predate the EVO capability recorded by the probe.
+                val capabilities = runtime[2].split(',')
+                owner.configuredEvoFamily = RimeEngineFamily.EVO_CAPABILITY in capabilities || resolved.evoFamily
             }
         }
-        owner.onActiveSelectionChanged(owner.configuredEvoFamily)
         return forceFullCheck
     }
 
@@ -294,11 +295,6 @@ internal class DirectRimeEngineOperations(
         processHandler.postDelayed({
             android.os.Process.killProcess(android.os.Process.myPid())
         }, 500)
-    }
-
-    private fun setActiveSelection(selection: RimeEngineSelection) {
-        activeSelection = selection
-        owner.onActiveSelectionChanged(false)
     }
 
     private fun armExternalOperationWatchdog(delayMillis: Long) {

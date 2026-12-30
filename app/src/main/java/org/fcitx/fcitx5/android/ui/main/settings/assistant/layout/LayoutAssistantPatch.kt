@@ -32,7 +32,7 @@ internal object LayoutAssistantPatch {
     private val boolFields = setOf("transparent", "splitAfter", "splitRowDisabled", "independentColor")
     private val gridFields = setOf("column", "columnSpan", "rowSpan")
     private val dualSwipe = setOf("MacroKey", "StickyModifierKey", "CapsKey", "LayoutSwitchKey", "SymbolKey", "ReturnKey", "BackspaceKey")
-    private val appIds = setOf("undo", "redo", "cursor_move", "floating_toggle", "split_keyboard", "key_alt_labels_toggle", "clipboard", "voice_input", "theme_toggle", "random_theme", "language_switch", "theme", "icon_theme", "input_method_options", "switch_input_method", "rime_schema_menu", "reload_config", "virtual_keyboard", "one_handed_keyboard", "edit_text_keyboard_layout", "text_keyboard_layout_file_select", "text_keyboard_layout_profiles", "ai_assistant", "js_tools", "browse_user_data_dir", "settings_global_options", "settings_input_methods", "settings_candidates_window", "settings_clipboard", "settings_symbol", "settings_input_stats", "settings_js_plugins", "settings_scheme_updates", "settings_data_backup", "settings_advanced", "settings_developer", "settings_about", "settings_license", "edit_fontset", "more")
+    private val appIds = setOf("undo", "redo", "cursor_move", "floating_toggle", "split_keyboard", "key_alt_labels_toggle", "clipboard", "emoji", "voice_input", "theme_toggle", "random_theme", "language_switch", "theme", "icon_theme", "input_method_options", "switch_input_method", "rime_schema_menu", "reload_config", "virtual_keyboard", "one_handed_keyboard", "edit_text_keyboard_layout", "text_keyboard_layout_file_select", "text_keyboard_layout_profiles", "ai_assistant", "js_tools", "browse_user_data_dir", "settings_global_options", "settings_input_methods", "settings_candidates_window", "settings_clipboard", "settings_symbol", "settings_input_stats", "settings_js_plugins", "settings_scheme_updates", "settings_data_backup", "settings_advanced", "settings_developer", "settings_about", "settings_license", "edit_fontset", "more")
     private const val MAX_AUX_KEYS = 64
     private const val DEFAULT_AUX_SIZE_PERCENT = 15f
     private val modifierNames = setOf("Ctrl_L", "Ctrl_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R", "Meta_L", "Meta_R", "Super_L", "Super_R", "Hyper_L", "Hyper_R", "Mode_switch", "ISO_Level3_Shift", "ISO_Level5_Shift")
@@ -185,7 +185,7 @@ internal object LayoutAssistantPatch {
                         changes += "set_aux_bar: "+owner+" — cleared"
                     } else {
                         require(op.containsKey("position") || op.containsKey("sizePercent") || op.containsKey("tabVisibleCount") || op.containsKey("pinLastKey")) { "set_aux_bar needs a field or clear" }
-                        val current = auxConfigs[owner]
+                        val current = auxConfigs[owner]?.takeUnless { it.isDisabled }
                         val position = if (op.containsKey("position")) auxPosition(op["position"]) else current?.position ?: AuxBarPosition.Top
                         val sizePercent = when {
                             op.containsKey("sizePercent") -> auxSizePercent(op["sizePercent"], position)
@@ -456,7 +456,7 @@ internal object LayoutAssistantPatch {
 
     private fun requireAuxOwner(configs: Map<String, AuxBarConfig?>, entryKey: String): String {
         val owner = LayoutJsonUtils.auxBarOwnerKey(entryKey)
-        require(configs[owner] != null) { "Configure the auxiliary bar before editing its keys" }
+        require(configs[owner]?.let { !it.isDisabled } == true) { "Configure the auxiliary bar before editing its keys" }
         return owner
     }
 

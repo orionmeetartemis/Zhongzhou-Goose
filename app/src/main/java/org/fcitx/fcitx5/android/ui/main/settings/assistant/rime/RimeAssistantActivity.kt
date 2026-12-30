@@ -34,6 +34,7 @@ class RimeAssistantActivity : SettingsUiActivity() {
     private var loading: Job? = null
     private var engineObservation: Job? = null
     private var currentEngineBuiltinEvo: Boolean? = null
+    private var reloadAfterSave = false
     private var saving = false
     private lateinit var targetLabel: MaterialTextView
     private lateinit var body: LinearLayout
@@ -76,8 +77,21 @@ class RimeAssistantActivity : SettingsUiActivity() {
         load()
     }
 
+    private fun finishSave() {
+        saving = false
+        reload.isEnabled = true
+        if (reloadAfterSave && !isDestroyed) {
+            reloadAfterSave = false
+            load()
+        }
+    }
+
     private fun load() {
-        if (saving) return
+        if (saving) {
+            reloadAfterSave = true
+            return
+        }
+        engineObservation?.cancel()
         loading?.cancel()
         workspace?.invalidate()
         panel?.let { panelUiState = it.saveUiState(); it.close() }
@@ -91,6 +105,7 @@ class RimeAssistantActivity : SettingsUiActivity() {
         loading = lifecycleScope.launch {
             try {
                 check(UserManagerCompat.isUserUnlocked(this@RimeAssistantActivity)) { getString(R.string.rime_assistant_locked) }
+                val engineIdentity = currentEngineIdentity()
                 val target = currentTarget()
                 // Fail before opening network settings when the selected directory cannot be captured safely.
                 val snapshot = withContext(Dispatchers.IO) { RimeAssistantFiles.capture(target) }
@@ -101,9 +116,16 @@ class RimeAssistantActivity : SettingsUiActivity() {
                     (flow?.value ?: engineUsesBuiltinEvo) to flow
                 }
                 val usesBuiltinEvo = engine.first
+                check(usesBuiltinEvo == target.evo) { getString(R.string.rime_assistant_stale) }
                 observeEngineSelection(usesBuiltinEvo, engine.second)
                 val skillRoot = if (usesBuiltinEvo) RimeAssistantKnowledge.EVO_ROOT else RimeAssistantKnowledge.GENERIC_ROOT
-                val next = RimeAssistantWorkspace(this@RimeAssistantActivity, target, ::currentTarget, ::save, ::undo, skillRoot)
+                check(currentTarget() == target && currentEngineIdentity() == engineIdentity) {
+                    getString(R.string.rime_assistant_stale)
+                }
+                val next = RimeAssistantWorkspace(this@RimeAssistantActivity, target, ::currentTarget,
+                    { source, changes -> save(source, changes, engineIdentity) },
+                    { record -> undo(record, engineIdentity) },
+                    skillRoot, engineIdentity, ::currentEngineIdentity)
                 workspace = next
                 (body.parent as? ViewGroup)?.removeView(body)
                 panelHost.removeAllViews()
@@ -134,17 +156,26 @@ class RimeAssistantActivity : SettingsUiActivity() {
         }
     }
 
+    /** Reuse the existing read-only owner target; never infer identity from an EVO flag. */
+    private suspend fun currentEngineIdentity(): String = connection.runOnReady {
+        getAddonSubConfig("rime", "clean-deploy-target")
+            .findByName("Target")?.findByName("Engine")?.value
+            ?.takeIf { it.isNotBlank() } ?: error(getString(R.string.rime_assistant_stale))
+    }
+
     private suspend fun currentTarget(): RimeAssistantFiles.Target {
         check(UserManagerCompat.isUserUnlocked(this@RimeAssistantActivity)) { getString(R.string.rime_assistant_locked) }
-        val raw = connection.runOnReady { getAddonSubConfig("rime", "profile-manager") }
+        val (raw, evo) = connection.runOnReady {
+            getAddonSubConfig("rime", "profile-manager") to engineUsesBuiltinEvo
+        }
         return withContext(Dispatchers.IO) {
             val target = WanxiangTarget.from(this@RimeAssistantActivity, raw)
-            RimeAssistantFiles.Target(target.profile, target.path)
+            RimeAssistantFiles.Target(target.profile, target.path, evo)
         }
     }
 
-    private suspend fun save(snapshot: RimeAssistantFiles.Snapshot, changes: Map<String, String>): RimeAssistantFiles.UndoRecord {
-        check(!saving && currentTarget() == snapshot.target) { getString(R.string.rime_assistant_stale) }
+    private suspend fun save(snapshot: RimeAssistantFiles.Snapshot, changes: Map<String, String>, engineIdentity: String): RimeAssistantFiles.UndoRecord {
+        check(!saving && currentTarget() == snapshot.target && currentEngineIdentity() == engineIdentity) { getString(R.string.rime_assistant_stale) }
         saving = true
         reload.isEnabled = false
         try {
@@ -160,6 +191,10 @@ class RimeAssistantActivity : SettingsUiActivity() {
                     directory = File(noBackupFilesDir, "${RimeAssistantFiles.DIRECTORY}/$id")
                     val receipt = RimeAssistantFiles.expectSave(id)
                     saveConnection.runOnReady {
+                        check(getAddonSubConfig("rime", "clean-deploy-target")
+                            .findByName("Target")?.findByName("Engine")?.value == engineIdentity) {
+                            getString(R.string.rime_assistant_stale)
+                        }
                         setAddonSubConfig("rime", "rime-assistant-save", RawConfig(arrayOf(RawConfig("RequestId", id.toString()))))
                     }
                     receipt.undoRecord()
@@ -170,13 +205,12 @@ class RimeAssistantActivity : SettingsUiActivity() {
                 }
             }
         } finally {
-            saving = false
-            reload.isEnabled = true
+            finishSave()
         }
     }
 
-    private suspend fun undo(record: RimeAssistantFiles.UndoRecord) {
-        check(!saving && currentTarget() == record.target) { getString(R.string.rime_assistant_stale) }
+    private suspend fun undo(record: RimeAssistantFiles.UndoRecord, engineIdentity: String) {
+        check(!saving && currentTarget() == record.target && currentEngineIdentity() == engineIdentity) { getString(R.string.rime_assistant_stale) }
         saving = true
         reload.isEnabled = false
         try {
@@ -186,6 +220,10 @@ class RimeAssistantActivity : SettingsUiActivity() {
                 val id = RimeAssistantFiles.handoffUndo(record)
                 try {
                     undoConnection.runOnReady {
+                        check(getAddonSubConfig("rime", "clean-deploy-target")
+                            .findByName("Target")?.findByName("Engine")?.value == engineIdentity) {
+                            getString(R.string.rime_assistant_stale)
+                        }
                         setAddonSubConfig("rime", "rime-assistant-undo", RawConfig(arrayOf(RawConfig("RequestId", id.toString()))))
                     }
                 } finally {
@@ -195,8 +233,7 @@ class RimeAssistantActivity : SettingsUiActivity() {
                 }
             }
         } finally {
-            saving = false
-            reload.isEnabled = true
+            finishSave()
         }
     }
 

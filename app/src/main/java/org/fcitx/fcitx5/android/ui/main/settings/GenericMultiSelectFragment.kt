@@ -75,7 +75,6 @@ class GenericMultiSelectFragment : SettingsPageFragment() {
         if (savedInstanceState != null && isSchemaSelector) {
             schemeState = SchemeSettingsList.State(
                 savedInstanceState.getStringArrayList("schemas").orEmpty().toSet(),
-                savedInstanceState.getStringArrayList("groups").orEmpty().toSet(),
                 savedInstanceState.getInt("scroll"),
             )
         }
@@ -318,7 +317,6 @@ class GenericMultiSelectFragment : SettingsPageFragment() {
         if (isSchemaSelector) {
             val state = schemes?.state() ?: schemeState
             outState.putStringArrayList("schemas", ArrayList(state.schemas))
-            outState.putStringArrayList("groups", ArrayList(state.groups))
             outState.putInt("scroll", state.scroll)
         }
     }

@@ -589,8 +589,8 @@ class LayoutDataManager(private val context: Context) {
             mutableListOf()
         }
 
-        entries[newName] = newRows
         if (copyFrom != null) copyLayoutOwnerMetadata(copyFrom, newName)
+        entries[newName] = newRows
         return true
     }
     
@@ -712,12 +712,16 @@ class LayoutDataManager(private val context: Context) {
 
         val newLayout = sourceLayout?.let { copyLayout(it) } ?: mutableListOf()
         val existingOwner = subModeKey in ownerKeys()
-        entries[subModeKey] = newLayout
+        // Check/copy before publishing rows: a rejected height copy must not leave half a child.
+        if (!existingOwner) {
+            val sourceKey = if (baseLayout != null && baseLayout.isNotEmpty()) layoutName
+                else existingSubModeKeys.firstOrNull()
+            try {
+                sourceKey?.let { copyLayoutOwnerMetadata(it, subModeKey) }
+            } catch (_: IllegalArgumentException) { return false }
+        }
         // Creating ordinary rows on an existing child must not replace its independent overrides.
-        if (existingOwner) return true
-        val sourceKey = if (baseLayout != null && baseLayout.isNotEmpty()) layoutName
-            else existingSubModeKeys.firstOrNull()
-        sourceKey?.let { copyLayoutOwnerMetadata(it, subModeKey) }
+        entries[subModeKey] = newLayout
         return true
     }
 
@@ -1245,7 +1249,7 @@ class LayoutDataManager(private val context: Context) {
         return raw?.takeIf { it in 10..90 }
     }
 
-    // Missing inherits, explicit JSON null disables. Malformed objects are not overrides.
+    // Missing inherits; explicit null/position:none disable. Other malformed objects are not overrides.
     private fun readLayoutAuxBar(
         layout: JsonObject, owner: String, configs: MutableMap<String, AuxBarConfig?>
     ) {
@@ -1257,6 +1261,12 @@ class LayoutDataManager(private val context: Context) {
     private fun parseLayoutAuxBar(layoutObject: JsonObject): AuxBarConfig? {
         val meta = layoutObject[LAYOUT_META_KEY] as? JsonObject ?: return null
         val auxBarConfig = meta[LAYOUT_META_AUX_BAR_KEY] as? JsonObject ?: return null
+        if ((auxBarConfig["position"] as? JsonPrimitive)?.content == "none") {
+            // Keep the entire disabled object, including extensions and inactive T9 content.
+            // Runtime parsing still returns null, so this placeholder is never rendered.
+            return AuxBarConfig(AuxBarPosition.Top, 0f,
+                filterMode = LayoutJsonUtils.readCandidateFilterMode(layoutObject), disabledJson = auxBarConfig)
+        }
         return AuxBarConfig.fromJson(
             auxBarConfig,
             LayoutJsonUtils.readCandidateFilterMode(layoutObject),
@@ -1282,14 +1292,16 @@ class LayoutDataManager(private val context: Context) {
     fun copyLayoutOwnerMetadata(source: String, target: String) {
         val sourceOwner = LayoutJsonUtils.auxBarOwnerKey(source)
         val targetOwner = LayoutJsonUtils.auxBarOwnerKey(target)
-        fun <T> effectiveOverride(values: Map<String, T>, owner: String): T? =
-            values[owner] ?: values[LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)]
-        effectiveOverride(layoutHeightPercentOverrides, sourceOwner)?.let {
-            layoutHeightPercentOverrides[targetOwner] = it
-        } ?: run { layoutHeightPercentOverrides.remove(targetOwner); Unit }
-        effectiveOverride(layoutHeightPercentOverridesLandscape, sourceOwner)?.let {
-            layoutHeightPercentOverridesLandscape[targetOwner] = it
-        } ?: run { layoutHeightPercentOverridesLandscape.remove(targetOwner); Unit }
+        LayoutHeightOverrides.requireCopyable(sourceOwner, targetOwner,
+            layoutHeightPercentOverrides, layoutHeightPercentOverridesLandscape)
+        val portrait = LayoutHeightOverrides.resolve(sourceOwner,
+            layoutHeightPercentOverrides, layoutHeightPercentOverridesLandscape, false)
+        val landscape = LayoutHeightOverrides.resolve(sourceOwner,
+            layoutHeightPercentOverrides, layoutHeightPercentOverridesLandscape, true)
+        portrait?.let { layoutHeightPercentOverrides[targetOwner] = it }
+            ?: run { layoutHeightPercentOverrides.remove(targetOwner); Unit }
+        landscape?.let { layoutHeightPercentOverridesLandscape[targetOwner] = it }
+            ?: run { layoutHeightPercentOverridesLandscape.remove(targetOwner); Unit }
         val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(sourceOwner)
         val auxOwner = if (sourceOwner in layoutAuxBarConfigs) sourceOwner else base
         val config = layoutAuxBarConfigs[auxOwner]
@@ -1313,6 +1325,7 @@ class LayoutDataManager(private val context: Context) {
 
     fun getLayoutAuxBarConfig(layoutName: String): AuxBarConfig? {
         return layoutAuxBarConfigs[LayoutJsonUtils.auxBarOwnerKey(layoutName)]
+            ?.takeUnless { it.isDisabled }
             ?.copy(filterMode = getLayoutCandidateFilterMode(layoutName))
     }
 

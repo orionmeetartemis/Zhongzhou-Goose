@@ -16,6 +16,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.utils.Const
 import java.io.IOException
 import java.net.InetAddress
@@ -242,6 +243,11 @@ object UpdateRepository {
         val mapping = if (hosts.enabled) hosts.mapping else emptyMap()
         return clientWithHosts(mapping)
     }
+
+    fun isUpdateAvailable(release: ReleaseInfo): Boolean = isNewerVersion(
+        release.tagName, Const.versionName, release.publishedAt, BuildConfig.BUILD_TIME,
+        release.assets.firstOrNull()?.name ?: release.releaseName
+    )
 
     /**
      * Add publishedAtMs parameter for comparison.

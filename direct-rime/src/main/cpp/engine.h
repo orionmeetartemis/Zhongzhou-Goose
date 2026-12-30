@@ -186,6 +186,8 @@ private:
     void rememberOption(const std::string& option, bool value);
     static void notification(void* context, RimeSessionId, const char* type, const char* value);
     RimeApi* api_;
+    // The Engine is bound to one loaded library, even across restarts and profile changes.
+    bool candidateQueriesObserved_ = false;
     EngineLog log_;
     const std::thread::id owner_;
     bool started_ = false, setup_ = false, active_ = false;

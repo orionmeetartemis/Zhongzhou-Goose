@@ -114,6 +114,16 @@ class SymbolCatalogParseTest {
     }
 
     @Test
+    fun readsUtf8BomAndPreservesSlashesInsideStrings() {
+        val text = "\uFEFF" + """
+            // A custom catalog
+            {"groups":[{"names":{"en":"Common"},"symbols":["//","。"]}]} // End
+        """.trimIndent()
+        val catalog = SymbolCatalogs.parse(text, "en")
+        Assert.assertEquals(SymbolGroup("Common", listOf("//", "。")), catalog.groups.single())
+    }
+
+    @Test
     fun testMultiLineFlagIsRead() {
         val text = """{ "multiLine": true, "groups": [
             { "names": { "zh": "生气" }, "symbols": ["(=A=)"] } ] }"""

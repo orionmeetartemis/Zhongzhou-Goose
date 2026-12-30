@@ -50,7 +50,7 @@ class BundledIconThemeTest {
             "toolbar.js_app.baidu_baike", "toolbar.js_app.bilibili_translate", "toolbar.js_app.today",
             "toolbar.js_app.youdao_translate", "toolbar.js_app.zdic_lookup", "toolbar.language_switch_ascii",
             "toolbar.one_handed_keyboard_active", "toolbar.split_keyboard_active", "toolbar.voice_input",
-            "toolbar.voice_input_active",
+            "toolbar.voice_input_active", "toolbar.emoji",
         )
         // These packs ship one drawing per letter. The live face resolves both cases to it.
         val shared = IconTheme.ALL_SLOTS.toSet() - localOnly - IconTheme.LOWERCASE_LETTER_SLOTS

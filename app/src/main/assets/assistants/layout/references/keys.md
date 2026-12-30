@@ -68,7 +68,7 @@
 
 Monet 后缀字段同时容纳两种引用：`theme:字段名` 读取当前主题；其他非空字符串按 Android 系统颜色资源名解析，如 `system_accent1_500`。引用解析失败回该角色静态色，再按外观默认主题处理。theme 引用不限于 Android 12；系统资源是否存在由设备决定。([P5](<sources.md#p5>))
 
-可用 theme 字段名：backgroundColor、barColor、keyboardColor、keyBackgroundColor、keyTextColor、candidateTextColor、candidateLabelColor、candidateCommentColor、altKeyBackgroundColor、altKeyTextColor、accentKeyBackgroundColor、accentKeyTextColor、keyPressHighlightColor、keyShadowColor、popupBackgroundColor、popupTextColor、spaceBarColor、dividerColor、clipboardEntryColor、genericActiveBackgroundColor、genericActiveForegroundColor。前缀和大小写必须准确；不支持 CSS var()/算式。
+可用 theme 字段名：backgroundColor、barColor、keyboardColor、keyBackgroundColor、keyTextColor、keyAltTextColor、keyIconColor、candidateTextColor、candidateLabelColor、candidateCommentColor、altKeyBackgroundColor、altKeyTextColor、altKeyIconColor、accentKeyBackgroundColor、accentKeyTextColor、accentKeyIconColor、keyPressHighlightColor、keyShadowColor、popupBackgroundColor、popupTextColor、spaceBarColor、spaceKeyTextColor、spaceKeyIconColor、dividerColor、clipboardEntryColor、genericActiveBackgroundColor、genericActiveForegroundColor。前缀和大小写必须准确；不支持 CSS var()/算式。独立主键副字、普通／功能／强调图标、空格文字／图标 token 经主题的 resolved 回退读取；它们是颜色引用，不是字体或图标素材路径。
 
 `iconSlot` 应复制编辑器槽选择器中的真实值，例如 `keys.capslock.none`。它不是 SVG、图片 URL、键底文件或行为字段。小写 a…z 的槽是 `keys.letter.lowercase.a` … `keys.letter.lowercase.z`，大写 A…Z 沿用 `keys.letter.a` … `keys.letter.z`；槽名后缀始终是小写。小写图标未配置时回退同字母旧槽，不批量替换旧槽或自定义槽。
 

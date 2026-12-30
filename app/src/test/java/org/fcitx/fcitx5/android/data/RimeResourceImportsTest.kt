@@ -2,8 +2,12 @@
 package org.fcitx.fcitx5.android.data
 
 import android.app.Application
+import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.data.RimeResourceImports.Action
+import org.fcitx.fcitx5.android.data.RimeResourceImports.Asset
+import org.fcitx.fcitx5.android.data.RimeResourceImports.Binding
 import org.fcitx.fcitx5.android.data.RimeResourceImports.Kind
+import org.fcitx.fcitx5.android.data.RimeResourceImports.Manifest
 import org.fcitx.fcitx5.android.data.RimeResourceImports.Request
 import org.fcitx.fcitx5.android.data.RimeResourceImports.Resource
 import org.fcitx.fcitx5.android.data.RimeResourceImports.Target
@@ -37,11 +41,42 @@ class RimeResourceImportsTest {
             when (kind) {
                 "dictionary" -> append("    prism: []\n")
                 "rewrite" -> append("    files: [data/original.txt]\n")
-                "auxiliary" -> append("    aux: {}\n")
+                "auxiliary" -> append("    source: ${symbol.drop(1)}.yaml\n")
             }
         })
         // This fixture stands in for the native compiled configuration.
         put(user, "build/$id.schema.yaml", source.readText())
+    }
+
+    private fun legacyAuxiliary(user: File, symbol: String, file: String, imported: String,
+                                originalLocal: Boolean = false, backup: String? = null) {
+        val asset = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        put(user, asset, imported)
+        val live = "${symbol.drop(1)}.yaml"
+        put(user, live, imported)
+        if (originalLocal) put(user, "resource_imports/original/$live", requireNotNull(backup))
+        val manifest = Manifest(
+            assets = listOf(Asset(Kind.AUXILIARY, file, file.removeSuffix(".yaml"))),
+            bindings = listOf(Binding(Kind.AUXILIARY, symbol, file, originalLocal = originalLocal)),
+        )
+        put(user, "resource_imports/manifest.json", Json.encodeToString(Manifest.serializer(), manifest))
+    }
+
+    private fun legacyAuxiliaryAsset(user: File, file: String, imported: String, bindings: List<Binding>) {
+        put(user, RimeResourceImports.reference(Kind.AUXILIARY, file), imported)
+        bindings.forEach { put(user, "${it.symbol.drop(1)}.yaml", imported) }
+        val manifest = Manifest(
+            assets = listOf(Asset(Kind.AUXILIARY, file, file.removeSuffix(".yaml"))),
+            bindings = bindings,
+        )
+        put(user, "resource_imports/manifest.json", Json.encodeToString(Manifest.serializer(), manifest))
+    }
+
+    private fun doubleAuxiliarySchema(user: File) {
+        schema(user, "alpha", "\$codes", "auxiliary")
+        val source = File(user, "alpha.schema.yaml")
+        source.appendText("  \$other:\n    type: auxiliary\n    source: other.yaml\n")
+        put(user, "build/alpha.schema.yaml", source.readText())
     }
 
     private fun apply(user: File, shared: File, scheme: String, symbol: String, kind: Kind,
@@ -56,7 +91,7 @@ class RimeResourceImportsTest {
         }
     }
 
-    // A fixture for simple native append directives, never used in production.
+    // A fixture for native append and source overrides, never used in production.
     private fun compileFixture(user: File) {
         user.listFiles().orEmpty().filter { it.name.endsWith(".schema.yaml") }.forEach { source ->
             val root = yaml.rimeDocument(source.readText())
@@ -65,7 +100,9 @@ class RimeResourceImportsTest {
                 val patch = yaml.member(yaml.document(custom.readText()), "patch") as? MappingNode
                 patch?.value?.forEach { entry ->
                     val field = yaml.key(entry.keyNode)
-                    if (field.endsWith("/+") && entry.valueNode is SequenceNode) {
+                    if (field.endsWith("/source") && entry.valueNode is ScalarNode) {
+                        yaml.set(root, field, entry.valueNode)
+                    } else if (field.endsWith("/+") && entry.valueNode is SequenceNode) {
                         val path = field.removeSuffix("/+")
                         val before = (yaml.get(root, path) as? SequenceNode)?.value.orEmpty()
                         yaml.set(root, path, yaml.sequence(before + (entry.valueNode as SequenceNode).value))
@@ -80,6 +117,12 @@ class RimeResourceImportsTest {
         val root = yaml.document(text)
         val patch = yaml.member(root, "patch") as? MappingNode ?: return emptyList()
         return (yaml.member(patch, key) as? SequenceNode)?.value.orEmpty().map { (it as ScalarNode).value }
+    }
+
+    private fun sourcePatch(user: File, id: String, symbol: String): String? {
+        val custom = File(user, "$id.custom.yaml").takeIf(File::isFile) ?: return null
+        val patch = yaml.member(yaml.document(custom.readText()), "patch") as? MappingNode ?: return null
+        return (yaml.member(patch, "build/$symbol/source") as? ScalarNode)?.value
     }
 
     @Test fun nativeFilesAreSharedByResourceNameAndDifferentResourcesCanReuseTheSameAsset() {
@@ -290,31 +333,42 @@ class RimeResourceImportsTest {
         assertTrue(File(user, "convert.schema.yaml").readText().contains("files: [data/original.txt]"))
     }
 
-    @Test fun auxiliaryReplacementRestoresOriginalAndDeletionRollsBackIfDeploymentFails() {
+    @Test fun auxiliarySourcePatchRollsBackWhenDeploymentFails() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
         val live = put(user, "codes.yaml", "字\told\n")
         val replacement = "字\tnew\n"
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "alternative.yaml", replacement)
-        assertEquals(replacement, live.readText())
-        assertEquals(setOf("codes.yaml"), RimeResourceImports.protectedPaths(user))
+        assertEquals("字\told\n", live.readText())
+        assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        val custom = File(user, "alpha.custom.yaml")
+        assertTrue("alternative.yaml" in custom.readText())
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml"),
+            sourcePatch(user, "alpha", "\$codes"))
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "alternative.yaml")
         assertEquals("字\told\n", live.readText())
         assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "alternative.yaml")
-        assertEquals(replacement, live.readText())
+        assertEquals("字\told\n", live.readText())
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml"),
+            sourcePatch(user, "alpha", "\$codes"))
         assertTrue(runCatching {
             apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "alternative.yaml") {
                 assertEquals("字\told\n", live.readText())
+                assertNull(sourcePatch(user, "alpha", "\$codes"))
                 error("deploy failed")
             }
         }.isFailure)
-        assertEquals(replacement, live.readText())
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml"),
+            sourcePatch(user, "alpha", "\$codes"))
+        assertEquals("字\told\n", live.readText())
         assertTrue(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).isFile)
         assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().enabled)
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "alternative.yaml")
         assertEquals("字\told\n", live.readText())
+        assertNull(sourcePatch(user, "alpha", "\$codes"))
         assertTrue(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).isFile)
         apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "alternative.yaml")
         assertFalse(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).exists())
@@ -347,61 +401,555 @@ class RimeResourceImportsTest {
         assertTrue(list(disabled, append).isEmpty())
     }
 
-    @Test fun repeatedAuxiliaryReplacementKeepsTheOriginalAndReenableSnapshotsCurrentSource() {
+    @Test fun auxiliarySwitchUsesOnlySourcePatchesAndFollowsUpdatedDefaults() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        val symbol = "\$codes"
+        val ids = listOf("alpha", "wanxiang", "wanxiang_9key")
+        for (id in ids) schema(user, id, symbol, "auxiliary")
+        val live = put(user, "codes.yaml", "字\toriginal\n")
+        fun checkSource(file: String?) {
+            val expected = file?.let { RimeResourceImports.reference(Kind.AUXILIARY, it) }
+            for (id in ids) assertEquals(expected, sourcePatch(user, id, symbol))
+            assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
+        }
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.IMPORT, "first.yaml", "字\tfirst\n")
+        checkSource("first.yaml")
+        apply(user, shared, "wanxiang_9key", symbol, Kind.AUXILIARY, Action.IMPORT, "second.yaml", "字\tsecond\n")
+        checkSource("second.yaml")
+        assertEquals("字\toriginal\n", live.readText())
+        apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "first.yaml")
+        live.writeText("字\tupdated\n")
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.DISABLE, "second.yaml")
+        checkSource(null)
+        assertTrue(File(user, "resource_imports/auxiliary/second.yaml").exists())
+        apply(user, shared, "wanxiang", symbol, Kind.AUXILIARY, Action.ENABLE, "second.yaml")
+        checkSource("second.yaml")
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.DELETE, "second.yaml")
+        checkSource(null)
+        assertEquals("字\tupdated\n", live.readText())
+    }
+
+    @Test fun manualAuxiliaryPatchIsNeverOverwritten() {
+        val resource = Resource("\$codes", "辅助码", Kind.AUXILIARY)
+        val target = RimeResourceImports.reference(Kind.AUXILIARY, "extra.yaml")
+        for (manual in listOf(
+            "patch:\n  build/\$codes/source: manual.yaml\n",
+            "patch:\n  build/\$codes/source/+: [manual.yaml]\n",
+            "patch:\n  build/\$codes/source: [manual.yaml]\n",
+            "patch:\n  build/\$codes: {source: manual.yaml}\n",
+        )) {
+            assertTrue(runCatching {
+                RimeResourceImports.editPatch(manual, resource, emptySet(), listOf(target))
+            }.isFailure)
+        }
+        assertTrue(runCatching {
+            RimeResourceImports.editPatch(
+                "patch:\n  build/\$codes/source: manual.yaml\n", resource, setOf(target), emptyList())
+        }.isFailure)
+        val original = "patch:\n  menu/page_size: 7\n"
+        val patched = RimeResourceImports.editPatch(original, resource, emptySet(), listOf(target))
+        val removed = RimeResourceImports.editPatch(patched, resource, setOf(target), emptyList())
+        assertTrue(yaml.equivalent(yaml.document(original), yaml.document(removed)))
+    }
+
+    @Test fun existingManualAuxiliarySourcePatchBlocksMountWithoutTouchingFiles() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
-        val live = put(user, "codes.yaml", "字\toriginal\n")
+        val manual = "patch:\n  menu/page_size: 7\n  build/\$codes/source: manual.yaml\n"
+        put(user, "alpha.custom.yaml", manual)
+        compileFixture(user)
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\textra\n")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("手动补丁"))
+        assertEquals(manual, File(user, "alpha.custom.yaml").readText())
+        assertFalse(File(user, "resource_imports/manifest.json").exists())
+        assertFalse(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "extra.yaml")).exists())
+    }
+
+    @Test fun matchingManualSourceAfterDisablingIsNeverClaimedOrRemoved() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        val file = "replacement.yaml"
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        put(user, "codes.yaml", "字\toriginal\n")
+        compileFixture(user)
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\tnew\n")
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, file)
+        val manual = "patch:\n  build/\$codes/source: $ref\n"
+        val custom = put(user, "alpha.custom.yaml", manual)
+        compileFixture(user)
+        for (action in listOf(Action.ENABLE, Action.DELETE)) {
+            val error = runCatching {
+                apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, action, file)
+            }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("手动补丁"))
+            assertEquals(manual, custom.readText())
+        }
+        schema(user, "alpha", "\$other", "auxiliary")
+        apply(user, shared, "", "\$codes", Kind.AUXILIARY, Action.DETACH_ORPHAN, file)
+        assertEquals(manual, custom.readText())
+    }
+
+    @Test fun manualSourcePatchConflictDoesNotRunLegacyMigrationCleanup() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val live = File(user, "codes.yaml")
         val backup = File(user, "resource_imports/original/codes.yaml")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "first.yaml", "字\tfirst\n")
-        assertEquals("字\toriginal\n", backup.readText())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "second.yaml", "字\tsecond\n")
-        assertEquals("字\toriginal\n", backup.readText())
-        assertEquals("字\tsecond\n", live.readText())
-        apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "first.yaml")
-        assertFalse(File(user, "resource_imports/auxiliary/first.yaml").exists())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "second.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val custom = put(user, "alpha.custom.yaml", "patch:\n  build/\$codes/source: manual.yaml\n")
+        compileFixture(user)
+        val originalManifest = manifest.readBytes()
+        val originalBackup = backup.readBytes()
+        val originalCustom = custom.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("手动补丁"))
+        assertEquals("字\toverride\n", live.readText())
+        assertArrayEquals(originalBackup, backup.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertArrayEquals(originalCustom, custom.readBytes())
+    }
+
+    @Test fun manualSourcePatchConflictInSharedMigrationDoesNotDeletePhysicalOverrides() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        put(shared, "codes.yaml", "字\tbase codes\n")
+        put(shared, "other.yaml", "字\tbase other\n")
+        val file = "shared.yaml"
+        legacyAuxiliaryAsset(user, file, "字\told\n", listOf(
+            Binding(Kind.AUXILIARY, "\$codes", file),
+            Binding(Kind.AUXILIARY, "\$other", file),
+        ))
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        val custom = put(user, "alpha.custom.yaml", "patch:\n  build/\$other/source: $ref\n")
+        compileFixture(user)
+        val manifest = File(user, "resource_imports/manifest.json")
+        val asset = File(user, RimeResourceImports.reference(Kind.AUXILIARY, file))
+        val originalManifest = manifest.readBytes()
+        val originalAsset = asset.readBytes()
+        val originalCustom = custom.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\tnew\n")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("手动补丁"))
+        assertEquals("字\told\n", File(user, "codes.yaml").readText())
+        assertEquals("字\told\n", File(user, "other.yaml").readText())
+        assertArrayEquals(originalAsset, asset.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertArrayEquals(originalCustom, custom.readBytes())
+    }
+
+    @Test fun legacyLocalAuxiliaryMigratesToSourcePatchAndRestoresBackup() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val live = File(user, "codes.yaml")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        assertEquals(setOf("codes.yaml"), RimeResourceImports.protectedPaths(user))
+        assertFalse(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
         assertEquals("字\toriginal\n", live.readText())
         assertFalse(backup.exists())
-        live.writeText("字\tupdated-original\n")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "second.yaml")
-        assertEquals("字\tupdated-original\n", backup.readText())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "second.yaml")
-        assertEquals("字\tupdated-original\n", live.readText())
+        assertNull(sourcePatch(user, "alpha", "\$codes"))
+        assertFalse(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().enabled)
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "extra.yaml")
+        assertEquals("字\toriginal\n", live.readText())
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, "extra.yaml"),
+            sourcePatch(user, "alpha", "\$codes"))
         assertFalse(backup.exists())
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
     }
 
-    @Test fun auxiliaryWithSharedOriginalRestoresByRemovingOnlyTheUserOverride() {
+    @Test fun unrelatedLegacyBindingDoesNotBlockRepairOfAnotherResource() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        val codesFile = "codes-extra.yaml"
+        val otherFile = "other-extra.yaml"
+        val codesRef = RimeResourceImports.reference(Kind.AUXILIARY, codesFile)
+        val otherRef = RimeResourceImports.reference(Kind.AUXILIARY, otherFile)
+        put(user, codesRef, "字\tcodes override\n")
+        put(user, "codes.yaml", "字\tcodes override\n")
+        put(user, "resource_imports/original/codes.yaml", "字\tcodes original\n")
+        put(user, otherRef, "字\tother override\n")
+        put(user, "other.yaml", "字\tother override\n")
+        val manifest = Manifest(
+            assets = listOf(
+                Asset(Kind.AUXILIARY, codesFile, "codes-extra"),
+                Asset(Kind.AUXILIARY, otherFile, "other-extra"),
+            ),
+            bindings = listOf(
+                Binding(Kind.AUXILIARY, "\$codes", codesFile, originalLocal = true),
+                Binding(Kind.AUXILIARY, "\$other", otherFile, originalLocal = true),
+            ),
+        )
+        put(user, "resource_imports/manifest.json", Json.encodeToString(Manifest.serializer(), manifest))
+        assertEquals(setOf("codes.yaml", "other.yaml"), RimeResourceImports.protectedPaths(user))
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, codesFile)
+        assertEquals("字\tcodes original\n", File(user, "codes.yaml").readText())
+        assertEquals(codesRef, sourcePatch(user, "alpha", "\$codes"))
+        assertNull(sourcePatch(user, "alpha", "\$other"))
+        assertEquals("字\tother override\n", File(user, "other.yaml").readText())
+        assertEquals(setOf("other.yaml"), RimeResourceImports.protectedPaths(user))
+        val bindings = RimeResourceImports.catalog("test", user, shared).manifest.bindings.associateBy { it.symbol }
+        assertTrue(bindings.getValue("\$codes").sourcePatch)
+        assertFalse(bindings.getValue("\$other").sourcePatch)
+        assertFalse(File(user, "resource_imports/original/other.yaml").exists())
+    }
+
+    @Test fun legacySharedAuxiliaryMigratesByRemovingOnlyThePhysicalOverride() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
-        val original = put(shared, "codes.yaml", "字\tshared\n")
+        put(shared, "codes.yaml", "字\tshared\n")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n")
         val live = File(user, "codes.yaml")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\textra\n")
-        assertEquals("字\textra\n", live.readText())
-        assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, "extra.yaml")
+        assertTrue(live.isFile)
+        // Old releases wrote the live file only. Even an identical patch is user-owned.
+        val manual = put(user, "alpha.custom.yaml", "patch:\n  build/\$codes/source: $ref\n")
+        compileFixture(user)
+        val conflict = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(conflict?.message.orEmpty().contains("手动补丁"))
+        assertEquals(ref, sourcePatch(user, "alpha", "\$codes"))
+        assertEquals("字\toverride\n", live.readText())
+        assertTrue(manual.delete())
+        compileFixture(user)
+        assertFalse(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        assertEquals(setOf("codes.yaml"), RimeResourceImports.protectedPaths(user))
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
         assertFalse(live.exists())
-        assertEquals("字\tshared\n", original.readText())
+        assertEquals("字\tshared\n", File(shared, "codes.yaml").readText())
+        assertNull(sourcePatch(user, "alpha", "\$codes"))
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "extra.yaml")
+        assertFalse(live.exists())
+        assertEquals(ref, sourcePatch(user, "alpha", "\$codes"))
     }
 
-    @Test fun missingAuxiliaryBackupRejectsDestructiveOperationsAndKeepsLiveData() {
+    @Test fun legacySharedAuxiliaryEditedOutsideTheAppRejectsMigration() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
-        val live = put(user, "codes.yaml", "字\toriginal\n")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\textra\n")
-        assertTrue(File(user, "resource_imports/original/codes.yaml").delete())
+        put(shared, "codes.yaml", "字\tshared\n")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n")
+        val live = File(user, "codes.yaml")
+        live.writeText("字\tmanual edit\n")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val originalManifest = manifest.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("共享辅助码文件已被修改"))
+        assertEquals("字\tmanual edit\n", live.readText())
+        assertEquals("字\tshared\n", File(shared, "codes.yaml").readText())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun legacySharedAuxiliaryMissingSharedOriginalRejectsMigration() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n")
+        val live = File(user, "codes.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val originalManifest = manifest.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("原始共享辅助码文件缺失"))
+        assertEquals("字\toverride\n", live.readText())
+        assertFalse(File(shared, "codes.yaml").exists())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun enablingDisabledLegacyAuxiliaryRequiresARestorableDefault() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n")
+        val live = File(user, "codes.yaml")
+        assertTrue(live.delete())
+        val manifest = File(user, "resource_imports/manifest.json")
+        val disabled = Manifest(
+            assets = listOf(Asset(Kind.AUXILIARY, "extra.yaml", "extra")),
+            bindings = listOf(Binding(Kind.AUXILIARY, "\$codes", "extra.yaml", enabled = false)),
+        )
+        manifest.writeText(Json.encodeToString(Manifest.serializer(), disabled))
+        val originalManifest = manifest.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("原始辅助码文件缺失"))
+        assertFalse(live.exists())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun persistedSourcePatchIsNotReclassifiedWhenCustomPatchIsMissing() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        put(shared, "codes.yaml", "字\tshared\n")
+        val live = put(user, "codes.yaml", "字\tsame\n")
+        val file = "extra.yaml"
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\tsame\n")
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().sourcePatch)
+        assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
+        assertTrue(File(user, "alpha.custom.yaml").delete())
+        assertTrue(File(shared, "codes.yaml").delete())
+        assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, file)
+        assertTrue(live.isFile)
+        assertEquals("字\tsame\n", live.readText())
+        assertFalse(File(shared, "codes.yaml").exists())
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, file), sourcePatch(user, "alpha", "\$codes"))
+        assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
+    }
+
+    @Test fun legacyLocalAuxiliaryModifiedOutsideTheAppRejectsMigration() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val live = put(user, "codes.yaml", "字\tmanual edit\n")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val originalManifest = manifest.readBytes()
+        val originalBackup = backup.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("已在外部修改"))
+        assertEquals("字\tmanual edit\n", live.readText())
+        assertArrayEquals(originalBackup, backup.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun legacyLocalAuxiliaryMissingBackupRejectsMigrationWithoutTouchingLiveData() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val live = File(user, "codes.yaml")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val originalManifest = manifest.readBytes()
+        assertTrue(backup.delete())
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("备份缺失"))
+        assertEquals("字\toverride\n", live.readText())
+        assertFalse(backup.exists())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+        val warning = RimeResourceImports.catalog("test", user, shared).schemes.single().resources.single().warning
+        assertTrue(warning.contains("备份缺失"))
+    }
+
+    @Test fun overwritingSharedLegacyAssetMigratesEveryPhysicalBindingInOneTransaction() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        put(shared, "codes.yaml", "字\tbase codes\n")
+        put(shared, "other.yaml", "字\tbase other\n")
+        val file = "shared.yaml"
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        legacyAuxiliaryAsset(user, file, "字\told\n", listOf(
+            Binding(Kind.AUXILIARY, "\$codes", file, originalLocal = true),
+            Binding(Kind.AUXILIARY, "\$other", file),
+        ))
+        put(user, "resource_imports/original/codes.yaml", "字\tlocal original\n")
+        val codesLive = File(user, "codes.yaml")
+        val otherLive = File(user, "other.yaml")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\tnew\n")
+        assertEquals("字\tlocal original\n", codesLive.readText())
+        assertFalse(otherLive.exists())
+        assertFalse(backup.exists())
+        assertEquals("字\tbase codes\n", File(shared, "codes.yaml").readText())
+        assertEquals("字\tbase other\n", File(shared, "other.yaml").readText())
+        assertEquals("字\tnew\n", File(user, ref).readText())
+        assertEquals(ref, sourcePatch(user, "alpha", "\$codes"))
+        assertEquals(ref, sourcePatch(user, "alpha", "\$other"))
+        val bindings = RimeResourceImports.catalog("test", user, shared).manifest.bindings.associateBy { it.symbol }
+        assertEquals(setOf("\$codes", "\$other"), bindings.keys)
+        assertTrue(bindings.values.all { it.enabled && it.sourcePatch && !it.originalLocal })
+    }
+
+    @Test fun overwritingSharedLegacyAssetStopsIfAnyPhysicalBindingWasEdited() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        put(shared, "codes.yaml", "字\tbase codes\n")
+        put(shared, "other.yaml", "字\tbase other\n")
+        val file = "shared.yaml"
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        legacyAuxiliaryAsset(user, file, "字\told\n", listOf(
+            Binding(Kind.AUXILIARY, "\$codes", file, originalLocal = true),
+            Binding(Kind.AUXILIARY, "\$other", file),
+        ))
+        put(user, "resource_imports/original/codes.yaml", "字\tlocal original\n")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val codesLive = File(user, "codes.yaml")
+        val otherLive = put(user, "other.yaml", "字\tmanual edit\n")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val originalManifest = manifest.readBytes()
+        val originalAsset = File(user, ref).readBytes()
+        val backupBytes = backup.readBytes()
+        val error = runCatching {
+            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\tnew\n")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("共享辅助码文件已被修改"))
+        assertArrayEquals(originalAsset, File(user, ref).readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertArrayEquals(backupBytes, backup.readBytes())
+        assertEquals("字\told\n", codesLive.readText())
+        assertEquals("字\tmanual edit\n", otherLive.readText())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun sharedLegacyAssetMigrationRollsBackAllBindingsIfDeploymentFails() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        put(shared, "codes.yaml", "字\tbase codes\n")
+        put(shared, "other.yaml", "字\tbase other\n")
+        val file = "shared.yaml"
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        legacyAuxiliaryAsset(user, file, "字\told\n", listOf(
+            Binding(Kind.AUXILIARY, "\$codes", file, originalLocal = true),
+            Binding(Kind.AUXILIARY, "\$other", file),
+        ))
+        put(user, "resource_imports/original/codes.yaml", "字\tlocal original\n")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val codesLive = File(user, "codes.yaml")
+        val otherLive = File(user, "other.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val asset = File(user, ref)
+        val originalManifest = manifest.readBytes()
+        val originalAsset = asset.readBytes()
+        val originalBackup = backup.readBytes()
+        val job = temp.newFolder()
+        put(job, "input", "字\tnew\n")
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$codes", Kind.AUXILIARY),
+            Action.IMPORT, file)
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
         assertTrue(runCatching {
-            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "extra.yaml")
+            RimeProfileUpdateInstaller.install(plan, stop = {}, restart = { compileFixture(user) }) {
+                assertEquals("字\tlocal original\n", codesLive.readText())
+                assertFalse(otherLive.exists())
+                assertFalse(backup.exists())
+                error("deploy failed")
+            }
         }.isFailure)
+        assertEquals("字\told\n", codesLive.readText())
+        assertEquals("字\told\n", otherLive.readText())
+        assertArrayEquals(originalBackup, backup.readBytes())
+        assertArrayEquals(originalAsset, asset.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun sharedLegacyAssetOverwriteVerifiesEveryMigratedBindingInNativeOutput() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        doubleAuxiliarySchema(user)
+        put(shared, "codes.yaml", "字\tbase codes\n")
+        put(shared, "other.yaml", "字\tbase other\n")
+        val file = "shared.yaml"
+        val ref = RimeResourceImports.reference(Kind.AUXILIARY, file)
+        legacyAuxiliaryAsset(user, file, "字\told\n", listOf(
+            Binding(Kind.AUXILIARY, "\$codes", file, originalLocal = true),
+            Binding(Kind.AUXILIARY, "\$other", file),
+        ))
+        put(user, "resource_imports/original/codes.yaml", "字\tlocal original\n")
+        val codesLive = File(user, "codes.yaml")
+        val otherLive = File(user, "other.yaml")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val asset = File(user, ref)
+        val originalManifest = manifest.readBytes()
+        val originalAsset = asset.readBytes()
+        val originalBackup = backup.readBytes()
+        val job = temp.newFolder()
+        put(job, "input", "字\tnew\n")
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$codes", Kind.AUXILIARY),
+            Action.IMPORT, file)
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
+        val error = runCatching {
+            RimeProfileUpdateInstaller.install(plan, stop = {}, restart = {
+                put(user, "build/alpha.schema.yaml", buildString {
+                    append("schema:\n  schema_id: alpha\n  name: alpha\nbuild:\n")
+                    append("  \$codes:\n    type: auxiliary\n    source: $ref\n")
+                    append("  \$other:\n    type: auxiliary\n    source: other.yaml\n")
+                })
+            }) {
+                RimeResourceImports.verifyDeployment(user, shared, request, plan.resourceReference)
+            }
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("\$other"))
+        assertTrue(error?.message.orEmpty().contains("未按预期生效"))
+        assertEquals("字\told\n", codesLive.readText())
+        assertEquals("字\told\n", otherLive.readText())
+        assertArrayEquals(originalBackup, backup.readBytes())
+        assertArrayEquals(originalAsset, asset.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+    }
+
+    @Test fun legacyAuxiliaryMigrationAndReplacementRollBackTogether() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "old.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val live = File(user, "codes.yaml")
+        val backup = File(user, "resource_imports/original/codes.yaml")
+        val manifest = File(user, "resource_imports/manifest.json")
+        val oldAsset = File(user, RimeResourceImports.reference(Kind.AUXILIARY, "old.yaml"))
+        val originalManifest = manifest.readBytes()
+        val originalBackup = backup.readBytes()
+        val job = temp.newFolder()
+        put(job, "input", "字\tnew\n")
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$codes", Kind.AUXILIARY),
+            Action.IMPORT, "new.yaml")
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
         assertTrue(runCatching {
-            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\tother\n")
+            RimeProfileUpdateInstaller.install(plan, stop = {}, restart = { compileFixture(user) }) {
+                assertEquals("字\toriginal\n", live.readText())
+                assertFalse(backup.exists())
+                assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, "new.yaml"),
+                    sourcePatch(user, "alpha", "\$codes"))
+                error("deploy failed")
+            }
         }.isFailure)
-        assertEquals("字\textra\n", live.readText())
-        val catalog = RimeResourceImports.catalog("test", user, shared)
-        assertTrue(catalog.manifest.bindings.single().enabled)
-        assertTrue(catalog.schemes.single().resources.single().warning.isNotBlank())
+        assertEquals("字\toverride\n", live.readText())
+        assertArrayEquals(originalBackup, backup.readBytes())
+        assertArrayEquals(originalManifest, manifest.readBytes())
+        assertTrue(oldAsset.isFile)
+        assertFalse(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "new.yaml")).exists())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
     }
 
     @Test fun unusedLibraryDeletionRejectsAttachmentsAndManualReferences() {
@@ -417,7 +965,7 @@ class RimeResourceImportsTest {
         assertTrue(File(user, "resource_imports/auxiliary/old.yaml").isFile)
         apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "old.yaml")
         assertFalse(File(user, "resource_imports/auxiliary/old.yaml").exists())
-        assertEquals("字\tnew\n", File(user, "codes.yaml").readText())
+        assertEquals("字\toriginal\n", File(user, "codes.yaml").readText())
     }
 
     @Test fun removedDeclarationCanBeDetachedWithoutTouchingOtherBindingsOrFiles() {
@@ -487,25 +1035,22 @@ class RimeResourceImportsTest {
         assertFalse(File(user, "$reference.dict.yaml").exists())
     }
 
-    @Test fun orphanedAuxiliaryRestoresTheOriginalAndProtectsChangesMadeOutsideTheApp() {
+    @Test fun orphanedAuxiliaryPatchIsRemovedWithoutTouchingDefaultSourceOrUserPatches() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
         val file = "replacement.yaml"
         val live = put(user, "codes.yaml", "字\toriginal\n")
-        val original = File(user, "resource_imports/original/codes.yaml")
+        val custom = put(user, "alpha.custom.yaml", "patch:\n  menu/page_size: 7\n")
+        compileFixture(user)
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, file, "字\treplacement\n")
+        assertEquals(RimeResourceImports.reference(Kind.AUXILIARY, file), sourcePatch(user, "alpha", "\$codes"))
         schema(user, "alpha", "\$new_codes", "auxiliary")
         fun detach() = apply(user, shared, "", "\$codes", Kind.AUXILIARY, Action.DETACH_ORPHAN, file)
-        live.writeText("字\tlocal edit\n")
-        assertTrue(runCatching { detach() }.isFailure)
-        assertEquals("字\tlocal edit\n", live.readText())
-        assertEquals("字\toriginal\n", original.readText())
-
-        live.writeText("字\treplacement\n")
         detach()
         assertEquals("字\toriginal\n", live.readText())
-        assertFalse(original.exists())
+        assertNull(sourcePatch(user, "alpha", "\$codes"))
+        assertTrue(custom.readText().contains("menu/page_size: 7"))
         assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.isEmpty())
         assertTrue(File(user, RimeResourceImports.reference(Kind.AUXILIARY, file)).isFile)
     }
@@ -538,7 +1083,7 @@ class RimeResourceImportsTest {
         assertTrue(list(custom.readText(), "build/\$old/packs/+").isEmpty())
     }
 
-    @Test fun schemeUpdatePreservesActiveAuxiliaryOverridesAndLibraryFiles() {
+    @Test fun schemeUpdateCanRefreshBaseAuxiliaryWithoutTouchingImports() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         val payload = temp.newFolder()
@@ -549,15 +1094,61 @@ class RimeResourceImportsTest {
         val manifest = put(payload, "resource_imports/manifest.json", "{}")
         val unrelated = put(payload, "alpha.schema.yaml", "schema: {schema_id: alpha}\n")
         RimeResourceImports.protectUpdate(payload, user)
-        assertFalse(incoming.exists())
+        assertTrue(incoming.isFile)
         assertFalse(manifest.exists())
         assertTrue(unrelated.isFile)
-        assertEquals("字\textra\n", live.readText())
-        assertEquals("字\toriginal\n", File(user, "resource_imports/original/codes.yaml").readText())
+        assertEquals("字\toriginal\n", live.readText())
+        assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
         val next = put(payload, "codes.yaml", "字\tupstream\n")
         RimeResourceImports.protectUpdate(payload, user)
         assertTrue(next.isFile)
+    }
+
+    @Test fun schemeUpdateProtectsLegacyLocalAuxiliaryUntilMigration() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        val payload = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        legacyAuxiliary(user, "\$codes", "extra.yaml", "字\toverride\n",
+            originalLocal = true, backup = "字\toriginal\n")
+        val incoming = put(payload, "codes.yaml", "字\tupstream\n")
+        val manifest = put(payload, "resource_imports/manifest.json", "{}")
+        val unrelated = put(payload, "alpha.schema.yaml", "schema: {schema_id: alpha}\n")
+        RimeResourceImports.protectUpdate(payload, user)
+        assertFalse(incoming.exists())
+        assertFalse(manifest.exists())
+        assertTrue(unrelated.isFile)
+        assertEquals("字\toverride\n", File(user, "codes.yaml").readText())
+        assertEquals("字\toriginal\n", File(user, "resource_imports/original/codes.yaml").readText())
+    }
+
+    @Test fun auxiliarySourcePatchIsVerifiedAgainstNativeBuildBeforeCommit() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$codes", "auxiliary")
+        schema(user, "wanxiang", "\$codes", "auxiliary")
+        val job = temp.newFolder()
+        val file = "alternative.yaml"
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$codes", Kind.AUXILIARY),
+            Action.IMPORT, file)
+        put(job, "input", "字\tnew\n")
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
+        val error = runCatching {
+            RimeProfileUpdateInstaller.install(plan, stop = {}, restart = {
+                // Simulate a native compile that left the source patch out of both outputs.
+                val future = System.currentTimeMillis() + 60_000
+                File(user, "build/alpha.schema.yaml").setLastModified(future)
+                File(user, "build/wanxiang.schema.yaml").setLastModified(future)
+            }) {
+                RimeResourceImports.verifyDeployment(user, shared, request, plan.resourceReference)
+            }
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("未按预期生效"))
+        assertFalse(File(user, "resource_imports/manifest.json").exists())
+        assertFalse(File(user, RimeResourceImports.reference(Kind.AUXILIARY, file)).exists())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+        assertFalse(File(user, "wanxiang.custom.yaml").exists())
     }
 
     @Test fun malformedSchemaDoesNotHideOtherResourcesFromTheCatalog() {

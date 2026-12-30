@@ -53,12 +53,11 @@ import org.fcitx.fcitx5.android.utils.settingsColor
  * manual and the scheduled sync run in [WebDavSyncWorker].
  */
 class WebDavSyncActivity : SettingsUiActivity() {
-    private data class LoadedAddress(
-        val baseUrl: String, val remoteDirectory: String, val displayedDirectory: String, val basePath: String
-    )
+    private var serverBasePath = ""
     private lateinit var serverField: TextInputEditText
     private lateinit var protocolField: MaterialSpinner
     private lateinit var portField: TextInputEditText
+    private lateinit var portLayout: TextInputLayout
     private lateinit var remoteDirField: TextInputEditText
     private lateinit var remoteDirLayout: TextInputLayout
     private lateinit var urlPreview: TextView
@@ -319,6 +318,10 @@ class WebDavSyncActivity : SettingsUiActivity() {
         val field = TextInputEditText(this).apply { this.inputType = inputType }
         layout.addView(field, LinearLayout.LayoutParams(-1, -2))
         parent.addView(layout, params)
+        if (labelRes == R.string.webdav_sync_port) {
+            portLayout = layout
+            layout.isExpandedHintEnabled = false
+        }
         if (labelRes == R.string.webdav_sync_remote_dir_label) remoteDirLayout = layout
         return field
     }
@@ -332,9 +335,6 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun render(config: WebDavConfig) {
         val parsed = WebDavAddress.fromUrl(config.baseUrl)?.copy(directory = config.normalizedRemoteDir)
         parsed?.let(::renderAddress)
-        if (parsed != null) remoteDirField.setTag(
-            R.id.toolbar, LoadedAddress(config.baseUrl, config.remoteDir, parsed.directory, parsed.basePath)
-        )
         usernameField.setText(config.username)
         passwordField.setText(config.password)
     }
@@ -344,10 +344,12 @@ class WebDavSyncActivity : SettingsUiActivity() {
         host = serverField.text?.toString().orEmpty(),
         port = portField.text?.toString().orEmpty(),
         directory = remoteDirField.text?.toString().orEmpty(),
-        basePath = (remoteDirField.getTag(R.id.toolbar) as? LoadedAddress)?.basePath.orEmpty()
+        basePath = serverBasePath
     )
 
     private fun renderAddress(address: WebDavAddress) {
+        // Splitting a pasted URL into the visible fields must retain its collection path.
+        serverBasePath = address.basePath
         protocolField.setSelection(if (address.scheme == "http") 1 else 0)
         if (serverField.text?.toString() != address.host) serverField.setText(address.host)
         if (portField.text?.toString() != address.port) portField.setText(address.port)
@@ -358,6 +360,8 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun updateAddressPreview() {
         val draft = currentAddress()
         val address = draft.resolve()
+        val portHint = (address ?: draft).portHint
+        if (portLayout.placeholderText != portHint) portLayout.placeholderText = portHint
         val directory = address?.relativeDirectory()
         val badDirectory = draft.directory.isNotBlank() && draft.relativeDirectory() == null
         remoteDirLayout.error = if (badDirectory) getString(R.string.webdav_sync_invalid_remote_dir) else null
@@ -657,15 +661,14 @@ class WebDavSyncActivity : SettingsUiActivity() {
 
     private fun saveConfig(config: WebDavConfig) {
         val previous = preferences.load()
-        val loaded = remoteDirField.getTag(R.id.toolbar) as? LoadedAddress
         val candidate = WebDavAddress.fromUrl(config.baseUrl)
-        val oldAddress = loaded?.let { WebDavAddress.fromUrl(it.baseUrl) }
+        val oldAddress = previous?.let { WebDavAddress.fromUrl(it.baseUrl) }
         val sameBase = candidate != null && oldAddress != null && candidate.scheme == oldAddress.scheme &&
             candidate.host.equals(oldAddress.host, ignoreCase = true) && candidate.port == oldAddress.port &&
             candidate.basePath == oldAddress.basePath
-        val effective = if (loaded != null) config.copy(
-            baseUrl = if (sameBase) loaded.baseUrl else config.baseUrl,
-            remoteDir = if (loaded.displayedDirectory == config.remoteDir) loaded.remoteDirectory else config.remoteDir
+        val effective = if (previous != null && oldAddress != null) config.copy(
+            baseUrl = if (sameBase) previous.baseUrl else config.baseUrl,
+            remoteDir = if (previous.normalizedRemoteDir == config.remoteDir) previous.remoteDir else config.remoteDir
         ) else config
         if (previous == effective) return
         preferences.save(effective)

@@ -63,12 +63,10 @@ interface FcitxAPI : FcitxImmediateState {
     /** Published on the owner after a deployment or profile/engine change. */
     val schemeConfigurationRevision: kotlinx.coroutines.flow.StateFlow<Long>? get() = null
 
-    /**
-     * Whether the configured engine uses EVO, including an authenticated external variant.
-     */
-    val engineUsesBuiltinEvo: Boolean get() = false
+    /** The legacy name covers both built-in and external EVO engines. */
+    val engineUsesBuiltinEvo: Boolean get() = engineUsesBuiltinEvoFlow?.value == true
 
-    /** Published engine identity for pages that must discard state after an engine switch. */
+    /** Family of the running engine, published only after startup succeeds. */
     val engineUsesBuiltinEvoFlow: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
 
     enum class AddonDep {

@@ -6,6 +6,8 @@ import kotlinx.coroutines.channels.Channel
 import org.fcitx.directrime.RawInputState
 import org.fcitx.directrime.Snapshot
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.core.engine.RimeEngineKind
+import org.fcitx.fcitx5.android.core.engine.RimeEngineSelection
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.After
 import org.junit.Assert.*
@@ -61,6 +63,7 @@ class DirectRimeInteractionContractTest {
         var revision = 0L
         var schema = "fixture"
         var gate = 0
+        var editMask: Int? = null
         var sequence = emptyArray<String>()
         val sequenceReads = mutableListOf<Boolean>()
         val actionArguments = mutableListOf<String>()
@@ -91,6 +94,13 @@ class DirectRimeInteractionContractTest {
             strokeSequence = strokeSequence, strokeAvailable = strokeAvailable,
             strokeEpoch = strokeEpoch).also { current = it }
 
+        override fun candidateEditAvailable() = editMask != null
+        override fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean): Int {
+            checkOwner()
+            assertEquals(this@DirectRimeInteractionContractTest.generation, generation)
+            assertEquals(this.revision, revision)
+            return checkNotNull(editMask)
+        }
         override fun sequenceKeys(evo: Boolean): Array<String> {
             checkOwner(); sequenceReads += evo; return sequence
         }
@@ -206,6 +216,26 @@ class DirectRimeInteractionContractTest {
         }
         backend.sendKey('x', 0u, 0, false, 0)
         native.clearCalls()
+    }
+
+    @Test fun nativeCandidatePermissionsFollowTheEngineForEveryInstallationSource() = runBlocking {
+        val operations = ReflectionHelpers.getField<DirectRimeEngineOperations>(backend, "engineOperations")
+        for (kind in RimeEngineKind.entries) {
+            val selection = if (kind == RimeEngineKind.BUILTIN) RimeEngineSelection.Builtin
+                else RimeEngineSelection(kind, "test-evo")
+            sequenceFixture()
+            withContext(owner) {
+                ReflectionHelpers.setField(operations, "activeSelection", selection)
+                native.editMask = 0
+            }
+            assertTrue(backend.getCandidateActions(0).isEmpty())
+            withContext(owner) { native.editMask = 1 shl 3 }
+            assertEquals(listOf(3), backend.getCandidateActions(0).map { it.id })
+            withContext(owner) { native.editMask = 0x3c }
+            assertEquals(listOf(5, 2, 3, 4), backend.getCandidateActions(0).map { it.id })
+            assertTrue(native.actions.isEmpty())
+            assertTrue(native.sequenceReads.isEmpty())
+        }
     }
 
     @Test fun evoMenuUsesDeclaredKeysAndReplacesTheEquivalentLegacyForgetEntry() = runBlocking {

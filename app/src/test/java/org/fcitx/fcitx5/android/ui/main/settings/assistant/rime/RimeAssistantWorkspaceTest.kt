@@ -161,6 +161,9 @@ class RimeAssistantWorkspaceTest {
         val snapshot = workspace.capture()
         val response = response(write("new.yaml", JsonNull, "value: new\n"))
         val preview = workspace.propose(response, snapshot)!!
+        current = original.copy(evo = true)
+        assertFalse(workspace.isCurrent(snapshot))
+        assertTrue(runCatching { preview.apply() }.isFailure)
         current = original.copy(profile = "other")
         assertFalse(workspace.isCurrent(snapshot))
         assertTrue(runCatching { preview.apply() }.isFailure)
@@ -176,6 +179,149 @@ class RimeAssistantWorkspaceTest {
         assertTrue(runCatching { preview.apply() }.isFailure)
         assertEquals(0, saves)
         assertFalse(File(user, "new.yaml").exists())
+    }
+
+    @Test fun sameFamilyEngineSwitchRejectsReadsApplyUndoAndPersistedTargetReuse() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var engine = "RimeEngineSelection(kind=IMPORTED, id=first)"
+        var saves = 0
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { _, _ -> saves++; null }, engineIdentity = engine, currentEngineIdentity = { engine })
+        val snapshot = workspace.capture()
+        assertEquals("rime", snapshot.context.getValue("engineFamily").jsonPrimitive.content)
+        assertEquals(engine, snapshot.context.getValue("engineIdentity").jsonPrimitive.content)
+        val proposal = workspace.propose(response(write("new.yaml", JsonNull, "value: new\n")), snapshot)!!
+        engine = "RimeEngineSelection(kind=IMPORTED, id=second)"
+        assertFalse(workspace.isCurrent(snapshot))
+        assertTrue(runCatching { workspace.read(read("new.yaml"), snapshot) }.isFailure)
+        assertFalse(proposal.canReapply!!())
+        assertTrue(runCatching { proposal.apply() }.isFailure)
+        assertTrue(runCatching { workspace.undoLastSave() }.isFailure)
+        val replacement = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { _, _ -> fail("No apply"); null }, engineIdentity = engine, currentEngineIdentity = { engine })
+        assertNotEquals(snapshot.target, replacement.capture().target)
+        engine = "RimeEngineSelection(kind=IMPORTED, id=first)"
+        // Once a mismatch is observed, switching back cannot revive the in-memory capability.
+        assertFalse(workspace.isCurrent(snapshot))
+        assertTrue(runCatching { proposal.apply() }.isFailure)
+        assertEquals(0, saves)
+        assertFalse(File(user, "new.yaml").exists())
+    }
+
+    @Test fun failedEngineIdentityReadInvalidatesTheOldProposalPermanently() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var available = true
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { _, _ -> fail("No apply"); null }, engineIdentity = "same-engine",
+            currentEngineIdentity = { check(available); "same-engine" })
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("new.yaml", JsonNull, "value: new\n")), snapshot)!!
+        available = false
+        assertFalse(workspace.isCurrent(snapshot))
+        available = true
+        assertFalse(workspace.isCurrent(snapshot))
+        assertFalse(proposal.canReapply!!())
+        assertTrue(runCatching { proposal.apply() }.isFailure)
+    }
+
+    @Test fun engineSwitchDiscardsAnActualUndoRecord() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var engine = "first"
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { source, changes -> save(source, changes) }, { fail("No undo on another engine") },
+            engineIdentity = engine, currentEngineIdentity = { engine })
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("created.yaml", JsonNull, "value: saved\n")), snapshot)!!
+        proposal.apply()
+        assertTrue(workspace.canUndo())
+        engine = "second"
+        assertTrue(runCatching { workspace.undoLastSave() }.isFailure)
+        assertFalse(workspace.canUndo())
+        assertEquals("value: saved\n", File(user, "created.yaml").readText())
+    }
+
+    @Test fun committedSaveKeepsItsReceiptWithoutAFalliblePostCommitIdentityRead() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var identityAvailable = true
+        var identityReads = 0
+        var undos = 0
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { source, changes -> save(source, changes).also { identityAvailable = false } },
+            { record -> undos++; undo(record) }, engineIdentity = "original",
+            currentEngineIdentity = { identityReads++; check(identityAvailable); "original" })
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("created.yaml", JsonNull, "value: saved\n")), snapshot)!!
+        val result = proposal.apply()
+        assertEquals(RuntimeEnvironment.getApplication().getString(
+            org.fcitx.fcitx5.android.R.string.rime_assistant_saved, 1), result)
+        assertEquals("value: saved\n", File(user, "created.yaml").readText())
+        assertTrue(workspace.canUndo())
+        val readsAfterCommit = identityReads
+        // A completed save is consumed as success; the retained receipt is not permission to
+        // write after identity becomes unavailable. The next operation must still fail closed.
+        assertTrue(runCatching { workspace.undoLastSave() }.isFailure)
+        assertTrue(identityReads > readsAfterCommit)
+        assertEquals(0, undos)
+        assertFalse(workspace.canUndo())
+        identityAvailable = true
+        assertFalse(proposal.canReapply!!())
+        assertEquals("value: saved\n", File(user, "created.yaml").readText())
+    }
+
+    @Test fun committedUndoDoesNotBecomeAFailureIfTheTargetChangesDuringItsCallback() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var engine = "original"
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { source, changes -> save(source, changes) },
+            { record -> undo(record); engine = "replacement" },
+            engineIdentity = engine, currentEngineIdentity = { engine })
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("created.yaml", JsonNull, "value: saved\n")), snapshot)!!
+        proposal.apply()
+        assertTrue(workspace.canUndo())
+        assertEquals(RuntimeEnvironment.getApplication().getString(
+            org.fcitx.fcitx5.android.R.string.rime_assistant_undone), workspace.undoLastSave())
+        assertFalse(File(user, "created.yaml").exists())
+        assertFalse(workspace.canUndo())
+        assertFalse(proposal.canReapply!!())
+    }
+
+    @Test fun invalidationDuringACommittedSaveDoesNotReportAnUncommittedFailure() = runBlocking {
+        val user = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        lateinit var workspace: RimeAssistantWorkspace
+        workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { target },
+            { source, changes -> save(source, changes).also { workspace.invalidate() } })
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("created.yaml", JsonNull, "value: saved\n")), snapshot)!!
+        assertEquals(RuntimeEnvironment.getApplication().getString(
+            org.fcitx.fcitx5.android.R.string.rime_assistant_saved, 1), proposal.apply())
+        assertEquals("value: saved\n", File(user, "created.yaml").readText())
+        assertFalse(workspace.canUndo())
+        assertFalse(proposal.canReapply!!())
+    }
+
+    @Test fun sameFamilyDirectorySwitchRejectsAnUnchangedFileInventory() = runBlocking {
+        val user = temp.newFolder()
+        val other = temp.newFolder()
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        var current = target
+        val workspace = RimeAssistantWorkspace(RuntimeEnvironment.getApplication(), target, { current },
+            { _, _ -> fail("No apply"); null }, engineIdentity = "same-engine")
+        val snapshot = workspace.capture()
+        val proposal = workspace.propose(response(write("new.yaml", JsonNull, "value: new\n")), snapshot)!!
+        current = target.copy(path = other.canonicalPath)
+        assertFalse(workspace.isCurrent(snapshot))
+        assertTrue(runCatching { proposal.apply() }.isFailure)
+        current = target
+        assertFalse(proposal.canReapply!!())
+        assertFalse(File(user, "new.yaml").exists())
+        assertFalse(File(other, "new.yaml").exists())
     }
 
     @Test fun readLineNumbersMustBeActualIntegersAndPathsCannotEscape() = runBlocking {
@@ -364,7 +510,7 @@ class RimeAssistantWorkspaceTest {
 
     @Test fun evoSkillHasItsOwnHistoryNamespaceAndReadsRootSkillKnowledge() = runBlocking {
         val user = temp.newFolder()
-        val target = RimeAssistantFiles.Target("rime", user.canonicalPath)
+        val target = RimeAssistantFiles.Target("rime", user.canonicalPath, evo = true)
         val workspace = RimeAssistantWorkspace(
             RuntimeEnvironment.getApplication(),
             target,

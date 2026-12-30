@@ -160,7 +160,10 @@ class LayoutAssistantPatchTest {
         listOf("js_app:formatter/format", "js_app:js:formatter/format/extra", "js_app:js:formatter/bad app").forEach {
             assertTrue(runCatching { LayoutAssistantPatch.apply(document(), "rime", insert(it), jsAppActionIds = setOf(it)) }.isFailure)
         }
-        assertEquals(2, LayoutAssistantPatch.apply(document(), "rime", insert("settings_about")).document.entries.getValue("rime")[0].size)
+        for (actionId in listOf("settings_about", "emoji")) {
+            val result = LayoutAssistantPatch.apply(document(), "rime", insert(actionId))
+            assertEquals(2, result.document.entries.getValue("rime")[0].size)
+        }
     }
 
     @Test fun unchangedUnknownActionsSurviveAppearanceChangesInTheirOriginalFieldsAndComposeOverride() {

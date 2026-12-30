@@ -3,6 +3,7 @@ package org.fcitx.fcitx5.android.data.webdav
 
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
@@ -14,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class WebDavClientTest {
@@ -59,6 +61,7 @@ class WebDavClientTest {
 
     @Test
     fun mirrorTransfersDictionariesButNeverLayoutsOrSchemePreferences() {
+        val remote = "#@/db_type\tuserdb\n#@/db_name\tremote\n#@/record_count\t0\n"
         val root = Files.createTempDirectory("webdav-layout-test").toFile()
         try {
             val local = File(root, "sync/Phone").apply { mkdirs() }
@@ -86,7 +89,7 @@ class WebDavClientTest {
                         "MKCOL" to "/sync/", "MKCOL" to "/sync/Phone/" -> MockResponse().setResponseCode(405)
                         "PUT" to "/sync/Phone/local.userdb.tsv" -> MockResponse().setResponseCode(201)
                         "PROPFIND" to "/sync/Phone/local.userdb.tsv" -> listing("/sync/Phone/local.userdb.tsv" to false)
-                        "GET" to "/sync/Phone/remote.userdb.tsv" -> MockResponse().setBody("remote dictionary")
+                        "GET" to "/sync/Phone/remote.userdb.tsv" -> MockResponse().setBody(remote)
                         else -> MockResponse().setResponseCode(404)
                     }
                 }
@@ -99,7 +102,7 @@ class WebDavClientTest {
                 assertEquals(setOf("/sync/Phone/local.userdb.tsv", "/sync/Phone/remote.userdb.tsv"),
                     transfers.map { it.path }.toSet())
                 assertEquals("local dictionary", transfers.single { it.method == "PUT" }.body.readUtf8())
-                assertEquals("remote dictionary", File(local, "remote.userdb.tsv").readText())
+                assertEquals(remote, File(local, "remote.userdb.tsv").readText())
                 val history = state.load()
                 assertEquals(setOf("Phone/local.userdb.tsv", "Phone/remote.userdb.tsv"), history.files.keys)
                 assertTrue(history.pendingMerge)
@@ -109,6 +112,77 @@ class WebDavClientTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test fun invalidSnapshotPreservesLocalCopyAndCanBeRetried() {
+        val root = Files.createTempDirectory("webdav-retry").toFile()
+        try {
+            val state = WebDavSyncStateStore(File(root, "history.json"))
+            val directory = File(root, "sync").apply { mkdirs() }
+            val target = File(directory, "Phone/zc.userdb.tsv")
+            val header = "#@/db_type\tuserdb\r\n#@/db_name\tzc\r\n#@/record_count\t0\r\n"
+            MockWebServer().use { server ->
+                val config = WebDavConfig(server.url("/").toString(), "sync", "", "")
+                val mirror = WebDavSyncEngine(config, directory, state)
+                fun pull(body: String): WebDavSyncEngine.Outcome {
+                    server.enqueue(listing("/sync/Phone/" to true))
+                    server.enqueue(listing("/sync/Phone/zc.userdb.tsv" to false))
+                    server.enqueue(MockResponse().setBody(body))
+                    return runBlocking { mirror.run() }
+                }
+                val failed = pull(header.replace("zc", "other"))
+                assertTrue(failed.failures.single().contains("Phone/zc.userdb.tsv"))
+                assertFalse(target.exists())
+                assertTrue(state.load().files.isEmpty())
+                assertFalse(state.load().pendingMerge)
+                assertEquals(WebDavSyncEngine.Outcome(0, 1, emptyList(), emptyList()), pull(header))
+                assertTrue(state.load().pendingMerge)
+                assertEquals(header, target.readText())
+
+                val client = WebDavClient(config)
+                for (bad in listOf(
+                    header.replace("zc", "other"), header.replace("userdb", "tabledb"),
+                    header.replace("#@/db_name\tzc", "#----"), header.replace("count\t0", "count\t-1"),
+                    header.substringBefore("#@/record_count"), header + "#@/db_name\tzc\n",
+                    header.replace("count\t0", "count\t00"), header.replace("count\t0", "count\t1"),
+                    header + "unexpected\trow", header + "# no comment\n", header + "#@/file_name\tx",
+                    header + "#@/tick\t1\n#@/tick\t1", header + "#@invalid\tx", header + "#@/bad\tx\ty",
+                    header.replace("count\t0", "count\t1") + "row\n#@/tick\t1",
+                    header + "data\n#@/db_name\tother", header + "z".repeat(16000) + "\u0000",
+                    "# no comment\n" + header, "# sync_complete\n" + header, "<html>login</html>",
+                    header + "#@/bad-key\t1\n", header + "#@/" + "a".repeat(129) + "\t1\n",
+                    header.replace("\n#@/db_name", "\n\r#@/db_name")
+                )) {
+                    server.enqueue(MockResponse().setBody(bad))
+                    assertThrows(IOException::class.java) { client.download("Phone/zc.userdb.tsv", target, directory) }
+                    assertEquals(header, target.readText())
+                    assertEquals(listOf(target), target.parentFile!!.listFiles()!!.toList())
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun snapshotMetadataMayCrossBuffersAndLegacyNamesCanContainDatabaseSuffixes() {
+        fun validate(name: String, content: String) {
+            val check = UserDictionarySnapshotValidator(name)
+            for (byte in content.toByteArray()) check.accept(byteArrayOf(byte), 1)
+            check.finish()
+        }
+        val prefix = "#--------\r\n#@/db_type\tuserdb\r\n\r\n#@/db_name\t词库"
+        validate("词库.userdb.tsv", prefix + "\n#@/extra/key\t1\n#@/record_count\t0")
+        validate("词库.userdb.tsv", prefix + "\n#--\n#@/record_count\t1\nzi\t字\tc=1\n")
+        validate("词库.userdb.tsv", prefix + "\r\n#@/record_count\t2\r\n\r\nzi\t字\tc=1\r\n#--\nci\t词\tc=2")
+        validate("词库.userdb.txt", prefix + "\n# no comment\r\n#@/db_name\t字\tc=1")
+        assertThrows(IOException::class.java) { validate("词库.userdb.txt", "# no comment\n" + prefix) }
+        for (suffix in listOf("", ".userdb", ".userdb.txt")) {
+            validate("词库.userdb.txt", prefix + suffix + "\n")
+        }
+        assertThrows(IOException::class.java) { validate("别的.userdb.txt", prefix + ".userdb.txt\n") }
+        assertThrows(IOException::class.java) { validate("词库.userdb.tsv", prefix + ".userdb\n#@/record_count\t0\n") }
+        val largeMetadata = "#@/one\t" + "x".repeat(132000) + "\n#@/two\t" + "y".repeat(132000)
+        assertThrows(IOException::class.java) { validate("词库.userdb.txt", prefix + "\n" + largeMetadata) }
     }
 
     private fun listing(vararg entries: Pair<String, Boolean>): MockResponse {

@@ -39,7 +39,26 @@ int Engine::candidateEditMask(int64_t generation, int64_t revision, int index, b
     if (allowed("can_manual_up")) mask |= 1 << 2;
     if (allowed("can_manual_down")) mask |= 1 << 3;
     if (allowed("can_manual_delete")) mask |= 1 << 4;
-    return mask;
+    if (mask) candidateQueriesObserved_ = true;
+
+    // Both EVO 1ca9aa0a and 66a96983c report 1.18.0. The former ends at slot 31
+    // and rejects all can_* names. The latter introduced queries with a 32-slot
+    // table, but no capability flag. A positive query also covers shorter backports.
+    constexpr auto legacyEnd = rimeApiExtensionBase() + 31 * sizeof(void*);
+    if (candidateQueriesObserved_ || rimeApiDataEnd(api_) > legacyEnd) return mask;
+
+    // A legacy engine can only validate the operation on execution. Check that
+    // the target exists before offering its four actions. strokeTarget did this
+    // for a filtered list above.
+    if (!filtered && global && candidates(generation, index, 1).empty()) return 0;
+    if (!filtered && !global) {
+        RimeContext context{};
+        RIME_STRUCT_INIT(RimeContext, context);
+        if (!api_->get_context(session_, &context)) return 0;
+        Cleanup freeContext{[&] { api_->free_context(&context); }};
+        if (index >= context.menu.num_candidates) return 0;
+    }
+    return (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
 }
 
 bool Engine::schemaSwitchSelectionAvailable() {

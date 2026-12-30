@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings
 
+import android.content.DialogInterface
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import androidx.core.view.allViews
 import androidx.fragment.app.FragmentActivity
@@ -162,9 +164,12 @@ class SchemeSettingsFeedbackTest {
                 it.visibility == View.VISIBLE && it.contentDescription == getString(R.string.rime_scheme_settings_applying)
             }
             find("A").clickableParent().performClick()
-            find("fuzzy_types").clickableParent().performClick()
-            val option = find("zh_z") as CheckBox
+            val option = find("fuzzy_types").clickableParent()
             option.performClick()
+            val dialog = latestChoices()
+            dialog.toggle(0)
+            assertTrue(writes.isEmpty())
+            dialog.confirm()
             shadowOf(Looper.getMainLooper()).idleFor(350, TimeUnit.MILLISECONDS)
             assertFalse(ShadowDialog.getLatestDialog()?.isShowing == true)
             assertEquals(1, progress())
@@ -172,17 +177,34 @@ class SchemeSettingsFeedbackTest {
             option.performClick()
             assertEquals("fuzzy_types", writes.single()["Group"].value)
             find("aux_types").clickableParent().performClick()
-            assertTrue(find("aux").isEnabled)
+            val other = latestChoices()
+            assertEquals("aux", other.listView.adapter.getItem(0))
+            other.cancel()
 
             release.complete(Unit)
             shadowOf(Looper.getMainLooper()).idle()
-            val result = requireView().allViews.filterIsInstance<CheckBox>().single { it.text.toString() == "zh_z" }
-            assertTrue(result.isChecked && result.isEnabled)
+            assertTrue(find("zh_z").clickableParent().isEnabled)
             assertEquals(0, progress())
         }
     }
 
     private fun View.clickableParent() = generateSequence(this) { it.parent as? View }.first { it.isClickable }
+
+    private fun latestChoices(): AlertDialog {
+        shadowOf(Looper.getMainLooper()).idle()
+        return (ShadowDialog.getLatestDialog() as AlertDialog).also { assertTrue(it.isShowing) }
+    }
+
+    private fun AlertDialog.toggle(index: Int) {
+        val list = listView
+        val row = list.adapter.getView(index, null, list)
+        list.performItemClick(row, index, list.adapter.getItemId(index))
+    }
+
+    private fun AlertDialog.confirm() {
+        getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     @Test fun candidateCountAndMultipleSettingsComeFromTheSchemeInDeclarationOrder() {
         val size = RuntimeSetting("page_size", "候选数量", multiple = false, fixed = false,
@@ -193,8 +215,7 @@ class SchemeSettingsFeedbackTest {
             size, size.copy(id = "input_types")).inSchemeDisplayOrder()
         assertEquals(listOf("input_types", "page_size", "aux_types", "fuzzy_types", "custom"), ordered.map { it.id })
         assertEquals((1..10).map(Int::toString), ordered[1].values.map { it.id })
-        assertEquals(listOf("z", "a"), fuzzy.withChecked("z", true))
-        assertEquals(emptyList<String>(), fuzzy.withChecked("a", false))
+        assertEquals(listOf("z", "a", "b"), ordered[3].values.map { it.id })
         assertEquals(listOf("custom"), listOf(size.copy(id = "custom")).inSchemeDisplayOrder().map { it.id })
     }
 
@@ -217,8 +238,18 @@ class SchemeSettingsFeedbackTest {
         assertFalse(checkbox("D").isEnabled)
     }
 
-    @Test fun expandingAndSavingOneGroupPreservesTheOthersAndUsesOwnerReadback() {
-        val context = android.view.ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_FcitxSettings_Base_Light)
+    @Test fun multiChoiceCommitsOneOrderedBatchAndDiscardsCancelledUnchangedAndStaleDrafts() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        val context = controller.get().apply { setTheme(R.style.Theme_FcitxSettings_Base_Light) }
+        controller.setup()
+        try {
+            exerciseMultipleChoice(context)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun exerciseMultipleChoice(context: FragmentActivity) {
         val reads = mutableListOf<String>()
         val writes = mutableListOf<List<String>>()
         val items = listOf(MultiItem(true, "a", "Alpha"), MultiItem(true, "b", "Beta"))
@@ -235,26 +266,53 @@ class SchemeSettingsFeedbackTest {
         val fixed = RuntimeSetting("input_types", "输入类型", multiple = false, fixed = true,
             values = listOf(SettingValue("pinyin", "全拼", true)))
         val fuzzy = RuntimeSetting("fuzzy_types", "模糊音", multiple = true, fixed = false,
-            values = listOf(SettingValue("zh_z", "zh / z", false), SettingValue("sh_s", "sh / s", true)))
+            values = listOf(SettingValue("zh_z", "zh / z", false), SettingValue("sh_s", "sh / s", true),
+                SettingValue("ch_c", "ch / c", false)))
         fun ViewGroup.text(label: String) = allViews.filterIsInstance<TextView>().single { it.text.toString() == label }
         list.root.text("Alpha").clickableParent().performClick()
         assertEquals(listOf("a"), reads)
         list.showOptions("a", listOf(fuzzy, fixed))
         list.root.text(context.getString(R.string.rime_setting_fixed_value, "全拼"))
-        list.root.text("模糊音").clickableParent().performClick()
-        fun ViewGroup.option(label: String) = allViews.filterIsInstance<CheckBox>().single { it.text.toString() == label }
-        list.root.option("zh / z").performClick()
-        assertEquals(listOf("zh_z", "sh_s"), writes.single())
+        fun SchemeSettingsList.openChoices(): AlertDialog {
+            root.text("模糊音").clickableParent().performClick()
+            return latestChoices()
+        }
+        list.openChoices().apply { toggle(0); cancel() }
+        shadowOf(Looper.getMainLooper()).idle()
+        list.openChoices().apply {
+            assertFalse(listView.isItemChecked(0))
+            assertTrue(listView.isItemChecked(1))
+            toggle(1)
+            toggle(1)
+            confirm()
+        }
+        assertTrue(writes.isEmpty())
+        list.openChoices().apply {
+            toggle(2)
+            toggle(0)
+            assertTrue(writes.isEmpty())
+            confirm()
+        }
+        assertEquals(listOf("zh_z", "sh_s", "ch_c"), writes.single())
         list.showOptions("a", listOf(fuzzy, fixed))
         list.finishSaving("a", "fuzzy_types")
-        assertFalse(list.root.option("zh / z").isChecked)
+        list.root.text("sh / s")
         val restored = create(list.state())
         restored.loadExpanded()
         assertEquals(listOf("a", "a"), reads)
         restored.showOptions("a", listOf(fuzzy, fixed))
-        assertTrue(restored.root.option("sh / s").isChecked)
+        restored.openChoices().apply { toggle(1); confirm() }
+        assertEquals(emptyList<String>(), writes[1])
+        restored.finishSaving("a", "fuzzy_types")
+        val stale = restored.openChoices()
+        stale.toggle(2)
+        restored.showOptions("a", listOf(fixed))
+        stale.confirm()
+        restored.showOptions("a", listOf(fuzzy, fixed))
+        val closed = restored.openChoices()
+        closed.toggle(0)
         restored.close()
-        restored.root.option("zh / z").performClick()
-        assertEquals(1, writes.size)
+        closed.confirm()
+        assertEquals(2, writes.size)
     }
 }

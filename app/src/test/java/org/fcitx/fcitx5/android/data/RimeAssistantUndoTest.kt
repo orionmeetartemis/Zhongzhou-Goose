@@ -43,7 +43,7 @@ class RimeAssistantUndoTest {
             val id = RimeAssistantFiles.stage(File(context.noBackupFilesDir, RimeAssistantFiles.DIRECTORY), snapshot, changes)
             val receipt = RimeAssistantFiles.expectSave(id)
             try {
-                return DirectRimeMaintenanceFiles.prepareAssistant(context, config, request(id)) to receipt
+                return DirectRimeMaintenanceFiles.prepareAssistant(context, config, request(id), evo = false) to receipt
             } finally {
                 RimeAssistantFiles.forgetSave(id)
             }
@@ -55,10 +55,10 @@ class RimeAssistantUndoTest {
             return receipt.undoRecord()
         }
 
-        fun undo(record: RimeAssistantFiles.UndoRecord): PreparedRimeInstall {
+        fun undo(record: RimeAssistantFiles.UndoRecord, evo: Boolean = false): PreparedRimeInstall {
             val id = RimeAssistantFiles.handoffUndo(record)
             try {
-                return DirectRimeMaintenanceFiles.prepareAssistantUndo(context, config, request(id))
+                return DirectRimeMaintenanceFiles.prepareAssistantUndo(context, config, request(id), evo)
             } finally {
                 RimeAssistantFiles.forgetUndo(id)
             }
@@ -91,12 +91,14 @@ class RimeAssistantUndoTest {
     @Test fun creationOnlyUndoUsesTheSameJournalAndCannotBeReplayed() {
         val fixture = Fixture()
         val record = fixture.save(mapOf("created.yaml" to "value: added\n"))
+        rejects { fixture.undo(record, evo = true) }
+        assertTrue(File(fixture.user, "created.yaml").isFile)
         val plan = fixture.undo(record)
         assertTrue(plan.payload.listFiles()!!.isEmpty())
         RimeProfileUpdateInstaller.install(plan, {}, {})
         assertFalse(File(fixture.user, "created.yaml").exists())
         rejects { fixture.undo(record) }
-        rejects { DirectRimeMaintenanceFiles.prepareAssistantUndo(fixture.context, fixture.config, request(UUID.randomUUID())) }
+        rejects { DirectRimeMaintenanceFiles.prepareAssistantUndo(fixture.context, fixture.config, request(UUID.randomUUID()), evo = false) }
     }
 
     @Test fun failedSaveNeverProducesAnUndoReceiptOrDeleteCapability() {

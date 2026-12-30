@@ -28,8 +28,11 @@ data class AuxBarConfig(
     /** 筛选方式独立保存在所属子布局的 __meta__.candidate_filter_mode。 */
     val filterMode: CandidateFilterMode = CandidateFilterMode.PINYIN,
     /** null 表示尚未配置；T9 启用时使用 t9 ?: AuxBarT9Config()。 */
-    val t9: AuxBarT9Config? = null
+    val t9: AuxBarT9Config? = null,
+    /** Editor-only disabled object. Runtime fromJson still returns null for position:none. */
+    val disabledJson: JsonObject? = null,
 ) {
+    val isDisabled: Boolean get() = disabledJson != null
     companion object {
         internal fun fromJson(
             bar: JsonObject,

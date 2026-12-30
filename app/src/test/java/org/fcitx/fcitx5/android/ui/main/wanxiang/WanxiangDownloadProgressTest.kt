@@ -1,11 +1,25 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WanxiangDownloadProgressTest {
+    @Test fun sizesAndSpeedsUseBinaryUnitsAndTheDisplayLocale() {
+        fun size(bytes: Long) = WanxiangDownloadProgress.formatSize(bytes, Locale.US)
+        assertEquals("0 B", size(-1))
+        assertEquals("0 B", size(0))
+        assertEquals("1023 B", size(1023))
+        assertEquals("1 KiB", size(1024))
+        assertEquals("1.5 KiB", size(1536))
+        assertEquals("1 MiB", size(1L shl 20))
+        assertEquals("287.7 MiB", size(301655516))
+        assertEquals("287,7 MiB", WanxiangDownloadProgress.formatSize(301655516, Locale.GERMANY))
+        assertEquals("4 GiB", size(4L shl 30))
+    }
+
     @Test fun knownLengthsStartAtZeroAndAdvanceWithoutRoundingUp() {
         assertEquals(0, WanxiangDownloadProgress.percent(0, 100))
         assertEquals(25, WanxiangDownloadProgress.percent(25, 100))

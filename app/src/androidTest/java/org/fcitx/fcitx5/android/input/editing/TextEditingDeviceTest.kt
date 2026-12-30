@@ -308,11 +308,21 @@ class TextEditingDeviceTest {
                     main { (manager(requireNotNull(inputView())).getEssentialWindow(KeyboardWindow) as KeyboardWindow)
                         .switchLayout("Emoji", remember = false, fromUserKey = true) }
                     await("Emoji panel shown") {
-                        manager(requireNotNull(inputView())).currentWindowOrNull() is PickerWindow
+                        val window = manager(requireNotNull(inputView())).currentWindowOrNull()
+                        window is PickerWindow && window.key == PickerWindow.Key.Emoji
                     }
                     screenshot("$imagePrefix-emoji")
                     tap(pickerBack())
                     await("Emoji utility key returns to keyboard") {
+                        manager(requireNotNull(inputView())).currentWindowOrNull() is KeyboardWindow
+                    }
+                    main { requireNotNull(inputView()).executeButtonAction("emoji") }
+                    await("Toolbar action opens the emoji panel") {
+                        val window = manager(requireNotNull(inputView())).currentWindowOrNull()
+                        window is PickerWindow && window.key == PickerWindow.Key.Emoji
+                    }
+                    tap(pickerBack())
+                    await("Return from the toolbar emoji panel") {
                         manager(requireNotNull(inputView())).currentWindowOrNull() is KeyboardWindow
                     }
                 }

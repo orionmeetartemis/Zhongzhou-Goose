@@ -52,9 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.utils.Const
 import splitties.dimensions.dp
 import org.fcitx.fcitx5.android.utils.settingsColor
 import splitties.views.backgroundColor
@@ -256,13 +254,7 @@ class UpdateCheckActivity : SettingsUiActivity() {
             try {
                 val release = UpdateRepository.fetchLatestRelease(this@UpdateCheckActivity)
                 val versionFallback = release.assets.firstOrNull()?.name ?: release.releaseName
-                val newBadge = if (UpdateRepository.isNewerVersion(
-                        release.tagName,
-                        Const.versionName,
-                        release.publishedAt,
-                        BuildConfig.BUILD_TIME,
-                        versionFallback
-                    )) {
+                val newBadge = if (UpdateRepository.isUpdateAvailable(release)) {
                     getString(R.string.update_new_version_badge)
                 } else {
                     ""

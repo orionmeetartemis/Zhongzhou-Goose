@@ -105,7 +105,10 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSearchController
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardCategory
+import org.fcitx.fcitx5.android.input.cursor.CharacterCursor
+import org.fcitx.fcitx5.android.input.cursor.CharacterCursorRead
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
+import org.fcitx.fcitx5.android.input.cursor.HorizontalCursorMover
 import org.fcitx.fcitx5.android.input.popup.ToolbarFolderPopup
 import org.fcitx.fcitx5.android.input.voice.js.JsAppDialog
 import org.fcitx.fcitx5.android.input.voice.js.JsAppInputConnection
@@ -140,7 +143,6 @@ import splitties.bitflags.withFlag
 import splitties.dimensions.dp
 import splitties.resources.styledColor
 import timber.log.Timber
-import kotlin.math.max
 
 /**
  * All numpad key codes, from [KeyEvent.KEYCODE_NUMPAD_0] to [KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN].
@@ -374,6 +376,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var capabilityFlags = CapabilityFlags.DefaultFlags
 
     private val selection = CursorTracker()
+
+    private val isPrivateEditor: Boolean
+        get() = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
+            org.fcitx.fcitx5.android.FcitxApplication.getInstance().isDirectBootMode ||
+            jsAppInputConnection != null
 
     /**
      * 万象退格保护的 Android 应用层实现（持按住序列，直到手指抬起）。
@@ -1371,8 +1378,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 // Bounded editor text determines Unicode width and document boundaries.
                 // Never fall back to DPAD here: it can move focus out of the editor.
-                org.fcitx.fcitx5.android.input.cursor.HorizontalCursorMover.move(
-                    ic, selection, keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                HorizontalCursorMover.move(
+                    ic, selection, keyCode == KeyEvent.KEYCODE_DPAD_LEFT,
+                    allowTextRead = !isPrivateEditor
                 )
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
@@ -1747,7 +1755,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      *
      * 用法背景：编码区为空但预测候选仍在时 Rime 仍在组句，方向键会被它消费掉，于是
      * 键盘不能只靠 [handleArrowKey] 转发的方向键。这里逐格调用同一个入口，因此边界
-     * （代理对宽度、首行/末行、URI 与 TYPE_NULL 输入）与方向键完全一致，不会另开一条
+     * （完整字形簇、首行/末行、URI 与 TYPE_NULL 输入）与方向键完全一致，不会另开一条
      * 会切进 emoji 中间或让编辑框失焦的路径。
      *
      * 横向与纵向分开计数，与键盘上「两轴同时划动时先走较大的剩余量」的节奏一致。
@@ -1776,13 +1784,87 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             return
         }
         val lastSelection = selection.latest
-        currentInputConnection?.also {
-            val start = max(lastSelection.start + offsetStart, 0)
-            val end = max(lastSelection.end + offsetEnd, 0)
-            if (start > end) return
-            selection.predict(start, end)
-            val accepted = it.setSelection(start, end)
-            if (accepted) textProcessing.selection(start, end) else textProcessing.detach()
+        if (lastSelection.start < 0 || lastSelection.end < 0) return
+        val connection = currentInputConnection ?: return
+        if (isPrivateEditor) {
+            // 敏感编辑器不读取正文，沿用原有的 UTF-16 相对移动
+            applyRelativeSelectionOffset(connection, lastSelection, offsetStart, offsetEnd)
+            return
+        }
+
+        var result = CharacterCursor.read(
+            connection, lastSelection.start, lastSelection.end, offsetStart, offsetEnd
+        )
+        if (result == CharacterCursorRead.Unanchored &&
+            HorizontalCursorMover.calibrate(connection, selection)
+        ) {
+            val calibrated = selection.latest
+            result = CharacterCursor.read(
+                connection, calibrated.start, calibrated.end, offsetStart, offsetEnd
+            )
+        }
+        when (result) {
+            is CharacterCursorRead.Window -> {
+                selection.reconcile(result.selectionStart, result.selectionEnd)
+                val start = if (offsetStart == 0) {
+                    result.selectionStart
+                } else {
+                    result.cursor.move(result.selectionStart, offsetStart) ?: return
+                }
+                val end = if (offsetEnd == 0) {
+                    result.selectionEnd
+                } else {
+                    result.cursor.move(result.selectionEnd, offsetEnd) ?: return
+                }
+                if (start > end) return
+                applySelectionTarget(
+                    connection,
+                    result.selectionStart,
+                    result.selectionEnd,
+                    start,
+                    end
+                )
+            }
+            is CharacterCursorRead.Selection -> {
+                selection.reconcile(result.start, result.end)
+            }
+            CharacterCursorRead.Unavailable -> {
+                applyRelativeSelectionOffset(connection, selection.latest, offsetStart, offsetEnd)
+            }
+            CharacterCursorRead.Unanchored, CharacterCursorRead.Invalid -> Unit
+        }
+    }
+
+    private fun applyRelativeSelectionOffset(
+        connection: android.view.inputmethod.InputConnection,
+        range: CursorRange,
+        offsetStart: Int,
+        offsetEnd: Int
+    ) {
+        val start = (range.start.toLong() + offsetStart).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val end = (range.end.toLong() + offsetEnd).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        if (start > end) return
+        applySelectionTarget(connection, range.start, range.end, start, end)
+    }
+
+    private fun applySelectionTarget(
+        connection: android.view.inputmethod.InputConnection,
+        previousStart: Int,
+        previousEnd: Int,
+        start: Int,
+        end: Int
+    ) {
+        selection.predict(start, end)
+        val accepted = try {
+            connection.setSelection(start, end)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (accepted) {
+            textProcessing.selection(start, end)
+        } else {
+            selection.resetTo(previousStart, previousEnd)
+            textProcessing.detach()
         }
     }
 
@@ -1795,8 +1877,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (lastSelection.isEmpty()) return
         val end = lastSelection.end
         selection.predict(end)
-        if (currentInputConnection?.setSelection(end, end) == true) textProcessing.selection(end, end)
-        else textProcessing.detach()
+        val connection = currentInputConnection
+        val accepted = try {
+            connection?.setSelection(end, end) == true
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (accepted) {
+            textProcessing.selection(end, end)
+        } else {
+            selection.resetTo(lastSelection.start, lastSelection.end)
+            textProcessing.detach()
+        }
     }
 
     private lateinit var lastKnownConfig: Configuration

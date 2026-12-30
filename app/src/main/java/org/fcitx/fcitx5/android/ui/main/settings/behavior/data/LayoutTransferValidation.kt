@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 
 /** Check the entire incoming file before the tolerant disk reader can skip an invalid branch. */
@@ -76,6 +77,10 @@ internal object LayoutTransferValidation {
 
     private fun checkKey(value: JsonElement, path: String, override: Boolean = false) {
         require(value is JsonObject) { "$path 必须是对象" }
+        if ("type" !in value && (value["ref"] as? JsonPrimitive)?.contentOrNull == "rime.KP_Enter") {
+            // Match the existing parser's sole missing-type ref exception, including override.
+            return checkKey(LayoutJsonUtils.normalizeGestureKey(value), path, override)
+        }
         if (!override || "type" in value) {
             val type = value["type"]
             require(type is JsonPrimitive && type.isString && type.content.isNotBlank()) { "$path 缺少有效 type" }

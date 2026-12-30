@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior.data
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
 import org.fcitx.fcitx5.android.input.keyboard.CandidateFilterMode
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils as Layout
@@ -23,6 +27,20 @@ internal object LayoutObjects {
         }
     }
 
+    /** Keep extension primitives as JSON: a large integer must not round through Double. */
+    private fun preservedJsonValue(value: JsonElement, field: String? = null): Any? = when (value) {
+        is JsonObject -> value.mapValues { (key, child) -> preservedJsonValue(child, key) }
+        is JsonArray -> value.map { preservedJsonValue(it) }
+        is JsonPrimitive -> if (value.isString && field in setOf("type", "mode", "target")) Layout.toAny(value) else value
+    }
+
+    private fun preservedJson(value: Any?): JsonElement = when (value) {
+        is JsonElement -> value
+        is Map<*, *> -> JsonObject(value.entries.associate { it.key.toString() to preservedJson(it.value) })
+        is List<*> -> JsonArray(value.map(::preservedJson))
+        else -> Layout.convertToJsonProperty(value)
+    }
+
     fun resolve(target: String, base: String, known: Set<String>): String? =
         Layout.resolveLayerTarget(target, base, known::contains)
 
@@ -42,7 +60,10 @@ internal object LayoutObjects {
         }
         d.entries.forEach { (k, v) -> if (owns(root, k)) scan(k, v) }
         d.auxKeys.forEach { (k, v) -> if (owns(root, k)) scan(k, v) }
-        d.auxConfigs.forEach { (k, v) -> if (owns(root, k)) scan(k, v?.t9?.keys) }
+        d.auxConfigs.forEach { (k, v) -> if (owns(root, k)) {
+            scan(k, v?.t9?.keys)
+            v?.disabledJson?.let { scan(k, preservedJsonValue(it)) }
+        } }
         return found
     }
 
@@ -60,17 +81,21 @@ internal object LayoutObjects {
         val id = requireNotNull(Layout.parseEntryKey(source))
         require(!id.isSplit && id.subLayout?.let(Layout::isVariantSubModeLabel) != true)
         val target = if (id.subLayout == null) name else "${id.layoutName}:${childLabel(id.subLayout, name)}"
-        val known = owners(d)
+        // A root exists on disk even when it owns only children (no default rows or metadata).
+        val known = owners(d).let { it + it.map(Layout::baseLayoutNameFromEntryKey) }
         require(known.any { owns(source, it) }) { "布局不存在" }
         if (source == target) return d
         require(known.none { owns(target, it) }) { "同级名称已存在" }
-        return transform(d, { true }, source, target, known)
+        require(target != "text_editor" || known.none {
+            owns(source, it) && Layout.parseEntryKey(it)?.subLayout != null
+        }) { "文本编辑底栏不支持子布局" }
+        return transform(d, { true }, source, target, known, preserveReferences = true)
     }
 
     /** Rebuild only from a snapshot, so name or display-text collisions never leave partial edits. */
     fun transform(
         d: LayoutDocument, include: (String) -> Boolean, source: String, target: String, known: Set<String>,
-        copiedChild: Boolean = false,
+        copiedChild: Boolean = false, preserveReferences: Boolean = false,
     ): LayoutDocument {
         val from = requireNotNull(Layout.parseEntryKey(source))
         val to = requireNotNull(Layout.parseEntryKey(target))
@@ -84,6 +109,7 @@ internal object LayoutObjects {
                 to.layoutName + k.removePrefix(from.layoutName)
             else -> k
         }
+        val renamedKnown = if (preserveReferences) known.mapTo(linkedSetOf(), ::path) else emptySet()
         fun rewrite(key: String, value: Any?): Any? = when (value) {
             is Map<*, *> -> value.entries.associateTo(linkedMapOf<String, Any?>()) { (k, v) ->
                 k.toString() to rewrite(key, v)
@@ -96,6 +122,12 @@ internal object LayoutObjects {
                         val localPrefix = "${Layout.baseLayoutNameFromEntryKey(path(key))}:"
                         result["target"] = if (newPath.startsWith(localPrefix + Layout.LAYER_SUBMODE_PREFIX) &&
                             (':' !in raw || Layout.isLayerSubModeLabel(raw))) newPath.removePrefix(localPrefix) else newPath
+                    }
+                    if (preserveReferences) resolve(raw, base, known)?.let { previous ->
+                        val nextBase = Layout.baseLayoutNameFromEntryKey(path(key))
+                        require(resolve(result["target"] as String, nextBase, renamedKnown) == path(previous)) {
+                            "重命名会改变宏引用对象：$key → $raw（同名布局遮蔽）"
+                        }
                     }
                 }
                 val old = from.subLayout
@@ -119,7 +151,12 @@ internal object LayoutObjects {
             move(d.entries) { k, rows -> rows.map { row -> row.map { cell(k, it) } } },
             move(d.heights), move(d.landscapeHeights),
             move(d.auxConfigs) { k, config ->
-                config?.copy(t9 = config.t9?.run { copy(keys = keys.map { cell(k, it) }).immutableCopy() })
+                config?.copy(
+                    t9 = config.t9?.run { copy(keys = keys.map { cell(k, it) }).immutableCopy() },
+                    disabledJson = config.disabledJson?.let {
+                        preservedJson(rewrite(k, preservedJsonValue(it))) as JsonObject
+                    },
+                )
             },
             move(d.auxKeys) { k, keys -> keys.map { cell(k, it) } }, move(d.filterModes),
         )
@@ -201,7 +238,13 @@ internal class LayoutClipboard private constructor(
             require(parent != "text_editor") { "文本编辑底栏不支持子布局" }
         }
         val existing = LayoutObjects.owners(target)
-        if (child) require(existing.any { LayoutObjects.owns(parent, it) }) { "请选择已有的父布局" }
+        if (child) {
+            require(existing.any { LayoutObjects.owns(parent, it) }) { "请选择已有的父布局" }
+            LayoutHeightOverrides.requireCopyable(root, dest, document.heights, document.landscapeHeights,
+                target.heights, target.landscapeHeights)
+        } else require(dest != "text_editor" || known.none {
+            LayoutObjects.owns(root, it) && Layout.parseEntryKey(it)?.subLayout != null
+        }) { "文本编辑底栏不支持子布局" }
         require(existing.none { LayoutObjects.owns(dest, it) }) { "目标名称已存在：$dest" }
         val include = linkedSetOf(root)
         for (dep in dependencies) {
@@ -237,15 +280,18 @@ internal class LayoutClipboard private constructor(
             // A child must not start inheriting the destination parent's unrelated settings.
             val auxSource = if (root in d.auxConfigs) root else base
             val mode = d.filterModes[root] ?: d.filterModes[base] ?: CandidateFilterMode.PINYIN
-            fun frozen(values: Map<String, Int>) = values[base]?.takeIf { root !in values }
-                ?.let { values + (root to it) } ?: values
+            fun frozen(horizontal: Boolean): Map<String, Int> {
+                val values = if (horizontal) d.landscapeHeights else d.heights
+                val height = LayoutHeightOverrides.resolve(root, d.heights, d.landscapeHeights, horizontal)
+                return if (height != null) values + (root to height) else values - root
+            }
             val split = ":__variant__:split"
             val rows = d.entries.toMutableMap()
             if (root !in rows) d.entries[base]?.let { rows[root] = it }
             if (root + split !in rows) d.entries[base + split]?.let { rows[root + split] = it }
             val snapshot = d.copy(
                 entries = rows,
-                heights = frozen(d.heights), landscapeHeights = frozen(d.landscapeHeights),
+                heights = frozen(false), landscapeHeights = frozen(true),
                 auxConfigs = d.auxConfigs + (root to d.auxConfigs[auxSource]?.copy(filterMode = mode)),
                 auxKeys = d.auxKeys + (root to d.auxKeys[auxSource].orEmpty()),
                 filterModes = d.filterModes + (root to mode),

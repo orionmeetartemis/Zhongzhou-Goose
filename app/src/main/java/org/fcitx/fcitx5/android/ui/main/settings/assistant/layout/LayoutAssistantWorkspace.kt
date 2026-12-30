@@ -106,7 +106,7 @@ internal data class LayoutAssistantState(
         put("metadata", buildJsonObject {
             put("candidateFilterMode", document.filterModes.effectiveFilterMode(owner).value)
             put("candidateFilterModeOverride", document.filterModes[owner]?.value?.let(::JsonPrimitive) ?: JsonNull)
-            put("auxBarDisabled", owner in document.auxConfigs && document.auxConfigs[owner] == null)
+            put("auxBarDisabled", owner in document.auxConfigs && (document.auxConfigs[owner] == null || document.auxConfigs[owner]?.isDisabled == true))
             put("heightOwner", owner)
             put("height", document.heights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("landscapeHeight", document.landscapeHeights[owner]?.let(::JsonPrimitive) ?: JsonNull)
@@ -114,7 +114,7 @@ internal data class LayoutAssistantState(
             put("baseHeight", document.heights[base]?.let(::JsonPrimitive) ?: JsonNull)
             put("baseLandscapeHeight", document.landscapeHeights[base]?.let(::JsonPrimitive) ?: JsonNull)
             put("auxOwner", owner)
-            put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
+            put("auxConfig", document.auxConfigs[owner]?.takeUnless { it.isDisabled }?.let { config -> buildJsonObject {
                 put("position", if (config.position == AuxBarPosition.AbovePreedit) "above_preedit" else config.position.name.lowercase())
                 put("sizePercent", config.sizePercent)
                 put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)
@@ -142,6 +142,7 @@ internal data class LayoutAssistantState(
                             put("tabVisibleCount", it.tabVisibleCount); put("pinLastKey", it.pinLastKey)
                             put("filterMode", it.filterMode.value)
                             put("t9", it.t9?.let(LayoutJsonUtils::auxBarT9ConfigToJson) ?: JsonNull)
+                            put("disabledJson", it.disabledJson ?: JsonNull)
                         }
                     } ?: JsonNull)
                 }
@@ -309,11 +310,11 @@ internal class LayoutAssistantWorkspace(
             put("entryKey", entry); put("rows", LayoutAssistantPatch.toJson(document.entries[entry]))
             put("candidateFilterMode", document.filterModes.effectiveFilterMode(owner).value)
             put("candidateFilterModeOverride", document.filterModes[owner]?.value?.let(::JsonPrimitive) ?: JsonNull)
-            put("auxBarDisabled", owner in document.auxConfigs && document.auxConfigs[owner] == null)
+            put("auxBarDisabled", owner in document.auxConfigs && (document.auxConfigs[owner] == null || document.auxConfigs[owner]?.isDisabled == true))
             put("heightOwner", owner)
             put("height", document.heights[owner]?.let(::JsonPrimitive) ?: JsonNull)
             put("landscapeHeight", document.landscapeHeights[owner]?.let(::JsonPrimitive) ?: JsonNull)
-            put("auxConfig", document.auxConfigs[owner]?.let { config -> buildJsonObject {
+            put("auxConfig", document.auxConfigs[owner]?.takeUnless { it.isDisabled }?.let { config -> buildJsonObject {
                 put("position", if (config.position == AuxBarPosition.AbovePreedit) "above_preedit" else config.position.name.lowercase())
                 put("sizePercent", config.sizePercent)
                 put("tabVisibleCount", config.tabVisibleCount); put("pinLastKey", config.pinLastKey)

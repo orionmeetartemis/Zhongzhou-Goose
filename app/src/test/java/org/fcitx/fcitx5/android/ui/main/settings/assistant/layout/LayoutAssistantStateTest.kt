@@ -26,6 +26,19 @@ class LayoutAssistantStateTest {
         assertEquals(64, source.fingerprint().length)
     }
 
+    @Test fun noneAuxiliaryConfigIsDisabledAndAllExtensionsParticipateInTheFingerprint() {
+        val none = Json.parseToJsonElement("""{"position":"none","vendor":{"value":9007199254740993}}""").jsonObject
+        val config = org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig(
+            org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.Top, 0f, disabledJson = none)
+        val source = state().copy(document = document.copy(auxConfigs = mapOf("rime" to config)))
+        val meta = source.context().getValue("metadata").jsonObject
+        assertTrue(meta.getValue("auxBarDisabled").jsonPrimitive.boolean)
+        assertEquals(JsonNull, meta["auxConfig"])
+        val changed = source.copy(document = source.document.copy(auxConfigs = mapOf("rime" to config.copy(
+            disabledJson = Json.parseToJsonElement("""{"position":"none","vendor":{"value":9007199254740994}}""").jsonObject))))
+        assertNotEquals(source.fingerprint(), changed.fingerprint())
+    }
+
     @Test fun contextContainsActualEntrySelectionOrientationAndSavedHeightOwner() {
         val entry = "rime:__layer__:number:__variant__:split"
         val source = state().copy(entryKey = entry, target = LayoutEditTarget("rime", "__layer__:number", true),

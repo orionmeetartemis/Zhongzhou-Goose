@@ -28,10 +28,10 @@ internal object RimeResourceImports {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Serializable
-    enum class Kind(val type: String, val suffix: String, val field: String?) {
+    enum class Kind(val type: String, val suffix: String, val field: String) {
         DICTIONARY("dictionary", ".dict.yaml", "packs"),
         REWRITE("rewrite", ".txt", "files"),
-        AUXILIARY("auxiliary", ".yaml", null);
+        AUXILIARY("auxiliary", ".yaml", "source");
     }
 
     @Serializable
@@ -46,8 +46,11 @@ internal object RimeResourceImports {
         val downloaded: Boolean = false)
     @Serializable data class Binding(
         val kind: Kind, val symbol: String, val file: String, val enabled: Boolean = true,
-        // Auxiliary replacements have one saved original, not a list of extra sources.
+        // Set only by legacy installations which replaced the local file on disk.
         val originalLocal: Boolean = false,
+        // Auxiliary bindings created in patch mode keep this true, including while disabled.
+        // Older manifests omit it and are migrated from their physical on-disk overrides.
+        val sourcePatch: Boolean = false,
     )
     @Serializable data class Manifest(val assets: List<Asset> = emptyList(), val bindings: List<Binding> = emptyList())
     @Serializable data class Catalog(val profile: String, val path: String,
@@ -216,14 +219,13 @@ internal object RimeResourceImports {
         }
     }
 
-    /** Imported auxiliary sources must not be replaced by a normal scheme update. */
+    /** Legacy on-disk overrides stay protected until migration moves them to a source patch. */
     fun protectedPaths(user: File): Set<String> = manifest(user.canonicalFile).bindings
-        .filter { it.kind == Kind.AUXILIARY && it.enabled }
+        .filter { it.kind == Kind.AUXILIARY && it.enabled && !it.sourcePatch }
         .mapTo(linkedSetOf()) { auxiliaryPath(it.symbol) }
 
     private fun refs(yaml: WanxiangYaml, root: MappingNode, resource: Resource): List<String> {
-        val field = resource.kind.field ?: return emptyList()
-        return when (val node = yaml.get(root, "build/${resource.symbol}/$field")) {
+        return when (val node = yaml.get(root, "build/${resource.symbol}/${resource.kind.field}")) {
             is SequenceNode -> node.value.map(::text)
             is ScalarNode -> listOf(node.value)
             else -> emptyList()
@@ -241,7 +243,7 @@ internal object RimeResourceImports {
         .filter { it.isFile && it.name.endsWith(".custom.yaml") && !it.name.startsWith('.') }
         .sortedBy { it.name }.map { WanxiangPayload.child(user, it.name) }
 
-    /** Keep active auxiliary overrides and their original backups out of scheme updates. */
+    /** New source overrides are patches. Only legacy on-disk overrides are protected. */
     fun protectUpdate(payload: File, user: File) {
         val protected = protectedPaths(user)
         payload.walkTopDown().filter(File::isFile).forEach { file ->
@@ -275,10 +277,7 @@ internal object RimeResourceImports {
                     resource.kind == Kind.AUXILIARY && bound.any { it.enabled && it.originalLocal } &&
                         !WanxiangPayload.child(root, auxiliaryBackup(resource.symbol)).isFile ->
                         "原始辅助码备份缺失，请先恢复备份文件"
-                    resource.kind == Kind.AUXILIARY && bound.any { it.enabled } &&
-                        !WanxiangPayload.child(root, auxiliaryPath(resource.symbol)).isFile ->
-                        "辅助码文件缺失，请重新导入"
-                    resource.kind.field != null && bound.any {
+                    bound.any {
                         (assetReference(data.assets, it.kind, it.file) in refs(yaml, doc.effective, resource)) != it.enabled
                     } -> "挂载配置与资源清单不一致，可重新启用修复"
                     else -> ""
@@ -320,8 +319,8 @@ internal object RimeResourceImports {
         val root = yaml.document(original)
         val existing = yaml.member(root, "patch")
         require(existing == null || existing is MappingNode) { "方案 patch 不是映射，无法安全追加资源" }
-        val patch = existing as? MappingNode ?: yaml.mapping().also { yaml.put(root, "patch", it) }
-        val field = "build/${resource.symbol}/${requireNotNull(resource.kind.field)}"
+        val patch: MappingNode = existing ?: yaml.mapping().also { yaml.put(root, "patch", it) }
+        val field = "build/${resource.symbol}/${resource.kind.field}"
         val append = "$field/+"
         val replace = "$field/="
         val supported = setOf(field, append, replace)
@@ -344,18 +343,27 @@ internal object RimeResourceImports {
         require(patch.value.none { yaml.key(it.keyNode).startsWith("__") }) {
             "资源补丁包含外部调和指令，请先整理该字段"
         }
-        val destination = oldKeys.singleOrNull() ?: append
-        for (key in oldKeys) {
-            val node = yaml.member(patch, key) as? SequenceNode
-                ?: error("${resource.label} 的资源补丁不是列表")
-            require(node.value.all { it is ScalarNode }) { "资源补丁包含非标量项目" }
-            val kept = node.value.filter { text(it) !in remove }
-            if (key == append && kept.isEmpty()) yaml.put(patch, key, null)
-            else if (kept.size != node.value.size) yaml.put(patch, key, yaml.sequence(kept))
-        }
-        if (after.isNotEmpty()) {
-            val old = (yaml.member(patch, destination) as? SequenceNode)?.value.orEmpty()
-            yaml.put(patch, destination, yaml.sequence(old + after.distinct().map(yaml::string)))
+        if (resource.kind == Kind.AUXILIARY) {
+            require(after.size <= 1) { "辅助码只允许一个源文件" }
+            val value = yaml.member(patch, field)
+            require(oldKeys.all { it == field } && (value == null || (value is ScalarNode && value.value in before))) {
+                "辅助码来源已有手动补丁，请先移除该项"
+            }
+            yaml.put(patch, field, after.singleOrNull()?.let(yaml::string))
+        } else {
+            val destination = oldKeys.singleOrNull() ?: append
+            for (key in oldKeys) {
+                val node = yaml.member(patch, key) as? SequenceNode
+                    ?: error("${resource.label} 的资源补丁不是列表")
+                require(node.value.all { it is ScalarNode }) { "资源补丁包含非标量项目" }
+                val kept = node.value.filter { text(it) !in remove }
+                if (key == append && kept.isEmpty()) yaml.put(patch, key, null)
+                else if (kept.size != node.value.size) yaml.put(patch, key, yaml.sequence(kept))
+            }
+            if (after.isNotEmpty()) {
+                val old = (yaml.member(patch, destination) as? SequenceNode)?.value.orEmpty()
+                yaml.put(patch, destination, yaml.sequence(old + after.distinct().map(yaml::string)))
+            }
         }
         if (patch.value.isEmpty()) yaml.put(root, "patch", null)
         if (yaml.equivalent(root, yaml.document(original))) return original
@@ -367,7 +375,7 @@ internal object RimeResourceImports {
     /** Check actual native output while the installation can still be rolled back. */
     fun verifyDeployment(user: File, shared: File, request: Request, previousReference: String? = null) {
         val detaching = request.action == Action.DETACH_ORPHAN
-        if (request.action == Action.DELETE_ASSET || (!detaching && request.target.kind.field == null)) return
+        if (request.action == Action.DELETE_ASSET) return
         val yaml = WanxiangYaml()
         val target = request.target
         val docs = documents(user.canonicalFile, shared.canonicalFile, yaml,
@@ -394,6 +402,26 @@ internal object RimeResourceImports {
             val actual = refs(yaml, owner.effective, resource).toSet()
             require(references.all { if (expected) it in actual else it !in actual }) {
                 "${owner.scheme.name} 的资源挂载未按预期生效，已取消操作"
+            }
+        }
+        if (target.kind == Kind.AUXILIARY && request.action == Action.IMPORT && files.size == 1) {
+            val affected = data.bindings.filter {
+                it.kind == Kind.AUXILIARY && it.enabled && it.file == files.single() && it.symbol != target.symbol
+            }
+            for (binding in affected) {
+                val ref = assetReference(data.assets, binding.kind, binding.file)
+                val affectedOwners = docs.filter { doc ->
+                    doc.scheme.resources.any { it.kind == Kind.AUXILIARY && it.symbol == binding.symbol }
+                }
+                for (owner in affectedOwners) {
+                    val resource = owner.scheme.resources.first {
+                        it.kind == Kind.AUXILIARY && it.symbol == binding.symbol
+                    }
+                    val actual = refs(yaml, owner.effective, resource).toSet()
+                    require(ref in actual) {
+                        "${owner.scheme.name} 的 ${resource.label} 挂载未按预期生效，已取消操作"
+                    }
+                }
             }
         }
     }
@@ -519,7 +547,7 @@ internal object RimeResourceImports {
 
     /**
      * Called by the native maintenance owner after confirming the active workspace. Prepare
-     * one transaction for every affected schema, the resource library, and auxiliary originals.
+     * one transaction for every affected schema, the resource library, and legacy auxiliary cleanup.
      * A deployment failure rolls back the files and the manifest together.
      */
     fun prepare(user: File, shared: File, job: File, request: Request): PreparedRimeInstall? {
@@ -577,8 +605,13 @@ internal object RimeResourceImports {
             if (staged.isFile) check(staged.delete())
             if (WanxiangPayload.child(root, path).isFile) deletes += path
         }
+        fun customSource(owner: Document): String {
+            val staged = WanxiangPayload.child(payload, "${owner.scheme.id}.custom.yaml")
+            return if (staged.isFile) WanxiangAdvancedFiles.read(staged) else owner.custom
+        }
         fun sameGroup(b: Binding) = b.kind == kind && b.symbol == resource.symbol
         val current = bindings.firstOrNull { sameGroup(it) && (kind == Kind.AUXILIARY || it.file == file) }
+        val currentSourcePatch = current?.sourcePatch == true && current.enabled
         val existing = assets.firstOrNull { it.kind == kind && it.file == file }
         val imported = action == Action.IMPORT
         val attaching = imported || action == Action.ATTACH || action == Action.ENABLE
@@ -610,58 +643,79 @@ internal object RimeResourceImports {
         }
 
         if (kind == Kind.AUXILIARY) {
-            val sourcePath = auxiliaryPath(resource.symbol)
-            val backup = auxiliaryBackup(resource.symbol)
-            val live = WanxiangPayload.child(root, sourcePath)
-            val originalFile = WanxiangPayload.child(root, backup)
-            fun checkOriginal(binding: Binding) {
-                val path = auxiliaryPath(binding.symbol)
-                val saved = WanxiangPayload.child(root, auxiliaryBackup(binding.symbol))
-                val hasOriginal = if (binding.originalLocal) saved.isFile
-                    else detaching || WanxiangPayload.child(shared.canonicalFile, path).isFile
-                require(hasOriginal) {
-                    "无法恢复 $path：原始辅助码${if (binding.originalLocal) "备份" else "共享源文件"}缺失"
-                }
+            if (attaching && current != null && !current.enabled && !current.sourcePatch) {
+                val path = auxiliaryPath(current.symbol)
+                val live = WanxiangPayload.child(root, path)
+                val sharedFile = WanxiangPayload.child(shared.canonicalFile, path)
+                require(live.isFile || sharedFile.isFile) { "无法迁移 $path：原始辅助码文件缺失" }
             }
-            if (current?.enabled == true) checkOriginal(current)
-            if (attaching) {
-                if (action == Action.ENABLE) require(current != null && current.file == file)
-                val original = if (current?.enabled == true) current.originalLocal else live.isFile.also {
-                    if (it) stage(backup, live) else {
-                        require(WanxiangPayload.child(shared.canonicalFile, sourcePath).isFile) {
-                            "$sourcePath 的原始源文件不存在，无法安全备份和恢复"
-                        }
-                        remove(backup)
+            val toMigrate = linkedMapOf<String, Binding>()
+            if (current != null && current.enabled && !current.sourcePatch) {
+                toMigrate[current.symbol] = current
+            }
+            if (imported) {
+                // Overwriting one library file changes every legacy binding that physically overrides it.
+                old.bindings.filter {
+                    it.kind == Kind.AUXILIARY && it.enabled && !it.sourcePatch && it.file == file
+                }.forEach { if (it.symbol !in toMigrate) toMigrate[it.symbol] = it }
+            }
+            val migratedOthers = mutableListOf<Pair<Binding, List<Document>>>()
+            for (binding in toMigrate.values) {
+                val sourcePath = auxiliaryPath(binding.symbol)
+                val priorFile = old.assets.firstOrNull { it.kind == Kind.AUXILIARY && it.file == binding.file }
+                    ?.let { WanxiangPayload.child(root, assetPath(it)) }?.takeIf(File::isFile)
+                val live = WanxiangPayload.child(root, sourcePath)
+                val matches = live.isFile && priorFile != null && live.length() <= MAX_IMPORT_BYTES &&
+                    live.length() == priorFile.length() &&
+                    WanxiangAdvancedFiles.hash(live, MAX_IMPORT_BYTES) == WanxiangAdvancedFiles.hash(priorFile, MAX_IMPORT_BYTES)
+                if (binding.originalLocal) {
+                    require(matches) { "旧版的辅助码文件已在外部修改，请先检查" }
+                    val backup = auxiliaryBackup(binding.symbol)
+                    val originalFile = WanxiangPayload.child(root, backup)
+                    require(originalFile.isFile) { "无法恢复 $sourcePath：原始辅助码备份缺失" }
+                    stage(sourcePath, originalFile)
+                    remove(backup)
+                } else {
+                    val sharedFile = WanxiangPayload.child(shared.canonicalFile, sourcePath)
+                    require(sharedFile.isFile) { "无法迁移 $sourcePath：原始共享辅助码文件缺失" }
+                    if (live.exists()) {
+                        require(matches) { "旧版的共享辅助码文件已被修改，请先检查" }
+                        remove(sourcePath)
                     }
                 }
-                bindings.removeAll(::sameGroup)
-                bindings += Binding(kind, resource.symbol, file, originalLocal = original)
-            } else {
-                require(current != null && current.file == file) { "辅助码绑定已改变" }
-                if (current.enabled) {
-                    if (detaching && live.exists()) {
-                        val asset = WanxiangPayload.child(root, assetPath(requireNotNull(existing)))
-                        require(live.isFile && asset.isFile && live.length() == asset.length() &&
-                            WanxiangAdvancedFiles.hash(live, MAX_IMPORT_BYTES) == WanxiangAdvancedFiles.hash(asset, MAX_IMPORT_BYTES)) {
-                            "辅助码 $sourcePath 已被修改或无法与导入文件核对，已保留原文件与备份"
-                        }
+                if (binding.symbol != resource.symbol) {
+                    val bindingOwners = docs.filter { doc ->
+                        doc.scheme.resources.any { it.kind == Kind.AUXILIARY && it.symbol == binding.symbol }
                     }
-                    if (current.originalLocal) stage(sourcePath, originalFile)
-                    else remove(sourcePath)
+                    require(bindingOwners.isNotEmpty()) {
+                        "无法迁移辅助码 $sourcePath：没有可写入来源补丁的方案，请先解除失效挂载"
+                    }
+                    val index = bindings.indexOfFirst { it.kind == Kind.AUXILIARY && it.symbol == binding.symbol }
+                    require(index >= 0) { "辅助码绑定已改变" }
+                    bindings[index] = bindings[index].copy(originalLocal = false, sourcePatch = true)
+                    migratedOthers += binding to bindingOwners
                 }
-                bindings.remove(current)
-                if (action == Action.DISABLE) bindings += current.copy(enabled = false, originalLocal = false)
-                // A later enable snapshots the then-current original, not an obsolete backup.
-                remove(backup)
             }
-            // Overwriting an existing library file also updates all its enabled auxiliary targets.
-            for (binding in bindings.filter { it.kind == Kind.AUXILIARY && it.enabled &&
-                (it.symbol == resource.symbol && attaching || imported && it.file == file) }) {
-                old.bindings.firstOrNull { it.kind == Kind.AUXILIARY && it.symbol == binding.symbol && it.enabled }
-                    ?.let(::checkOriginal)
-                val input = if (imported && binding.file == file) importInput(job, 0, request.files.isNotEmpty())
-                    else WanxiangPayload.child(root, relative(kind, binding.file))
-                stage(auxiliaryPath(binding.symbol), input)
+            for ((binding, bindingOwners) in migratedOthers) {
+                val ref = assetReference(assets, Kind.AUXILIARY, binding.file)
+                for (owner in bindingOwners) {
+                    val ownerResource = owner.scheme.resources.first {
+                        it.kind == Kind.AUXILIARY && it.symbol == binding.symbol
+                    }
+                    require(refs(yaml, owner.source, ownerResource).none { it == ref }) {
+                        "${owner.scheme.name} 已在原方案中直接引用该资源，请先移除原声明"
+                    }
+                    val original = customSource(owner)
+                    val patched = editPatch(original, ownerResource, emptySet(), listOf(ref))
+                    if (patched != original) {
+                        FileUtil.writeAtomically(WanxiangPayload.child(payload, "${owner.scheme.id}.custom.yaml"), patched)
+                    }
+                }
+            }
+            if (!attaching || action == Action.ENABLE) require(current?.file == file) { "挂载已变化" }
+            if (current != null) bindings.remove(current)
+            if (attaching || action == Action.DISABLE) {
+                bindings += Binding(kind, resource.symbol, file, enabled = attaching, sourcePatch = true)
             }
         } else {
             when (action) {
@@ -686,38 +740,44 @@ internal object RimeResourceImports {
                 }
                 Action.DELETE_ASSET -> error("资源库操作已单独处理")
             }
-            if (detaching) {
-                val ref = assetReference(requireNotNull(existing))
-                val field = "build/${resource.symbol}/${requireNotNull(kind.field)}"
-                val keys = listOf(field, "$field/+", "$field/=")
-                // A removed schema can leave its custom patch behind. Remove this binding's
-                // exact entries so reinstalling that schema cannot reactivate the attachment.
-                for (custom in customFiles(root)) {
-                    val original = WanxiangAdvancedFiles.read(custom)
-                    val patch = yaml.member(yaml.rimeDocument(original), "patch") as? MappingNode ?: continue
-                    val hasManagedEntry = keys.any { key ->
-                        val list = yaml.member(patch, key) as? SequenceNode
-                        list?.value.orEmpty().any { it is ScalarNode && it.value == ref }
-                    }
-                    if (hasManagedEntry) {
-                        val patched = editPatch(original, resource, setOf(ref), emptyList())
-                        FileUtil.writeAtomically(WanxiangPayload.child(payload, custom.name), patched)
-                    }
+        }
+        if (detaching && (kind != Kind.AUXILIARY || currentSourcePatch)) {
+            val ref = assetReference(requireNotNull(existing))
+            val field = "build/${resource.symbol}/${kind.field}"
+            val keys = listOf(field, "$field/+", "$field/=")
+            // A removed schema can leave its custom patch behind. Remove this binding's
+            // exact entries so reinstalling that schema cannot reactivate the attachment.
+            for (custom in customFiles(root)) {
+                val original = WanxiangAdvancedFiles.read(custom)
+                val patch = yaml.member(yaml.rimeDocument(original), "patch") as? MappingNode ?: continue
+                val hasManagedEntry = keys.any { key ->
+                    val node = yaml.member(patch, key)
+                    if (kind == Kind.AUXILIARY && key == field) node is ScalarNode && node.value == ref
+                    else (node as? SequenceNode)?.value.orEmpty().any { it is ScalarNode && it.value == ref }
+                }
+                if (hasManagedEntry) {
+                    val patched = editPatch(original, resource, setOf(ref), emptyList())
+                    FileUtil.writeAtomically(WanxiangPayload.child(payload, custom.name), patched)
                 }
             }
-            val before = old.bindings.filter(::sameGroup).map { assetReference(old.assets, kind, it.file) }.toSet()
-            val after = bindings.filter { sameGroup(it) && it.enabled }.map { assetReference(assets, kind, it.file) }
-            // EVO compiles one packs/rewrite artifact per resource name. Every installed
-            // declaration of that resource must receive the same managed list, including
-            // currently inactive schemas. Different resource names stay independent.
-            for (owner in owners) {
-                require(refs(yaml, owner.source, resource).none { it in before || it in after }) {
-                    "${owner.scheme.name} 已在原方案中直接引用该资源，请先移除原声明"
-                }
-                val patched = editPatch(owner.custom, resource, before, after)
-                if (patched != owner.custom) {
-                    FileUtil.writeAtomically(WanxiangPayload.child(payload, "${owner.scheme.id}.custom.yaml"), patched)
-                }
+        }
+        // A legacy physical override or a disabled binding owns no source patch, even
+        // when a user has written exactly the same path in the meantime.
+        val before = old.bindings.filter {
+            sameGroup(it) && (kind != Kind.AUXILIARY || (it.enabled && it.sourcePatch))
+        }.map { assetReference(old.assets, kind, it.file) }.toSet()
+        val after = bindings.filter { sameGroup(it) && it.enabled }.map { assetReference(assets, kind, it.file) }
+        // EVO compiles one packs/rewrite artifact per resource name. Every installed
+        // declaration of that resource must receive the same managed list, including
+        // currently inactive schemas. Different resource names stay independent.
+        for (owner in owners) {
+            require(refs(yaml, owner.source, resource).none { it in before || it in after }) {
+                "${owner.scheme.name} 已在原方案中直接引用该资源，请先移除原声明"
+            }
+            val original = customSource(owner)
+            val patched = editPatch(original, resource, before, after)
+            if (patched != original) {
+                FileUtil.writeAtomically(WanxiangPayload.child(payload, "${owner.scheme.id}.custom.yaml"), patched)
             }
         }
 
@@ -728,9 +788,7 @@ internal object RimeResourceImports {
         val manifestText = json.encodeToString(Manifest.serializer(), updated)
         require(manifestText.toByteArray().size <= MAX_METADATA)
         FileUtil.writeAtomically(WanxiangPayload.child(payload, MANIFEST), manifestText)
-        val resourceReference = if (kind.field != null)
-            (assets.firstOrNull { it.kind == kind && it.file == file } ?: existing)?.let(::assetReference)
-            else null
+        val resourceReference = (assets.firstOrNull { it.kind == kind && it.file == file } ?: existing)?.let(::assetReference)
         return PreparedRimeInstall(root, payload, RimeInstallPolicy.RESOURCE_IMPORT, deletions = deletes.toList(),
             resourceReference = resourceReference)
     }

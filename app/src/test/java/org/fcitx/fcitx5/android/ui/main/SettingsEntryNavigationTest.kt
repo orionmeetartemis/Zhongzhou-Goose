@@ -18,6 +18,7 @@ import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceManager
+import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +54,9 @@ import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.update.ReleaseInfo
+import org.fcitx.fcitx5.android.ui.main.update.UpdateCheckActivity
+import org.fcitx.fcitx5.android.ui.main.update.UpdatePrefs
 import org.fcitx.fcitx5.android.utils.Const
 import org.junit.Assert.*
 import org.junit.After
@@ -282,6 +286,31 @@ class SettingsEntryNavigationTest {
         val more = home.preferenceScreen.find(activity.getString(R.string.settings_home_category_more)) as PreferenceGroup
         assertEquals(activity.getString(R.string.about), more.entries().last().title)
         assertFalse(more.entries().any { it.title == activity.getString(R.string.faq) || it.title == activity.getString(R.string.developer) })
+    }
+
+    @Test fun homeVersionOpensUpdaterAndOnlyNewerCachedReleasesGetABadge() = page { activity, current ->
+        val home = current() as MainFragment
+        val about = home.preferenceScreen.find(activity.getString(R.string.about)) as SettingsHomeAboutPreference
+        val newer = ReleaseInfo("v999999.0.0", "", "", emptyList(), Long.MAX_VALUE)
+        val storage = PreferenceManager.getDefaultSharedPreferences(activity)
+        val previous = storage.getString("update_release_cache_v1", null)
+        try {
+            about.showRelease(null)
+            assertEquals(Const.versionName, about.summary)
+            UpdatePrefs.saveReleaseCache(activity, newer)
+            about.showRelease(UpdatePrefs.loadReleaseCache(activity))
+            val view = activity.layoutInflater.inflate(about.layoutResource, home.listView, false)
+            about.onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+            val line = view.findViewById<TextView>(android.R.id.summary)
+            assertEquals(Const.versionName + activity.getString(R.string.update_new_version_badge), line.text.toString())
+            assertTrue(line.performClick())
+            assertEquals(UpdateCheckActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+            assertSame(home, current())
+            about.showRelease(newer.copy(tagName = Const.versionName, publishedAt = 0))
+            assertEquals(Const.versionName, about.summary)
+        } finally {
+            storage.edit().putString("update_release_cache_v1", previous).commit()
+        }
     }
 
     @Test fun aboutOpensFromHomeAndFaqFollowsTheGuideAndOpensItsUrl() = page { activity, current ->

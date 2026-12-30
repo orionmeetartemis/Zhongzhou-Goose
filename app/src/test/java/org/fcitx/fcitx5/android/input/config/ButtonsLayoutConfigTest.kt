@@ -2,6 +2,8 @@
 package org.fcitx.fcitx5.android.input.config
 
 import kotlinx.serialization.json.Json
+import org.fcitx.fcitx5.android.input.action.ButtonAction
+import org.fcitx.fcitx5.android.input.action.EmojiAction
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
 import org.junit.Assert.*
 import org.junit.Test
@@ -37,6 +39,18 @@ class ButtonsLayoutConfigTest {
             ConfigurableButton("input_method_options"), button, button))
         assertEquals(listOf(button), listOf(folder).visibleButtons().single().members)
         assertTrue(listOf(folder.copy(members = listOf(inner))).visibleButtons().isEmpty())
+    }
+
+    @Test fun emojiIsAnOptionalPanelActionAndSurvivesSavingTheToolbar() {
+        assertSame(EmojiAction, ButtonAction.fromId("emoji"))
+        assertTrue(EmojiAction in ButtonAction.allConfigurableActions)
+        assertEquals("toolbar.emoji", EmojiAction.iconSlot)
+        val original = ButtonsLayoutConfig.default()
+        assertEquals(listOf("undo", "redo", "cursor_move", "floating_toggle", "clipboard", "theme_toggle"),
+            original.displayedKawaiiBarButtons().map { it.id })
+        val config = original.copy(kawaiiBarButtons = listOf(ConfigurableButton("emoji")))
+        val restored = Json.decodeFromString<ButtonsLayoutConfig>(Json.encodeToString(config))
+        assertEquals("emoji", restored.displayedKawaiiBarButtons().single().id)
     }
 
     @Test fun removingTheDayNightControlSurvivesSavingAndReloading() {

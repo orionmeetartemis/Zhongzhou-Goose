@@ -76,13 +76,9 @@ class DirectRimeEngineOperationsTest {
         override var started = false
             set(value) { calls += "running:$value"; field = value }
         override var configuredEvoFamily = false
-        val selectionChanges = mutableListOf<Boolean>()
         var hasSnapshot = true
         var startupError = "previous startup error"
         var onRefresh: () -> Unit = {}
-        override fun onActiveSelectionChanged(usesBuiltinEvo: Boolean) {
-            selectionChanges += usesBuiltinEvo
-        }
         override fun clearSnapshot() { calls += "clear-snapshot"; hasSnapshot = false }
         override fun clearStartupError() { calls += "clear-error"; startupError = "" }
         override fun refreshSchemas() { calls += "schemas"; onRefresh() }
@@ -94,6 +90,7 @@ class DirectRimeEngineOperationsTest {
         var onConfigure: (String) -> Unit = {}
         var onSelectBuiltin: () -> Unit = {}
         var builtinEvo = false
+        var externalCapabilities = ""
         var onStart: (Boolean) -> Unit = {}
         override fun stop() { calls += "stop:${owner.started}:${owner.hasSnapshot}"; onStop() }
         override fun selectBuiltin(): Boolean {
@@ -101,7 +98,7 @@ class DirectRimeEngineOperationsTest {
             onSelectBuiltin()
             return builtinEvo
         }
-        override fun configureExternal(fd: Int, entrySymbol: String, identity: String) {
+        override fun configureExternal(fd: Int, entrySymbol: String, identity: String): Array<String> {
             val (openedFd, opened) = checkNotNull(ObservedParcelFileDescriptor.lastRead)
             ObservedParcelFileDescriptor.lastRead = null
             assertEquals(openedFd, fd)
@@ -115,6 +112,7 @@ class DirectRimeEngineOperationsTest {
             assertEquals("rime_get_api", entrySymbol)
             calls += "external:$identity"
             onConfigure(identity)
+            return arrayOf("1.0", "1024", externalCapabilities)
         }
         override fun start(shared: String, user: String, version: String, fullCheck: Boolean, minLogLevel: Int) {
             assertTrue(minLogLevel == DirectRimeEngineLog.INFO || minLogLevel == DirectRimeEngineLog.ERROR)
@@ -199,11 +197,20 @@ class DirectRimeEngineOperationsTest {
         native.onConfigure = { assertFalse(owner.configuredEvoFamily) }
         assertTrue(engine.configureSelectedEngine())
         assertTrue(owner.configuredEvoFamily)
-        assertTrue(owner.selectionChanges.last())
         assertFalse(owner.started)
         configuredDescriptors.forEach { assertFalse(it.valid()) }
         engine.startupSucceeded()
         engine.resetStartupState()
+        assertFalse(owner.configuredEvoFamily)
+    }
+
+    @Test fun oldAuthorizationUsesTheLoadedExternalCapabilitiesAndResetsOnSwitch() {
+        native.externalCapabilities = "settings,evo-extensions,sealed-memfd"
+        activeFirst()
+        assertTrue(owner.configuredEvoFamily)
+        native.externalCapabilities = "evo-extensions-preview,non-evo-extensions"
+        repository.select(second)
+        engine.switchVariantOnOwner()
         assertFalse(owner.configuredEvoFamily)
     }
 
@@ -237,18 +244,18 @@ class DirectRimeEngineOperationsTest {
         assertFalse(owner.configuredEvoFamily)
     }
 
-    @Test fun assistantKnowledgeIdentityTracksTheConfiguredSelection() {
+    @Test fun switchingFromOrdinaryExternalToBuiltinUsesTheLinkedSdkFamily() {
         repository.select(first, "rime")
         engine.configureSelectedEngine()
-        assertEquals(false, owner.selectionChanges.last())
+        assertFalse(owner.configuredEvoFamily)
         engine.startupSucceeded()
         repository.select(RimeEngineSelection.Builtin)
         engine.configureSelectedEngine()
-        assertEquals(false, owner.selectionChanges.last())
-        engine.startupSucceeded() // Commit activation before simulating the next startup.
+        assertFalse(owner.configuredEvoFamily)
+        engine.startupSucceeded()
         native.builtinEvo = true
         engine.configureSelectedEngine()
-        assertEquals(true, owner.selectionChanges.last())
+        assertTrue(owner.configuredEvoFamily)
     }
 
     @Test fun maintenanceRestartRetainsTheConfiguredSlotFamilyWithoutReconfiguration() {
@@ -375,6 +382,7 @@ class DirectRimeEngineOperationsTest {
     }
 
     @Test fun targetFailureStartsThePreviousSlotAndReportsARecoveredErrorWithoutReplayingState() {
+        markEvo()
         selectSecond()
         val target = IOException("target setup failed")
         native.onConfigure = { if (it == second.id) throw target }
@@ -385,6 +393,7 @@ class DirectRimeEngineOperationsTest {
         assertEquals(first, repository.state().active)
         assertNull(repository.state().activation)
         assertTrue(repository.state().lastFallbackReason!!.contains(target.message!!))
+        assertTrue(owner.configuredEvoFamily)
         assertTrue(owner.started)
         assertFalse(owner.hasSnapshot)
         assertNull(watchdog())

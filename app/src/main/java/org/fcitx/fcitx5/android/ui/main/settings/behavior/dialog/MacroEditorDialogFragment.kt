@@ -289,6 +289,7 @@ class MacroEditorDialogFragment : DialogFragment() {
             "more",
             "browse_user_data_dir",
             "clipboard",
+            "emoji",
             "voice_input",
             "ai_assistant",
             "text_processing",

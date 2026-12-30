@@ -304,7 +304,7 @@ class FcitxDaemonControlPlaneLeaseTest {
         ControlPlaneEngineShadow.deferOnIdleCall(2)
         val context = RuntimeEnvironment.getApplication()
         val server = MockWebServer()
-        val snapshot = "#@/db_type\tuserdb\n#@/user_id\tRemote\n#@/record_count\t1\nword\t码表\tc=1 t=2 d=0 r=0 p=0\n"
+        val snapshot = "#@/db_name\tzc\n#@/db_type\tuserdb\n#@/user_id\tRemote\n#@/record_count\t1\nword\t码表\tc=1 t=2 d=0 r=0 p=0\n"
         server.dispatcher = object : MockDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
                 request.method == "PROPFIND" && request.path == "/dav/sync/" ->

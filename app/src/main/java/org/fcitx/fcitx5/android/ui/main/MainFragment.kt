@@ -14,10 +14,16 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceViewHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -28,6 +34,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchEntry
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchPreference
+import org.fcitx.fcitx5.android.ui.main.update.UpdatePrefs
 import org.fcitx.fcitx5.android.utils.addCategory
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import org.fcitx.fcitx5.android.utils.setup
@@ -44,6 +51,7 @@ class MainFragment : PaddingPreferenceFragment() {
 
     /** 常驻列表首项的搜索输入框。 */
     private lateinit var searchPreference: SettingsSearchPreference
+    private lateinit var about: SettingsHomeAboutPreference
 
     /**
      * 常规条目（含分类本身与其全部子项）。
@@ -72,6 +80,13 @@ class MainFragment : PaddingPreferenceFragment() {
     ) {
         super.onViewCreated(view, savedInstanceState)
         setupSearchBackHandling()
+        val app = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val cached = withContext(Dispatchers.IO) { UpdatePrefs.loadReleaseCache(app) }
+                about.showRelease(cached)
+            }
+        }
     }
 
     /**
@@ -223,12 +238,8 @@ class MainFragment : PaddingPreferenceFragment() {
                     SettingsRoute.Advanced,
                     R.string.settings_group_advanced_summary
                 )
-                addDestinationPreference(
-                    R.string.about,
-                    R.drawable.ic_baseline_info_24,
-                    SettingsRoute.About,
-                    R.string.about_summary
-                )
+                about = SettingsHomeAboutPreference(context) { navigateWithAnim(SettingsRoute.About) }
+                addPreference(about)
             }
 
             // 结果分类：仅在有查询时可见，条目在每次查询时重建。

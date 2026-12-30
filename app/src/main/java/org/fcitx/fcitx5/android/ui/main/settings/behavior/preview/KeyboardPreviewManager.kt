@@ -309,8 +309,9 @@ class KeyboardPreviewManager(
 
         // 辅助栏属于子布局，普通/分体预览均读取同一份设置。
         val effectiveKey = LayoutJsonUtils.auxBarOwnerKey(variantEntryKey ?: subModeKey ?: layoutName)
-        val auxBarConfig = if (layoutAuxBarConfigProvider(effectiveKey)?.position == org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.AbovePreedit) null
-            else layoutAuxBarConfigProvider(effectiveKey)
+        val auxBarConfig = layoutAuxBarConfigProvider(effectiveKey)?.takeUnless {
+            it.isDisabled || it.position == org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition.AbovePreedit
+        }
         val auxBarKeys = layoutAuxBarKeysProvider(effectiveKey)
         val auxMeta = if (auxBarConfig != null) {
             val posStr = when (auxBarConfig.position) {

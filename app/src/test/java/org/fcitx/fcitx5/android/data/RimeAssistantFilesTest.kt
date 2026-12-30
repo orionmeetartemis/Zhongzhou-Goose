@@ -158,10 +158,12 @@ class RimeAssistantFilesTest {
         val job = File(root, id.toString())
         val original = RimeAssistantFiles.readPlan(job)
         val request = RawConfig(arrayOf(RawConfig("RequestId", id.toString())))
-        assertEquals(RimeInstallPolicy.CUSTOM_UPDATE, DirectRimeMaintenanceFiles.prepareAssistant(context, config, request).policy)
+        rejects { DirectRimeMaintenanceFiles.prepareAssistant(context, config, request, evo = true) }
+        val prepared = DirectRimeMaintenanceFiles.prepareAssistant(context, config, request, evo = false)
+        assertEquals(RimeInstallPolicy.CUSTOM_UPDATE, prepared.policy)
         listOf(original.target.copy(profile = "other"), original.target.copy(path = temp.newFolder().canonicalPath)).forEach { altered ->
             File(job, "plan.json").writeText(Json.encodeToString(original.copy(target = altered)))
-            rejects { DirectRimeMaintenanceFiles.prepareAssistant(context, config, request) }
+            rejects { DirectRimeMaintenanceFiles.prepareAssistant(context, config, request, evo = false) }
         }
         assertEquals("patch: {menu/page_size: 6}\n", File(config.user, "test.custom.yaml").readText())
     }
@@ -190,7 +192,7 @@ class RimeAssistantFilesTest {
         val root = File(noBackup, RimeAssistantFiles.DIRECTORY)
         val id = RimeAssistantFiles.stage(root, snapshot, mapOf("a.yaml" to proposed))
         val prepared = DirectRimeMaintenanceFiles.prepareAssistant(
-            context, config, RawConfig(arrayOf(RawConfig("RequestId", id.toString()))),
+            context, config, RawConfig(arrayOf(RawConfig("RequestId", id.toString()))), evo = false,
         )
         // Preparation must not recover files while the engine is still running.
         assertEquals(partial, source.readText())

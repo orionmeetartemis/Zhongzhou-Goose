@@ -124,6 +124,9 @@ internal data class WebDavAddress(
     val directory: String = "",
     val basePath: String = ""
 ) {
+    val portHint: String
+        get() = port.ifEmpty { if (scheme == "http") "80" else "443" }
+
     val origin: String
         get() = "$scheme://$host" + (if (port.isEmpty()) "" else ":$port") + "/" +
             WebDavConfig.encodePath(basePath) + if (basePath.isBlank()) "" else "/"

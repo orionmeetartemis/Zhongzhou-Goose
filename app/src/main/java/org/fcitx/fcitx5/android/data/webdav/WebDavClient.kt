@@ -137,6 +137,9 @@ class WebDavClient(
             // atomic replacement succeeds. The root is also checked by the engine before this
             // call, then used here to reject redirected paths and unsafe temporary files.
             FileUtil.writeAtomically(target, trustedRoot) { output ->
+                val snapshot = if (RimeUserDictionaryFiles.isSyncSnapshotPath(relativePath)) {
+                    UserDictionarySnapshotValidator(relativePath.substringAfter('/'))
+                } else null
                 body.byteStream().use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var remaining = maxBytes
@@ -144,9 +147,11 @@ class WebDavClient(
                         val count = input.read(buffer)
                         if (count == -1) break
                         if (count > remaining) throw IOException("文件超过下载上限")
+                        snapshot?.accept(buffer, count)
                         output.write(buffer, 0, count)
                         remaining -= count
                     }
+                    snapshot?.finish()
                 }
             }
         }

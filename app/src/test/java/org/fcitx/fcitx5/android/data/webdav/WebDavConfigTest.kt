@@ -96,6 +96,22 @@ class WebDavConfigTest {
     }
 
     @Test
+    fun portHintsFollowTheEffectiveSchemeWithoutSavingADefaultPort() {
+        for ((scheme, hint) in listOf("http" to "80", "https" to "443")) {
+            val draft = WebDavAddress(scheme = scheme)
+            assertEquals(hint, draft.portHint)
+            val resolved = checkNotNull(draft.copy(host = "example.org").resolve())
+            assertEquals(hint, resolved.portHint)
+            assertEquals("", resolved.port)
+            assertEquals("$scheme://example.org/", resolved.origin)
+            assertEquals("5006", resolved.copy(port = "5006").resolve()?.port)
+            assertNull(resolved.copy(port = "65536").resolve())
+        }
+        assertEquals("80", WebDavAddress(host = "http://example.org/dav").resolve()?.portHint)
+        assertEquals("8080", WebDavAddress(host = "http://example.org:8080/dav").resolve()?.portHint)
+    }
+
+    @Test
     fun fullUrlCanClearPreservedServerBasePath() {
         val simpleHost = WebDavAddress(host = "new.example", directory = "sync", basePath = "dav").resolve()
         assertEquals("https://new.example/dav/", simpleHost?.origin)

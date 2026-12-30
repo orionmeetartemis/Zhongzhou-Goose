@@ -285,16 +285,16 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(Statu
                                 }
                             }
                         )
-                        // Actions that open their own windows should not close Status Area
-                        val opensOwnWindow = entry.buttonAction.id in listOf("cursor_move", "clipboard")
-                        // For non-floating-toggle and non-window-opening actions that should close the Status Area
-                        if (entry.buttonAction.id != "floating_toggle" && !opensOwnWindow) {
+                        // A panel action may already have replaced the status area.
+                        if (entry.buttonAction.id != "floating_toggle" && windowManager.isAttached(this@StatusAreaWindow)) {
                             windowManager.attachWindow(KeyboardWindow)
                         }
                     }
                     is StatusAreaEntry.CustomEntry -> {
                         executeMacroSteps(entry.macroSteps, service, context)
-                        windowManager.attachWindow(KeyboardWindow)
+                        if (windowManager.isAttached(this@StatusAreaWindow)) {
+                            windowManager.attachWindow(KeyboardWindow)
+                        }
                     }
                 }
             }

@@ -50,9 +50,6 @@ internal fun List<RuntimeSetting>.inSchemeDisplayOrder() = sortedBy {
     }
 }
 
-internal fun RuntimeSetting.withChecked(id: String, checked: Boolean) =
-    values.filter { if (it.id == id) checked else it.selected }.map { it.id }
-
 /** Each list belongs to one deployment. Only expansion and scroll survive a new list. */
 internal class SchemeSettingsList(
     private val context: Context,
@@ -66,12 +63,10 @@ internal class SchemeSettingsList(
 ) {
     data class State(
         val schemas: Set<String> = emptySet(),
-        val groups: Set<String> = emptySet(),
         val scroll: Int = 0,
     )
 
     private val expanded = restored.schemas.intersect(items.filter { it.selected && !it.failed }.map { it.id }).toMutableSet()
-    private val openGroups = restored.groups.toMutableSet()
     private val secondary = context.settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant)
     private val primary = context.settingsColor(androidx.appcompat.R.attr.colorPrimary)
     private val stacked = context.resources.configuration.let { it.screenWidthDp < 360 || it.fontScale > 1.2f }
@@ -92,7 +87,7 @@ internal class SchemeSettingsList(
     private val cards = items.associate { it.id to SchemeCard(it) }
     private var restoreScroll: Int? = restored.scroll.takeIf { it > 0 }
 
-    fun state() = State(expanded.toSet(), openGroups.toSet(), restoreScroll ?: root.scrollY)
+    fun state() = State(expanded.toSet(), restoreScroll ?: root.scrollY)
 
     fun loadExpanded() {
         expanded.forEach(onLoad)
@@ -182,6 +177,7 @@ internal class SchemeSettingsList(
     private inner class SchemeCard(private val item: MultiItem) {
         private val expandable = item.selected && !item.failed
         private val savingIndicators = mutableMapOf<String, (Boolean) -> Unit>()
+        private var currentSettings = emptyList<RuntimeSetting>()
         private var keyboardSummary: TextView? = null
         private val check = MaterialCheckBox(context).apply {
             isChecked = item.selected
@@ -259,6 +255,7 @@ internal class SchemeSettingsList(
         }
 
         fun showOptions(groups: List<RuntimeSetting>?, legacy: Boolean) {
+            currentSettings = groups.orEmpty()
             savingIndicators.clear()
             body.removeAllViews()
             loaded = true
@@ -322,31 +319,29 @@ internal class SchemeSettingsList(
             }
             val indicator = arrow()
             header.addView(indicator)
-            val options = if (setting.multiple) column() else null
-            if (options != null) {
-                val key = item.id + "/" + setting.id
-                body.addView(options)
-                fun expand(open: Boolean) {
-                    if (open && options.childCount == 0) addChecks(options, setting)
-                    options.isVisible = open
-                    header.showExpansion(indicator, open)
-                }
-                expand(key in openGroups)
-                header.clickSurface {
-                    if (!openGroups.remove(key)) openGroups.add(key)
-                    expand(key in openGroups)
-                }
-            } else header.clickSurface {
-                val current = setting.values.indexOfFirst { it.selected }
-                dialog = MaterialAlertDialogBuilder(context)
+            header.clickSurface {
+                if (dialog != null || header.parent !== body) return@clickSurface
+                val labels = setting.values.map { it.label }.toTypedArray()
+                val builder = MaterialAlertDialogBuilder(context)
                     .setTitle(setting.label)
-                    .setSingleChoiceItems(setting.values.map { it.label }.toTypedArray(), current) { choice, index ->
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setOnDismissListener { dialog = null }
+                if (setting.multiple) {
+                    val draft = BooleanArray(labels.size) { setting.values[it].selected }
+                    builder.setMultiChoiceItems(labels, draft) { _, index, checked -> draft[index] = checked }
+                    builder.setPositiveButton(android.R.string.ok) { _, _ ->
+                        val values = setting.values.filterIndexed { index, _ -> draft[index] }
+                        if (values != selected) submit(setting, values.map { it.id }, legacy)
+                    }
+                    dialog = builder.show()
+                } else {
+                    val current = setting.values.indexOfFirst { it.selected }
+                    builder.setSingleChoiceItems(labels, current) { choice, index ->
                         choice.dismiss()
                         if (current != index) submit(setting, listOf(setting.values[index].id), legacy)
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setOnDismissListener { dialog = null }
-                    .show().also { if (current >= 0) it.listView.setSelection(current) }
+                    dialog = builder.show().also { if (current >= 0) it.listView.setSelection(current) }
+                }
             }
             val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
                 contentDescription = context.getString(R.string.rime_scheme_settings_applying)
@@ -357,7 +352,6 @@ internal class SchemeSettingsList(
                 progress.isVisible = busy
                 indicator.isVisible = !busy
                 header.isEnabled = !busy
-                options?.allViews?.filterIsInstance<MaterialCheckBox>()?.forEach { it.isEnabled = !busy }
             }
             if (item.id to setting.id in pending) showSaving(setting.id, true)
         }
@@ -366,29 +360,12 @@ internal class SchemeSettingsList(
             savingIndicators[group]?.invoke(busy)
         }
 
-        private fun addChecks(options: LinearLayout, setting: RuntimeSetting) {
-            val columns = if (context.resources.configuration.screenWidthDp >= 400 && !stacked) 2 else 1
-            setting.values.chunked(columns).forEach { values ->
-                val row = line()
-                for (value in values) {
-                    row.addView(MaterialCheckBox(context).apply {
-                        text = value.label
-                        textSize = 15f
-                        minimumHeight = context.dp(52)
-                        isChecked = value.selected
-                        setOnClickListener {
-                            val checked = isChecked
-                            isChecked = value.selected
-                            submit(setting, setting.withChecked(value.id, checked), legacy = false)
-                        }
-                    }, LayoutParams(0, WRAP_CONTENT, 1f))
-                }
-                if (values.size < columns) row.addView(View(context), LayoutParams(0, 0, 1f))
-                options.addView(row)
-            }
-        }
-
         private fun submit(setting: RuntimeSetting, values: List<String>, legacy: Boolean) {
+            // Another group's readback can rebuild this card while a draft is open.
+            if (setting !in currentSettings) {
+                if (!closed) context.toast(context.getString(R.string.rime_scheme_settings_changed))
+                return
+            }
             if (deploying || closed || !pending.add(item.id to setting.id)) return
             showSaving(setting.id, true)
             if (pending.size == 1) cards.values.forEach { it.refreshSelection() }

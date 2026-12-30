@@ -159,7 +159,11 @@ class LayoutObjectsTest {
     }
 
     @Test fun sharedToSchemaIsIndependentInSameFileAndRefusesCollisions() {
-        val original = LayoutDocument.capture(fixture())
+        val original = LayoutDocument.capture(fixture().apply {
+            // This independence case has representable source overrides; global-following copies
+            // into a height-owning parent are covered by LayoutHeightCopyTest's rejection matrix.
+            layoutHeightPercentOverrides["数字"] = 40
+        })
         val clip = LayoutClipboard.capture("A", original, "数字").forChild()
         val copy = clip.paste(original, "rime", "wanxiang_english", false)
         val key = "rime:wanxiang_english"

@@ -30,7 +30,7 @@ internal object RimeAssistantFiles {
         "aux_code.yaml",
     )
 
-    @Serializable data class Target(val profile: String, val path: String)
+    @Serializable data class Target(val profile: String, val path: String, val evo: Boolean = false)
     class Document(val content: String, val sha256: String, val bytes: Int, private val original: ByteArray) {
         fun originalBytes(): ByteArray = original.copyOf()
     }

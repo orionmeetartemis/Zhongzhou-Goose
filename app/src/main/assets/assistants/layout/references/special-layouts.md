@@ -7,6 +7,8 @@
 
 数字/文本编辑布局选择支持偏好 `@builtin`（内置）、空值自动、显式条目。数字名自动匹配包括数字/数字键盘/数字层/数字键/数字输入/123/1234/number/numbers/numeric/num/numpad/keypad/digits；编辑名包括 editor/texteditor/textedit/编辑/文本编辑/编辑键盘/文本编辑布局/编辑布局。匹配会规范全角 ASCII、大小写及非字母数字，优先当前 base 命名层，再独立条目，再其它 base 唯一匹配层；多个其它匹配不猜。命名匹配不是行为验证，显式设置更可控。([P11](<sources.md#p11>))
 
+数字／文本编辑用途仍按当前方案有效套装解析。旧数字偏好 `@wanxiang-number` 已退役并规范为自动，不再有“万象专用数字盘”选择器；万象IME 套装自己的数字布局仍保留。需要新增用途条目时由原生「从模板新建布局…」创建当前套装草稿，助手不跨 entry 建立或绑定目标。
+
 文本编辑面板支持普通 14 键型中的 12 种，排除 PlaceholderKey 和 StickyModifierKey。总计 1..32 行、≤512 键。任一键出现 `column`、`columnSpan` 或 `rowSpan`，整份就进入网格模式：
 
 | 字段 | 约束 |
@@ -30,7 +32,7 @@
 
 ```json
 {
-  "kawaiiBarButtons":[{"id":"clipboard"}],
+  "kawaiiBarButtons":[{"id":"clipboard"},{"id":"emoji"}],
   "statusAreaButtons":[{"id":"theme"}],
   "toolbarToggleButton":{"id":"toolbar_toggle"},
   "hideKeyboardButton":{"id":"hide_keyboard"}

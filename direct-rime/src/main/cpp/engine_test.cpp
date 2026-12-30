@@ -777,6 +777,12 @@ void testLegacyTabsWithZhongzhouLogHandler() {
     direct_rime::rimeApiSetHandler(&evo, direct_rime::kEvoEditCandidate,
         [](RimeSessionId, size_t, Bool, const char*) -> Bool { return False; });
     CHECK(!direct_rime::legacyTabs(&evo).read);
+    const auto editEnd = direct_rime::rimeApiExtensionBase() +
+        (direct_rime::kEvoEditCandidate + 1) * sizeof(void*);
+    evo.data_size = static_cast<int>(editEnd - sizeof(evo.data_size));
+    CHECK(direct_rime::evoExtensions(&evo));
+    --evo.data_size;
+    CHECK(!direct_rime::evoExtensions(&evo));
 }
 void testMaintenanceAndAbi() {
     f = {}; auto a = api();
@@ -2158,8 +2164,8 @@ void testEvoNativeExtensions() {
         [](const char* schema, RimeStringList* items) -> Bool {
             if (std::strcmp(schema, "no_settings") == 0) { *items = {}; return True; }
             if (std::strcmp(schema, "failed_schema") == 0) return False;
-            static char* groups[] = {const_cast<char*>("input_types")};
-            items->list = groups; items->size = 1; return True;
+            static char* groups[] = {const_cast<char*>("input_types"), const_cast<char*>("filters")};
+            items->list = groups; items->size = 2; return True;
         });
     direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoFreeStringList,
         [](RimeStringList*) {});
@@ -2170,8 +2176,15 @@ void testEvoNativeExtensions() {
             return True;
         });
     direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoGetSetting,
-        [](RimeSessionId, const char*, const char*, RimeSettingMode* mode,
+        [](RimeSessionId, const char*, const char* group, RimeSettingMode* mode,
            RimeSettingValue** out, size_t* count) -> Bool {
+            if (std::strcmp(group, "filters") == 0) {
+                static RimeSettingValue filters[] = {
+                    {const_cast<char*>("a"), const_cast<char*>("甲"), True},
+                    {const_cast<char*>("b"), const_cast<char*>("乙"), False}
+                };
+                *mode = kRimeSettingMultiple; *out = filters; *count = 2; return True;
+            }
             static RimeSettingValue type{const_cast<char*>("$flypy"), const_cast<char*>("小鹤"), True};
             *mode = kRimeSettingSingle; *out = &type; *count = 1; return True;
         });
@@ -2180,6 +2193,9 @@ void testEvoNativeExtensions() {
     direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoSelectSetting,
         [](RimeSessionId session, const char* schema, const char* group,
            const char* const* values, size_t count) -> Bool {
+            if (std::strcmp(group, "filters") == 0)
+                return !session && std::string(schema) == "test" && count == 2 &&
+                    std::string(values[0]) == "a" && std::string(values[1]) == "b";
             return !session && std::string(schema) == "test" && std::string(group) == "input_types" &&
                 count == 1 && std::string(values[0]) == "$flypy";
         });
@@ -2195,7 +2211,15 @@ void testEvoNativeExtensions() {
     catch (const std::runtime_error&) { readFailed = true; }
     CHECK(readFailed);
     const auto settings = engine.runtimeSettings("test");
-    CHECK(settings.size() == 1 && settings[0].at(4) == "$flypy");
+    CHECK(settings.size() == 2 && settings[0].at(4) == "$flypy");
+    CHECK(settings[1].at(2) == "2" && settings[1].at(6) == "1" && settings[1].at(9) == "0");
+    CHECK(engine.selectRuntimeSetting("test", "filters", {"a", "b"}));
+    const auto fullApi = a;
+    direct_rime::rimeApiSetHandler(&a, direct_rime::kEvoSelectSetting, nullptr);
+    CHECK(!engine.nativeSettingsAvailable());
+    CHECK(engine.runtimeSettings("test").empty());
+    CHECK(!engine.selectRuntimeSetting("test", "filters", {"a", "b"}));
+    a = fullApi;
     CHECK(engine.selectRuntimeSetting("test", "input_types", {"$flypy"}));
     auto initial = engine.begin(7, "editor");
     f.rawInput = "64"; f.preedit = "64";
@@ -2204,7 +2228,19 @@ void testEvoNativeExtensions() {
     const auto picked = engine.action(7, composing.revision, 4, 0, "");
     CHECK(picked.handled && f.freedTabs == 0);
     CHECK(engine.candidateEditAvailable());
+    // A first zero on a current table is a real denial, regardless of how the
+    // library was loaded. Historic tables have no query capability flag.
+    const auto tail = direct_rime::rimeApiExtensionBase() - sizeof(a.data_size);
+    a.data_size = static_cast<int>(tail + 32 * sizeof(void*));
+    CHECK(engine.candidateEditMask(7, picked.revision, 0, false) == 0);
+    a.data_size = static_cast<int>(tail + 31 * sizeof(void*));
+    CHECK(engine.candidateEditMask(7, initial.revision, 0, false) == 0);
+    CHECK(engine.candidateEditMask(7, picked.revision, 1, false) == 0);
+    CHECK(engine.candidateEditMask(7, picked.revision, 4, true) == 0);
+    CHECK(engine.candidateEditMask(7, picked.revision, 0, false) == 0x3c);
+    CHECK(engine.candidateEditMask(7, picked.revision, 0, true) == 0x3c);
     CHECK(engine.candidateEditMask(7, picked.revision, 3, true) == (1 << 2));
+    CHECK(engine.candidateEditMask(7, picked.revision, 0, false) == 0);
     CHECK(engine.candidateEditMask(7, picked.revision, 3, false) == (1 << 5));
     CHECK(engine.candidateEditMask(7, picked.revision, 1, false) == 0);
     CHECK(engine.candidateEditMask(7, initial.revision, 3, true) == 0);

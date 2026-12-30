@@ -360,38 +360,3 @@ internal object RimeInputTypesRepository {
         require(withoutReset(oldGroup) == withoutReset(newGroup)) { "输入类型切换不能修改启用清单或其他配置" }
     }
 }
-
-/** Recognizes the evo engine variants whose scheme declares `input_types`. */
-internal object RimeEvoEngines {
-    private const val EVO_PACKAGE = "org.rime.plugin.sandyyur.librime_evo"
-
-    fun isEvo(state: RimeEngineState): Boolean = when (state.active.kind) {
-        RimeEngineKind.BUILTIN -> false
-        RimeEngineKind.PLUGIN -> {
-            val plugin = state.plugins.firstOrNull { it.packageName == state.active.id }
-            if (plugin == null) {
-                state.active.id == EVO_PACKAGE
-            } else {
-                plugin.packageName == EVO_PACKAGE || looksEvo(
-                    plugin.displayName,
-                    plugin.providerId,
-                    plugin.soname,
-                    plugin.runtimeInfo.librimeVersion,
-                    plugin.staticInfo.sourceName
-                )
-            }
-        }
-        RimeEngineKind.IMPORTED -> {
-            val imported = state.imported.firstOrNull { it.id == state.active.id }
-            imported != null && looksEvo(
-                imported.displayName,
-                imported.storedFileName,
-                imported.runtimeInfo.librimeVersion,
-                imported.staticInfo.sourceName
-            )
-        }
-    }
-
-    private fun looksEvo(vararg values: String?): Boolean =
-        values.any { it?.contains("evo", ignoreCase = true) == true }
-}

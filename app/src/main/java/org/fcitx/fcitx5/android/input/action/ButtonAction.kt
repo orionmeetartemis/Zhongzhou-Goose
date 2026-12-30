@@ -21,6 +21,8 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
 import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
@@ -155,6 +157,7 @@ sealed class ButtonAction {
                 FloatingToggleAction,
                 SplitKeyboardAction,
                 ClipboardAction,
+                EmojiAction,
                 VoiceInputAction,
                 AiAssistantAction,
                 TextProcessingAction,
@@ -204,6 +207,7 @@ sealed class ButtonAction {
                 FloatingToggleAction,
                 SplitKeyboardAction,
                 ClipboardAction,
+                EmojiAction,
                 VoiceInputAction,
                 AiAssistantAction,
                 TextProcessingAction,
@@ -417,6 +421,26 @@ data object ClipboardAction : ButtonAction() {
         onActionComplete: (() -> Unit)?
     ) {
         windowManager.attachWindow(ClipboardWindow())
+    }
+}
+
+data object EmojiAction : ButtonAction() {
+    override val id = "emoji"
+    override val defaultIcon = R.drawable.ic_baseline_tag_faces_24
+    override val defaultLabelRes = R.string.symbol_panel_emoji
+    override val iconSlot = "toolbar.emoji"
+
+    override fun execute(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View?,
+        onActionComplete: (() -> Unit)?
+    ) {
+        (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow)
+            .prepareCompanionKeyboardHeightPercentOverride()
+        windowManager.attachWindow(PickerWindow.Key.Emoji)
     }
 }
 

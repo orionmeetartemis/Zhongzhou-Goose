@@ -292,10 +292,12 @@ internal object ThemeSurfaceImage {
         require(dims != null && dims.first in 1..MAX_DIMENSION && dims.second in 1..MAX_DIMENSION) {
             "Expected a PNG with width and height at most $MAX_DIMENSION pixels"
         }
-        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+        val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inScaled = false
-        }) ?: error("Cannot decode theme PNG")
+        }
+        val bitmap = file.inputStream().use { BitmapFactory.decodeStream(it, null, options) }
+            ?: error("Cannot decode theme PNG")
         bitmap.density = Bitmap.DENSITY_NONE
         val chunk = bitmap.ninePatchChunk
         if (chunk != null) {

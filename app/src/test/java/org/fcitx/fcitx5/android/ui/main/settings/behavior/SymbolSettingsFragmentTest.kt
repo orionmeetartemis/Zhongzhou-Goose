@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
+import android.app.Activity
 import android.content.DialogInterface
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
@@ -13,6 +16,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.allViews
 import androidx.preference.Preference
+import com.google.android.material.button.MaterialButton
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -35,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -137,6 +142,65 @@ class SymbolSettingsFragmentTest {
     }
 
     @Test
+    fun materialDialogExportsBuiltinTemplateAndCurrentSource() {
+        val type = SymbolCatalogType.Emoji
+        val customName = "custom_export_emoji.json"
+        val customContent = "\uFEFF// user source\n" +
+            """{"groups":[{"names":{"zh":"自定义表情"},"symbols":["🙂"]}]}"""
+        val file = requireNotNull(UserConfigFiles.symbolCatalogFile(type.subDir, customName))
+        file.parentFile?.mkdirs()
+        file.writeText(customContent)
+        createdFiles += file
+        AppPrefs.getInstance().symbols.symbolCatalogEmoji.setValue(customName)
+        SymbolCatalogs.invalidate()
+
+        Robolectric.buildActivity(HostActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val fragment = activity.attachFragment()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val pref = requireNotNull(fragment.findPreference<Preference>("symbol_catalog_emoji"))
+            pref.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val buttons = dialog.window!!.decorView.allViews.filterIsInstance<MaterialButton>()
+            val exportTemplate = buttons.single {
+                it.text.toString() == activity.getString(R.string.symbol_catalog_export_template)
+            }
+            val exportCurrent = buttons.single {
+                it.text.toString() == activity.getString(R.string.symbol_catalog_export_current)
+            }
+
+            exportTemplate.performClick()
+            val templateRequest = shadowOf(activity).nextStartedActivityForResult.intent
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, templateRequest.action)
+            assertEquals("application/json", templateRequest.type)
+            assertEquals("emoji.json", templateRequest.getStringExtra(Intent.EXTRA_TITLE))
+            val templateDestination = Uri.parse("content://test/symbol-template.json")
+            val templateOutput = ByteArrayOutputStream()
+            shadowOf(activity.contentResolver).registerOutputStream(templateDestination, templateOutput)
+            shadowOf(activity).receiveResult(
+                templateRequest, Activity.RESULT_OK, Intent().setData(templateDestination)
+            )
+            val expectedTemplate = activity.assets.open(type.assetPath).use { it.readBytes() }
+            waitUntil { templateOutput.toByteArray().contentEquals(expectedTemplate) }
+
+            exportCurrent.performClick()
+            val currentRequest = shadowOf(activity).nextStartedActivityForResult.intent
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, currentRequest.action)
+            assertEquals("application/json", currentRequest.type)
+            assertEquals(customName, currentRequest.getStringExtra(Intent.EXTRA_TITLE))
+            val currentDestination = Uri.parse("content://test/current-symbol-source.json")
+            val currentOutput = ByteArrayOutputStream()
+            shadowOf(activity.contentResolver).registerOutputStream(currentDestination, currentOutput)
+            shadowOf(activity).receiveResult(
+                currentRequest, Activity.RESULT_OK, Intent().setData(currentDestination)
+            )
+            waitUntil { currentOutput.toString("UTF-8") == customContent }
+        }
+    }
+
+    @Test
     fun deleteCustomCatalogRemovesFileAndFallsBackToBuiltinWhenActive() {
         val activeName = "custom_active_symbols.json"
         val otherName = "custom_other_symbols.json"
@@ -224,5 +288,15 @@ class SymbolSettingsFragmentTest {
             Thread.sleep(20)
         }
         throw AssertionError("Timed out waiting for the refreshed catalog dialog")
+    }
+
+    private fun waitUntil(predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (predicate()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("Timed out waiting for symbol catalog export")
     }
 }

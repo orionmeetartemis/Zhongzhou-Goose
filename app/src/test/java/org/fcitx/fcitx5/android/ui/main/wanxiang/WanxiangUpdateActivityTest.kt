@@ -2,7 +2,6 @@
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
 import android.os.Looper
-import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.children
@@ -153,9 +152,9 @@ class WanxiangUpdateActivityTest {
         assertEquals(firstTitle, form.status.heading.text.toString())
         assertTrue(form.status.detail.text.contains("25%"))
         assertTrue(form.status.detail.text.contains("scheme.zip"))
-        assertTrue(form.status.detail.text.contains(Formatter.formatFileSize(activity, 1024)))
-        assertTrue(form.status.detail.text.contains(Formatter.formatFileSize(activity, 4096)))
-        assertTrue(form.status.detail.text.contains(activity.getString(R.string.wanxiang_speed, Formatter.formatFileSize(activity, 128))))
+        assertTrue(form.status.detail.text.contains("1 KiB"))
+        assertTrue(form.status.detail.text.contains("4 KiB"))
+        assertTrue(form.status.detail.text.contains(activity.getString(R.string.wanxiang_speed, "128 B")))
         assertFalse(form.update.isEnabled)
         assertTrue(form.cancel.isEnabled)
 
@@ -174,8 +173,8 @@ class WanxiangUpdateActivityTest {
         assertTrue(form.status.detail.text.contains("dictionary.zip"))
         assertFalse(form.status.detail.text.contains("scheme.zip"))
         assertFalse(form.status.detail.text.contains("100%"))
-        assertTrue(form.status.detail.text.contains(Formatter.formatFileSize(activity, 0)))
-        assertTrue(form.status.detail.text.contains(Formatter.formatFileSize(activity, 8192)))
+        assertTrue(form.status.detail.text.contains("0 B"))
+        assertTrue(form.status.detail.text.contains("8 KiB"))
     }
 
     @Test fun unknownOrInconsistentDownloadLengthsRemainIndeterminateAfterKnownProgress() = withReadyActivity { activity, form ->
@@ -201,7 +200,7 @@ class WanxiangUpdateActivityTest {
         assertEquals(activity.getString(R.string.wanxiang_waiting), form.status.heading.text.toString())
         assertFalse(form.status.detail.text.contains("25%"))
         assertFalse(form.status.detail.text.contains("scheme.zip"))
-        assertFalse(form.status.detail.text.contains(Formatter.formatFileSize(activity, 1024)))
+        assertFalse(form.status.detail.text.contains("1 KiB"))
 
         for ((phase, titleId) in listOf("extract" to R.string.wanxiang_extracting, "install" to R.string.wanxiang_installing)) {
             renderWork(activity, WorkInfo.State.RUNNING, oldProgress)

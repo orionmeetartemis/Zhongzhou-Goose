@@ -22,6 +22,16 @@ class CursorTracker {
         current.update(start, end)
     }
 
+    /**
+     * 用编辑器快照校准位置，同时保留仍需由迟到回调消费的预测。
+     * 快照与最新预测不一致时，说明编辑器忽略了预测，必须丢弃整段失效历史。
+     */
+    fun reconcile(start: Int, end: Int = start) {
+        if (!latest.rangeEquals(start, end)) {
+            resetTo(start, end)
+        }
+    }
+
     fun predict(new: CursorRange) {
         if (!latest.rangeEquals(new)) {
             predictions.add(new)
