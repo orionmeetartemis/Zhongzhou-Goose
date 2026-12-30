@@ -271,6 +271,7 @@ class PreeditLayoutTest {
         theme,
         setupTextView = { setPadding(12, 0, 12, 0) },
         cardTopRadiusProvider = { toolbarRadius },
+        cursorStyleProvider = { PreeditCursorStyle.Underline },
         preeditRadiusProvider = { preeditRadius }
     ).apply { configureDecoration(theme.backgroundColor) }
 

@@ -63,6 +63,7 @@ data class FormattedText(
         remainderColor: Int? = null,
         confirmedBackgroundColor: Int? = null,
         confirmedTextColor: Int? = null,
+        showUnderline: Boolean = true,
     ) = buildSpannedString {
         for (i in strings.indices) {
             val str = strings[i]
@@ -82,7 +83,7 @@ data class FormattedText(
             if (remainderColor != null && fmt.hasFlag(TextFormatFlag.PreeditRemainder)) {
                 setSpan(ForegroundColorSpan(remainderColor), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
             }
-            if (fmt.hasFlag(TextFormatFlag.Underline)) {
+            if (showUnderline && fmt.hasFlag(TextFormatFlag.Underline)) {
                 setSpan(UnderlineSpan(), start, end, SPAN_INCLUSIVE_EXCLUSIVE)
             }
             if (fmt.hasFlag(TextFormatFlag.HighLight)) {

@@ -1,22 +1,26 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.input.preedit
 
+import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.CharacterStyle
+import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.descendants
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.core.StrokeFilterState
 import org.fcitx.fcitx5.android.core.TextFormatFlag
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.input.font.FontProviderApi
 import org.fcitx.fcitx5.android.input.font.FontProviders
@@ -192,6 +196,77 @@ class PreeditStrokeDisplayTest {
         assertCursor(f.up, 5)
         f.ui.update(input.copy(preedit = input.preedit.copy(cursor = 3)))
         f.assertDisplay("🙂:𠀀a ㇖")
+        assertNoCursor(f.up)
+    }
+
+    @Test fun changingStyleRefreshesTheSamePanelAndKeepsColorsAndAuxiliaryFormatting() = fixture { f ->
+        val style = AppPrefs.getInstance().keyboard.preeditCursorStyle
+        val input = panel(
+            preedit = FormattedText(
+                arrayOf("𠀀", "ni", "hao"),
+                intArrayOf(TextFormatFlag.PreeditConfirmed.flag, TextFormatFlag.Underline.flag,
+                    TextFormatFlag.PreeditRemainder.flag),
+                cursor = 4,
+            ),
+            auxUp = plain("拼音:"),
+            auxDown = FormattedText(arrayOf("提示"), intArrayOf(TextFormatFlag.Underline.flag), -1),
+            stroke = StrokeFilterState(sequence = "h", available = true),
+        )
+        for ((choice, marker) in listOf(
+            PreeditCursorStyle.Underline to "|",
+            PreeditCursorStyle.Caret to "‸",
+            PreeditCursorStyle.Hidden to "",
+            PreeditCursorStyle.Underline to "|",
+        )) {
+            style.setValue(choice)
+            f.ui.update(input)
+            f.assertDisplay("拼音:𠀀ni" + marker + "hao ㇐", "提示")
+            val up = f.up.text as Spanned
+            val down = f.down.text as Spanned
+            val underline = choice == PreeditCursorStyle.Underline
+            if (underline) assertCursor(f.up, 7) else assertNoCursor(f.up)
+            assertEquals(underline, up.getSpans(0, up.length, PreeditUnderlineSpan::class.java).isNotEmpty())
+            assertEquals(1, down.getSpans(0, down.length, PreeditUnderlineSpan::class.java).size)
+            // “ni” uses the normal text color. Only the following “hao” is dimmed.
+            assertEquals(0, up.getSpans(5, 7, ForegroundColorSpan::class.java).size)
+            val suffix = 7 + marker.length
+            val remainder = up.getSpans(suffix, suffix + 3, ForegroundColorSpan::class.java).single()
+            val color = f.up.currentTextColor
+            assertEquals(ColorUtils.setAlphaComponent(color, Color.alpha(color) * 7 / 10), remainder.foregroundColor)
+            assertEquals(suffix + 3, up.getSpanEnd(remainder))
+            assertSpanRange(up, up.getSpans(3, 5, ForegroundColorSpan::class.java).single(), 3, 5)
+            assertSpanRange(up, up.getSpans(0, up.length, BackgroundColorSpan::class.java).single(), 3, 5)
+        }
+        val client = input.preedit.toSpannedString(0)
+        assertEquals("𠀀nihao", client.toString())
+        assertSpanRange(client, client.getSpans(0, client.length, UnderlineSpan::class.java).single(), 2, 4)
+    }
+
+    @Test fun caretUsesOnlyValidEncodingPositionsAndRecognizesTheEngineSoftCursor() = fixture { f ->
+        val style = AppPrefs.getInstance().keyboard.preeditCursorStyle
+        val input = panel(auxUp = plain("提示:"), stroke = StrokeFilterState(sequence = "h", available = true))
+        style.setValue(PreeditCursorStyle.Caret)
+        for ((text, cursor, expected) in listOf(
+            Triple("ni", 0, "‸ni"), Triple("ni", 2, "ni‸"), Triple("ni‸", 2, "ni‸"),
+            Triple("ni", -1, "ni"), Triple("ni", 3, "ni"), Triple("", 0, ""),
+            Triple("𠀀ni", 1, "𠀀ni"), Triple("𠀀ni", 2, "𠀀‸ni"),
+        )) {
+            f.ui.update(input.copy(preedit = plain(text, cursor)))
+            f.assertDisplay("提示:" + expected + " ㇐")
+        }
+        val soft = panel(preedit = plain("^a‸b‸", cursor = 2))
+        f.ui.update(soft)
+        f.assertDisplay("^a‸b‸")
+        style.setValue(PreeditCursorStyle.Hidden)
+        f.ui.update(soft)
+        f.assertDisplay("^ab‸")
+        style.setValue(PreeditCursorStyle.Underline)
+        f.ui.update(soft)
+        f.assertDisplay("^a|b‸")
+        assertCursor(f.up, 2)
+        assertEquals("^a‸b‸", soft.preedit.toString())
+        f.ui.update(panel(preedit = plain("ni‸", cursor = 2)))
+        f.assertDisplay("ni")
         assertNoCursor(f.up)
     }
 

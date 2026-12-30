@@ -170,6 +170,7 @@ object SettingsSearchIndex {
         R.string.space_key_label_mode to "space_key_label_mode",
         R.string.space_swipe_move_cursor to "space_swipe_move_cursor",
         R.string.space_swipe_editor_caret to "space_swipe_editor_caret",
+        R.string.preedit_cursor_style to "preedit_cursor_style",
         R.string.use_single_rime_session to "use_single_rime_session",
         R.string.start_in_chinese_mode to "start_in_chinese_mode",
         R.string.allow_ime_in_password_fields to "allow_ime_in_password_fields",
@@ -335,6 +336,11 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.direct_rime_preedit_mode, P_INPUT, listOf("preedit", "候选预览", "编码"),
             route = groupRoute(SettingsGroupSpecs.ID_INPUT), preferenceKey = "PreeditMode"
+        ),
+        SettingsSearchEntry(
+            R.string.preedit_cursor_style, P_INPUT,
+            listOf("预编辑", "编码区", "下划线", "下游标", "隐藏光标", "^", "‸", "preedit", "cursor", "caret"),
+            route = groupRoute(SettingsGroupSpecs.ID_INPUT)
         ),
         SettingsSearchEntry(
             R.string.use_single_rime_session, P_INPUT,

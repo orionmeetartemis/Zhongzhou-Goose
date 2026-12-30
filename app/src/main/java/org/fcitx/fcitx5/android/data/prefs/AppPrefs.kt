@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogType
 import org.fcitx.fcitx5.android.input.picker.SymbolPanelStyle
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
+import org.fcitx.fcitx5.android.input.preedit.PreeditCursorStyle
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.vibrator
@@ -207,6 +208,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val inlineSuggestions = switch(R.string.inline_suggestions, "inline_suggestions", true)
         val toolbarNumRowOnPassword =
             switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
+        val preeditCursorStyle = enumList(
+            R.string.preedit_cursor_style,
+            "preedit_cursor_style",
+            PreeditCursorStyle.Underline
+        )
         // 默认开启：普通输入框跨应用复用同一个 Rime 会话，保留方案和开关状态；
         // 密码等敏感输入仍始终重建隔离会话。
         val useSingleRimeSession = switch(

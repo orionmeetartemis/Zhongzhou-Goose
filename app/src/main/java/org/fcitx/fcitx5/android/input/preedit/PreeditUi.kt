@@ -25,6 +25,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.ThemeSurface
 import org.fcitx.fcitx5.android.data.theme.surfaceDrawable
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.bar.ContinuousCornerGeometry
 import org.fcitx.fcitx5.android.input.bar.PreeditShapeDrawable
@@ -45,6 +46,9 @@ open class PreeditUi(
     private val setupTextView: (TextView.() -> Unit)? = null,
     private val cardTopRadiusProvider: () -> Float = { 0f },
     private val preeditRadiusProvider: () -> Float = { 0f },
+    private val cursorStyleProvider: () -> PreeditCursorStyle = {
+        AppPrefs.getInstance().keyboard.preeditCursorStyle.getValue()
+    },
     private val onStatusHintPresented: (Long, Long) -> Unit = { _, _ -> }
 ) : Ui {
 
@@ -270,21 +274,46 @@ open class PreeditUi(
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    private fun withCursor(preedit: SpannedString, cursor: Int, style: PreeditCursorStyle): SpannedString {
+        if (preedit.isEmpty() || cursor !in 0..preedit.length) return preedit
+        if (cursor in 1 until preedit.length && Character.isSurrogatePair(preedit[cursor - 1], preedit[cursor])) {
+            return preedit
+        }
+        // librime 的 soft_cursor 在插入点放一个 U+2038。只在显示副本中处理该位置的标记。
+        val softCursor = if (preedit.getOrNull(cursor) == '‸') "‸" else ""
+        val afterCursor = cursor + softCursor.length
+        val marker = when (style) {
+            PreeditCursorStyle.Underline -> if (afterCursor < preedit.length) "|" else ""
+            PreeditCursorStyle.Caret -> "‸"
+            PreeditCursorStyle.Hidden -> ""
+        }
+        if (marker == softCursor) return preedit
+        return buildSpannedString {
+            append(preedit)
+            replace(cursor, afterCursor, marker)
+            if (marker == "|") {
+                setSpan(cursorSpan, cursor, cursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
     /**
      * Panel the two text views were last rendered for.
      *
      * [update] is called for candidate-only events too, where the panel is the very object that
      * was rendered a moment ago; rebuilding its spans and re-setting both text views then only
-     * costs a relayout. Cleared whenever the configured font changes, because the rendered spans
-     * were built for the old font.
+     * costs a relayout. The rendered spans also depend on the font and cursor style.
      */
     private var appliedPanel: FcitxEvent.InputPanelEvent.Data? = null
+    private var appliedCursorStyle: PreeditCursorStyle? = null
 
     fun update(inputPanel: FcitxEvent.InputPanelEvent.Data) {
         pendingHintId = inputPanel.statusHintId.takeIf { inputPanel.auxUp.isNotEmpty() } ?: 0
         if (refreshConfiguredFontIfNeeded()) appliedPanel = null
-        if (appliedPanel == inputPanel) return
+        val cursorStyle = cursorStyleProvider()
+        if (appliedPanel == inputPanel && appliedCursorStyle == cursorStyle) return
         appliedPanel = inputPanel
+        appliedCursorStyle = cursorStyle
         val activeBkg = theme.genericActiveBackgroundColor
         val textColor = upView.currentTextColor
         val remainderColor = ColorUtils.setAlphaComponent(textColor, Color.alpha(textColor) * 7 / 10)
@@ -295,21 +324,15 @@ open class PreeditUi(
         val confirmedText = if (Color.alpha(decorationColor) == 255 &&
             ColorUtils.calculateContrast(tintedText, ColorUtils.compositeColors(confirmedBackground, decorationColor)) >= 4.5
         ) tintedText else textColor
-        val preedit = inputPanel.preedit.toSpannedString(activeBkg, remainderColor, confirmedBackground, confirmedText)
-        val upString: SpannedString
-        val upCursor: Int
-        if (inputPanel.auxUp.isEmpty()) {
-            upString = preedit
-            upCursor = inputPanel.preedit.cursor
-        } else {
-            upString = buildSpannedString {
-                append(inputPanel.auxUp.toSpannedString(activeBkg))
-                append(preedit)
-            }
-            upCursor = inputPanel.preedit.cursor.let {
-                if (it < 0) it
-                else inputPanel.auxUp.length + it
-            }
+        val preedit = inputPanel.preedit.toSpannedString(
+            activeBkg, remainderColor, confirmedBackground, confirmedText,
+            showUnderline = cursorStyle == PreeditCursorStyle.Underline
+        )
+        // The UTF-16 cursor belongs to the encoding, before adding hints or stroke glyphs.
+        val marked = withCursor(preedit, inputPanel.preedit.cursor, cursorStyle)
+        val upString = if (inputPanel.auxUp.isEmpty()) marked else buildSpannedString {
+            append(inputPanel.auxUp.toSpannedString(activeBkg))
+            append(marked)
         }
         val showStrokeWarning = inputPanel.stroke.truncated &&
             (inputPanel.stroke.available || inputPanel.stroke.sequence.isNotEmpty())
@@ -336,18 +359,8 @@ open class PreeditUi(
             updateTextView(downView, "", false)
             return
         }
-        val upStringWithCursor = if (upCursor < 0 || upCursor == upString.length) {
-            upString
-        } else buildSpannedString {
+        val upStringWithStrokes = if (strokeGlyphs.isEmpty()) upString else buildSpannedString {
             append(upString)
-            insert(upCursor, "|")
-            setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-        }
-        // Decorate only this UI's text, after the original cursor has been placed.
-        // The suffix is never part of FormattedText/ClientPreedit or engine input.
-        // Appending after cursor rendering also keeps an end cursor out of strokes.
-        val upStringWithStrokes = if (strokeGlyphs.isEmpty()) upStringWithCursor else buildSpannedString {
-            append(upStringWithCursor)
             if (isNotEmpty()) append(' ')
             append(strokeGlyphs)
         }

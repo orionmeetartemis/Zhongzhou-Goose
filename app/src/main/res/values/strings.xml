@@ -485,6 +485,10 @@
     <string name="notification_permission_message">没有发送通知的权限，我们无法在一些耗时操作完成时通知您。</string>
     <string name="notification_permission_title">没有通知权限</string>
     <string name="toolbar_num_row_on_password">输入密码时在工具栏上显示数字行</string>
+    <string name="preedit_cursor_style">编码区光标样式</string>
+    <string name="preedit_cursor_underline">当前段下划线</string>
+    <string name="preedit_cursor_caret">下游标（‸）</string>
+    <string name="preedit_cursor_hidden">隐藏</string>
     <string name="use_single_rime_session">使用单一 Rime 会话</string>
     <string name="use_single_rime_session_summary">跨应用复用会话，保留方案、开关和最近输入上下文；密码等敏感输入仍使用隔离会话。</string>
     <string name="start_in_chinese_mode">每次打开键盘默认中文</string>

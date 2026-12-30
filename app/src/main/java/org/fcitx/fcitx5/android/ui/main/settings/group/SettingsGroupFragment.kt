@@ -20,7 +20,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
-import org.fcitx.fcitx5.android.ui.main.settings.im.addRimeInputSwitches
+import org.fcitx.fcitx5.android.ui.main.settings.im.addRimeInputPreferences
 import org.fcitx.fcitx5.android.ui.main.settings.search.scrollToPendingPreference
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
@@ -71,7 +71,7 @@ class SettingsGroupFragment : PaddingPreferenceFragment() {
                         false
                     }
                 })
-                addRimeInputSwitches()
+                addRimeInputPreferences()
             }
 
             var activeSection: Int? = null
