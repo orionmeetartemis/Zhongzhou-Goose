@@ -21,7 +21,7 @@ runs:
       shell: bash
       run: |
         set -o pipefail
-        ./gradlew :app:testFxDebugUnitTest 2>&1 | tee unit-test-output.log
+        ./gradlew '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8 -XX:+UseParallelGC' :app:testFxDebugUnitTest 2>&1 | tee unit-test-output.log
         python3 tools/check-junit-results.py
     - name: Annotate app test failures
       if: failure()
