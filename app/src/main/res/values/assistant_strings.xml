@@ -20,6 +20,8 @@
         <item>OpenAI Responses</item>
         <item>Anthropic Messages</item>
     </string-array>
+    <string name="assistant_opencode_compat">OpenCode 兼容</string>
+    <string name="assistant_opencode_compat_description">用于要求 OpenCode 请求头和流式响应的 Chat、Responses 端点，普通 API 无需开启。Anthropic 不使用此模式。</string>
     <string name="assistant_endpoint">HTTPS API 基础地址或完整接口地址</string>
     <string name="assistant_model">模型名称</string>
     <string name="assistant_key">新 API 密钥</string>

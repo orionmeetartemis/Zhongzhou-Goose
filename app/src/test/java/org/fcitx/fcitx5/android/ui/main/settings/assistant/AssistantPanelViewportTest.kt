@@ -316,11 +316,17 @@ class AssistantPanelViewportTest {
             field(panel, "model").setText("unsaved-model")
             field(panel, "key").setText("must-not-enter-state")
             val protocol: MaterialSpinner = ReflectionHelpers.getField(panel, "protocol")
-            protocol.setSelection(2)
+            protocol.setSelection(1)
+            idle()
+            val openCode: android.widget.CheckBox = ReflectionHelpers.getField(panel, "openCodeCompat")
+            assertTrue(openCode.isEnabled)
+            openCode.performClick(); idle()
+            assertTrue(openCode.isChecked)
             field(panel, "input").setText("Unsent request draft")
             saved = parcelCopy(panel.saveUiState())
             assertEquals(setOf("request", "endpoint", "model", "protocol", "configurationExpanded",
-                "provider", "creatingProfile", "editingRevision"), saved.keySet())
+                "provider", "creatingProfile", "editingRevision", "openCodeCompat"), saved.keySet())
+            assertTrue(saved.getBoolean("openCodeCompat"))
             assertFalse(saved.keySet().any { saved.get(it).toString().contains("must-not-enter-state") })
         }
         val callsBeforeRecreation = AssistantPanelClientShadow.calls
@@ -332,7 +338,10 @@ class AssistantPanelViewportTest {
             assertEquals("https://draft.example/v1", field(panel, "endpoint").text.toString())
             assertEquals("unsaved-model", field(panel, "model").text.toString())
             val protocol: MaterialSpinner = ReflectionHelpers.getField(panel, "protocol")
-            assertEquals(2, protocol.selectedItemPosition)
+            assertEquals(1, protocol.selectedItemPosition)
+            val openCode: android.widget.CheckBox = ReflectionHelpers.getField(panel, "openCodeCompat") as android.widget.CheckBox
+            assertTrue(openCode.isChecked)
+            assertTrue(openCode.isEnabled)
             val configuration: LinearLayout = ReflectionHelpers.getField(panel, "configuration")
             assertEquals(View.VISIBLE, configuration.visibility)
             assertEquals("", field(panel, "key").text.toString())
@@ -344,6 +353,49 @@ class AssistantPanelViewportTest {
             assertEquals(callsBeforeRecreation, AssistantPanelClientShadow.calls)
             assertEquals(connection, AssistantConfigStore.load())
             assertTrue(AssistantConfigStore.authorized(connection))
+        }
+    }
+
+    @Test fun openCodeCompatSavesWithChatAndResponsesAndDisablesForAnthropic() {
+        page { panel, _ ->
+            layout(panel)
+            button(panel, "configure").performClick()
+            val protocol: MaterialSpinner = ReflectionHelpers.getField(panel, "protocol")
+            val openCode: android.widget.CheckBox = ReflectionHelpers.getField(panel, "openCodeCompat")
+            assertNotNull(openCode.text)
+            assertEquals(panel.context.getString(R.string.assistant_opencode_compat), openCode.text.toString())
+            assertTrue(openCode.isEnabled)
+            assertFalse(openCode.isChecked)
+            openCode.performClick(); idle()
+            assertTrue(openCode.isChecked)
+            protocol.setSelection(2)
+            idle()
+            assertFalse("Anthropic never uses the OpenCode shape", openCode.isEnabled)
+            touch(panel, namedButton(panel, R.string.assistant_save_connection))
+            val anthropic = AssistantConfigStore.load()
+            assertEquals("anthropic", anthropic.protocol)
+            assertFalse(anthropic.openCodeCompat)
+            // Reopening reflects the stored flag per connection; editing to chat can enable it again.
+            button(panel, "configure").performClick()
+            protocol.setSelection(1)
+            idle()
+            assertTrue(openCode.isEnabled)
+            assertFalse(openCode.isChecked)
+            openCode.performClick(); idle()
+            assertEquals("Checkbox reflects the chosen protocol", 1, protocol.selectedItemPosition)
+            assertTrue("Flag is on before saving", openCode.isChecked)
+            layout(panel)
+            assertEquals("Spinner still responses after layout", 1, protocol.selectedItemPosition)
+            val status: TextView = ReflectionHelpers.getField(panel, "status")
+            status.text = ""
+            val saveButton = namedButton(panel, R.string.assistant_save_connection)
+            saveButton.performClick(); idle()
+            val saved = AssistantConfigStore.load()
+            assertEquals("Save status was: " + status.text, "responses", saved.protocol)
+            assertTrue(saved.openCodeCompat)
+            button(panel, "configure").performClick()
+            assertTrue(openCode.isChecked)
+            assertTrue(openCode.isEnabled)
         }
     }
 

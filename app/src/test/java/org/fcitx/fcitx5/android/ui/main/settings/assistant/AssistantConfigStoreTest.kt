@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings.assistant
 
+import kotlinx.serialization.json.*
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSecretCrypto
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSettingsStore
@@ -64,6 +65,52 @@ class AssistantConfigStoreTest {
             .getString(JsVoiceSettingsStore.secretKey(owner, "apiKey"), null)
         assertNotNull(stored)
         assertFalse(stored!!.contains("native-fixture-key"))
+    }
+
+    @Test fun openCodeCompatRoundTripsPerProfileAndOldProfilesDefaultOff() {
+        val plain = AssistantConnection("https://model.example/v1", "fixture-model", "chat")
+        assertFalse(plain.openCodeCompat)
+        assertTrue(AssistantConfigStore.save(plain, "fixture-key"))
+        val first = AssistantConfigStore.load()
+        assertFalse(first.openCodeCompat)
+        assertTrue(AssistantConfigStore.save(first.copy(openCodeCompat = true), null, provider = "Relay"))
+        val enabled = AssistantConfigStore.load()
+        assertTrue(enabled.openCodeCompat)
+        assertTrue(AssistantConfigStore.profiles().first().openCodeCompat)
+        AssistantConfigStore.approve(enabled)
+        assertTrue(AssistantConfigStore.authorized(enabled))
+        assertFalse(AssistantConfigStore.authorized(first))
+        // Anthropic never keeps the flag; chat and responses preserve it across selection.
+        assertTrue(AssistantConfigStore.save(enabled.copy(protocol = "anthropic", openCodeCompat = true), null))
+        assertFalse(AssistantConfigStore.load().openCodeCompat)
+        assertTrue(AssistantConfigStore.save(AssistantConnection("https://model.example/v1", "fixture-model", "responses", openCodeCompat = true), "second", provider = "Responses", create = true))
+        val responses = AssistantConfigStore.load()
+        assertTrue(responses.openCodeCompat)
+        val selectedId = AssistantConfigStore.profiles().first().id
+        val anthropicId = AssistantConfigStore.profiles().last().id
+        AssistantConfigStore.select(anthropicId)
+        assertFalse(AssistantConfigStore.load().openCodeCompat)
+        AssistantConfigStore.select(selectedId)
+        val restored = AssistantConfigStore.load()
+        assertEquals(responses.copy(revision = restored.revision), restored)
+        assertTrue(restored.openCodeCompat)
+        // A legacy profiles entry without the field decodes as disabled rather than dropping the connection.
+        JsVoiceSettingsStore.setValue(owner, "profiles", "[{\"id\":\"default\",\"provider\":\"Old\",\"endpoint\":\"https://model.example/v1\",\"model\":\"fixture-model\",\"protocol\":\"chat\"}]")
+        val legacy = AssistantConfigStore.profiles().single()
+        assertFalse(legacy.openCodeCompat)
+        assertFalse(AssistantConfigStore.load().openCodeCompat)
+        assertTrue(AssistantConfigStore.save(AssistantConnection("https://model.example/v1", "fixture-model", "responses", openCodeCompat = true), "third", provider = "Legacy", create = true))
+        val upgraded = AssistantConfigStore.load()
+        val storedJson = Json.parseToJsonElement(JsVoiceSettingsStore.value(owner, "profiles")!!).jsonArray
+        assertTrue(storedJson.any { it.jsonObject.getValue("openCodeCompat").jsonPrimitive.boolean })
+        val upgradedId = AssistantConfigStore.profiles().first().id
+        AssistantConfigStore.select(AssistantConfigStore.profiles().last().id)
+        assertFalse(AssistantConfigStore.load().openCodeCompat)
+        AssistantConfigStore.select(upgradedId)
+        val reloaded = AssistantConfigStore.load()
+        assertEquals(upgraded.copy(revision = reloaded.revision), reloaded)
+        assertTrue(reloaded.openCodeCompat)
+        assertEquals("third", AssistantConfigStore.secret(reloaded))
     }
 
     @Test fun savingANewModelChangesRevisionAndRequiresNewHostApprovalWhileKeepingTheKey() {

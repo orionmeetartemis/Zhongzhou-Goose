@@ -72,6 +72,90 @@ class AssistantClientTest {
         } finally { server.shutdown() }
     }
 
+    @Test fun openCodeCompatibilitySendsReferenceHeadersAndReusesOneSessionId() = runBlocking {
+        val (server, transport) = server()
+        try {
+            val client = AssistantClient(transport, { "fixture-secret" }, { true })
+            val sessions = mutableListOf<String>()
+            val requestIds = mutableListOf<String>()
+            for (protocol in AssistantProtocol.protocols) {
+                server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    sse(protocol, "{\"message\":\"hello\",\"operations\":[]}")))
+                val response = withTimeout(10_000) { client.complete(
+                    AssistantConnection(server.url("/v1").toString(), "fixture-model", protocol, openCodeCompat = true), "contract",
+                    listOf(AssistantMessage("user", "request"))) { }
+                }
+                assertEquals("hello", response.getValue("message").jsonPrimitive.content)
+                val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+                if (protocol == "anthropic") {
+                    assertNull(request.getHeader("x-opencode-client"))
+                    assertNull(request.getHeader("x-opencode-session"))
+                    assertEquals("text/event-stream", request.getHeader("Accept"))
+                } else {
+                    assertEquals("opencode/2.3.2", request.getHeader("User-Agent"))
+                    assertEquals("cli", request.getHeader("x-opencode-client"))
+                    val session = request.getHeader("x-opencode-session")!!
+                    val requestId = request.getHeader("x-opencode-request")!!
+                    assertTrue(Regex("^ses_[0-9a-f]{12}[0-9a-f]{14}$").matches(session))
+                    assertTrue(Regex("^msg_[0-9a-f]{12}[0-9a-f]{14}$").matches(requestId))
+                    sessions += session; requestIds += requestId
+                    assertEquals("application/json, text/event-stream", request.getHeader("Accept"))
+                    assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+                }
+            }
+            // The session stays stable across chat and responses, while every request gets its own message id.
+            assertEquals(2, sessions.size)
+            assertEquals(setOf(sessions.first()), sessions.toSet())
+            assertEquals(2, requestIds.size)
+            assertEquals(2, requestIds.toSet().size)
+        } finally { server.shutdown() }
+    }
+
+    @Test fun openCodeResponsesCannotReuseTextAfterAToolCallAndMetadataOnlyCompletion() = runBlocking {
+        val (server, transport) = server()
+        try {
+            val text = buildJsonObject {
+                put("type", "response.output_text.done")
+                put("text", """{"message":"review","read":[{"type":"context"}]}""")
+            }
+            val stream = """
+                data: $text
+
+                data: {"type":"response.output_item.added","item":{"type":"function_call","name":"read"}}
+
+                data: {"type":"response.completed","response":{"status":"completed"}}
+            """.trimIndent()
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(stream))
+            val client = AssistantClient(transport, { "fixture-secret" }, { true })
+            val connection = AssistantConnection(server.url("/v1").toString(), "model", "responses", openCodeCompat = true)
+            val error = runCatching {
+                withTimeout(5_000) { client.complete(connection, "contract", listOf(AssistantMessage("user", "request"))) {} }
+            }.exceptionOrNull()
+            assertTrue(error is AssistantFailure)
+            assertEquals("response_incomplete", (error as AssistantFailure).reason)
+            assertNull(error.displayText)
+        } finally { server.shutdown() }
+    }
+
+    @Test fun openCodeCompatibilityOffKeepsPlainRequestHeaders() = runBlocking {
+        val (server, transport) = server()
+        try {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sse("chat", "{\"message\":\"hello\",\"operations\":[]}")))
+            withTimeout(10_000) { AssistantClient(transport, { "fixture-secret" }, { true }).complete(
+                AssistantConnection(server.url("/v1").toString(), "fixture-model", "chat"), "contract",
+                listOf(AssistantMessage("user", "request"))) { }
+            }
+            val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("text/event-stream", request.getHeader("Accept"))
+            assertNull(request.getHeader("x-opencode-client"))
+            assertNull(request.getHeader("x-opencode-session"))
+            assertNull(request.getHeader("x-opencode-request"))
+            val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+            assertNull(body["tools"])
+        } finally { server.shutdown() }
+    }
+
     @Test fun cancellationClosesTheRequestAndSuppressesDelayedReply() = runBlocking {
         val (server, transport) = server()
         try {

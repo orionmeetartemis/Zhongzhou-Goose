@@ -242,6 +242,7 @@ internal class AssistantPendingStore(context: Context, kind: String) {
         put("connection", buildJsonObject {
             put("endpoint", record.connection.endpoint); put("model", record.connection.model)
             put("protocol", record.connection.protocol); put("revision", record.connection.revision)
+            if (record.connection.openCodeCompat) put("openCodeCompat", true)
         })
         put("response", record.response); put("readBatches", JsonArray(record.readBatches))
         put("summary", record.summary); put("diff", record.diff)
@@ -252,7 +253,17 @@ internal class AssistantPendingStore(context: Context, kind: String) {
             "Unknown assistant pending record field"
         }
         val connection = value.getValue("connection").jsonObject
-        require(connection.keys == setOf("endpoint", "model", "protocol", "revision")) { "Unknown assistant pending connection field" }
+        val baseConnectionKeys = setOf("endpoint", "model", "protocol", "revision")
+        require(connection.keys == baseConnectionKeys || connection.keys == baseConnectionKeys + "openCodeCompat") {
+            "Unknown assistant pending connection field"
+        }
+        val rawOpenCodeCompat = connection["openCodeCompat"]
+        val openCodeCompat = if (rawOpenCodeCompat == null) false else {
+            require(rawOpenCodeCompat is JsonPrimitive && !rawOpenCodeCompat.isString && rawOpenCodeCompat.booleanOrNull != null) {
+                "Invalid assistant pending connection field"
+            }
+            rawOpenCodeCompat.boolean
+        }
         return validated(AssistantPendingRecord(
             target = string(value, "target", MAX_TARGET),
             fingerprint = string(value, "fingerprint", MAX_FINGERPRINT),
@@ -261,6 +272,7 @@ internal class AssistantPendingStore(context: Context, kind: String) {
                 model = string(connection, "model", 256),
                 protocol = string(connection, "protocol", 32),
                 revision = string(connection, "revision", 128),
+                openCodeCompat = openCodeCompat,
             ),
             response = value.getValue("response").jsonObject,
             readBatches = value.getValue("readBatches").jsonArray.map { it.jsonArray },

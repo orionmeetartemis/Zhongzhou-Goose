@@ -14,6 +14,7 @@ internal data class AssistantConnection(
     val model: String,
     val protocol: String = "chat",
     val revision: String = "",
+    val openCodeCompat: Boolean = false,
 )
 
 @Serializable
@@ -23,9 +24,11 @@ internal data class AssistantProfile(
     val endpoint: String,
     val model: String,
     val protocol: String,
+    val openCodeCompat: Boolean = false,
 ) {
     val secretField get() = if (id == "default") "apiKey" else "apiKey.$id"
-    fun connection(revision: String) = AssistantConnection(endpoint, model, protocol, revision)
+    fun connection(revision: String) = AssistantConnection(endpoint, model, protocol, revision,
+        openCodeCompat && AssistantProtocol.supportsOpenCode(protocol))
 }
 
 internal object AssistantConfigStore {
@@ -85,7 +88,8 @@ internal object AssistantConfigStore {
         val id = previous?.id ?: if (existing.isEmpty() && JsVoiceSettingsStore.value(OWNER, PROFILES) == null)
             "default" else UUID.randomUUID().toString()
         val profile = AssistantProfile(id, provider?.trim() ?: previous?.provider.orEmpty(),
-            connection.endpoint.trim(), connection.model.trim(), connection.protocol)
+            connection.endpoint.trim(), connection.model.trim(), connection.protocol,
+            AssistantProtocol.openCodeEnabled(connection))
         // Revoke before encryption, including when the keystore ultimately rejects this write.
         val newKey = replacement?.takeIf { it.isNotBlank() }
         if (previous != null && newKey == null &&

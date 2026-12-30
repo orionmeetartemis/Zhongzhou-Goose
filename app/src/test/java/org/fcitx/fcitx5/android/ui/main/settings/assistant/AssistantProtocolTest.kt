@@ -49,6 +49,51 @@ class AssistantProtocolTest {
         }
     }
 
+    @Test fun openCodeCompatibilityAddsToolsOnlyForChatAndResponses() {
+        val messages = listOf(AssistantMessage("user", "request"))
+        for (protocol in AssistantProtocol.protocols) {
+            val plain = AssistantProtocol.request(AssistantConnection("https://model.example/v1", "chosen", protocol), "contract", messages)
+            assertNull("$protocol must not send tools unless enabled", plain["tools"])
+            val enabled = AssistantProtocol.request(AssistantConnection("https://model.example/v1", "chosen", protocol, openCodeCompat = true), "contract", messages)
+            assertTrue(enabled.getValue("stream").jsonPrimitive.boolean)
+            if (protocol == "anthropic") {
+                assertNull("anthropic never uses the OpenCode shape", enabled["tools"])
+                continue
+            }
+            assertEquals(AssistantProtocol.MAX_OUTPUT_TOKENS, enabled.getValue(if (protocol == "chat") "max_tokens" else "max_output_tokens").jsonPrimitive.int)
+            val tools = enabled.getValue("tools").jsonArray
+            assertEquals(listOf("bash", "read"), tools.map {
+                val tool = it.jsonObject
+                if (protocol == "responses") tool.getValue("name").jsonPrimitive.content
+                else tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
+            })
+            tools.forEach {
+                val tool = it.jsonObject
+                val descriptor = if (protocol == "responses") tool else tool.getValue("function").jsonObject
+                assertEquals("function", tool.getValue("type").jsonPrimitive.content)
+                if (protocol == "responses") assertFalse("responses flattens the function", tool.containsKey("function"))
+                assertTrue(descriptor.getValue("description").jsonPrimitive.content.isNotBlank())
+                val parameters = descriptor.getValue("parameters").jsonObject
+                assertEquals("object", parameters.getValue("type").jsonPrimitive.content)
+                assertTrue(parameters.getValue("properties").jsonObject.isEmpty())
+            }
+        }
+    }
+
+    @Test fun openCodeIdsMatchTheReferenceBitLayout() {
+        val session = AssistantProtocol.openCodeId("ses", descending = true, now = 0x1234567890L, randomHex = "abcdef01234567")
+        val message = AssistantProtocol.openCodeId("msg", descending = false, now = 0x1234567890L, randomHex = "ABCDEF0123456789")
+        val value = (0x1234567890L shl 12) + 1
+        assertEquals("ses_" + (value.inv() and 0xFFFFFFFFFFFFL).toString(16).padStart(12, '0') + "abcdef01234567", session)
+        assertEquals("msg_" + (value and 0xFFFFFFFFFFFFL).toString(16).padStart(12, '0') + "abcdef01234567", message)
+        assertEquals(30, session.length)
+        assertEquals(30, message.length)
+        val generated = AssistantProtocol.openCodeId("msg", descending = false)
+        assertTrue(Regex("^msg_[0-9a-f]{12}[0-9a-f]{14}$").matches(generated))
+        assertFalse(AssistantProtocol.openCodeEnabled(AssistantConnection("https://model.example/v1", "m", "anthropic", openCodeCompat = true)))
+        assertTrue(AssistantProtocol.openCodeEnabled(AssistantConnection("https://model.example/v1", "m", "chat", openCodeCompat = true)))
+    }
+
     @Test fun unstructuredMixedOrOversizedRepliesCannotProduceAProposal() {
         val valid = "{\"message\":\"review\",\"operations\":[]}"
         assertEquals("review", AssistantProtocol.reply(valid).getValue("message").jsonPrimitive.content)
@@ -128,10 +173,13 @@ class AssistantProtocolTest {
 
     @Test fun donePartsRequireCompletionAndAreOrderedDeduplicatedAndBounded() {
         val decoder = AssistantStreamDecoder("responses")
+        decoder.accept("response.output_item.added", """{"item":{"type":"reasoning"}}""")
+        decoder.accept("response.output_item.added", """{"item":{"type":"message"}}""")
         decoder.accept("response.output_text.delta", """{"delta":"stale"}""")
         decoder.accept("response.output_text.done", """{"output_index":1,"content_index":1,"text":"B"}""")
         decoder.accept("response.output_text.done", """{"output_index":1,"content_index":0,"text":"A"}""")
         decoder.accept("response.output_text.done", """{"output_index":1,"content_index":1,"text":"C"}""")
+        decoder.accept("response.output_item.done", """{"item":{"type":"message","status":"completed"}}""")
         assertEquals("response_incomplete", failure { decoder.finish() }.reason)
         decoder.accept("response.completed", """{"response":{"status":"completed"}}""")
         assertEquals("AC", decoder.finish())
@@ -139,6 +187,26 @@ class AssistantProtocolTest {
         assertEquals("response_limit", failure {
             AssistantStreamDecoder("responses").accept("response.output_text.done", oversized.toString())
         }.reason)
+    }
+
+    @Test fun responsesRejectToolEventsAsSoonAsTheyArrive() {
+        val read = """{"message":"review","read":[{"type":"context"}]}"""
+        val done = buildJsonObject { put("text", read) }.toString()
+        for ((event, data) in listOf(
+            "response.output_item.added" to """{"item":{"type":"function_call","name":"read"}}""",
+            "message" to """{"type":"response.output_item.done","item":{"type":"custom_tool_call"}}""",
+            "response.function_call_arguments.delta" to """{"delta":"{"}""",
+            "message" to """{"type":"response.function_call_arguments.done","arguments":"{}"}""",
+            "response.custom_tool_call_input.delta" to """{"delta":"a"}""",
+            "message" to """{"type":"response.custom_tool_call_input.done","input":"abc"}""",
+        )) {
+            val decoder = AssistantStreamDecoder("responses")
+            decoder.accept("response.output_text.done", done)
+            val error = failure { decoder.accept(event, data) }
+            assertEquals("$event $data", "response_incomplete", error.reason)
+            assertFalse(decoder.completed)
+            assertNull(error.displayText)
+        }
     }
 
     @Test fun doneTextCannotOverrideAuthoritativeTextOrAnUnfinishedOutputItem() {

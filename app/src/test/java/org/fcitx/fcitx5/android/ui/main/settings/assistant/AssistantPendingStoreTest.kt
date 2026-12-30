@@ -74,6 +74,31 @@ class AssistantPendingStoreTest {
         assertEquals(setOf("type", "name"), pending.getValue("readBatches").jsonArray.single().jsonArray.single().jsonObject.keys)
     }
 
+    @Test fun openCodeCompatIsPersistedOnlyWhenEnabledAndOldRecordsDecodeAsDisabled() = runBlocking {
+        val old = record("legacy")
+        val token = store().begin()
+        assertTrue(store().save(token, old))
+        val legacyConnection = Json.parseToJsonElement(file().readText()).jsonObject.getValue("pending").jsonObject.getValue("connection").jsonObject
+        assertEquals(setOf("endpoint", "model", "protocol", "revision"), legacyConnection.keys)
+        assertEquals(old, store().read()!!.record)
+        assertFalse(store().read()!!.record.connection.openCodeCompat)
+        val enabled = record("enabled").copy(connection = record().connection.copy(openCodeCompat = true))
+        assertTrue(store().save(token, enabled))
+        val storedConnection = Json.parseToJsonElement(file().readText()).jsonObject.getValue("pending").jsonObject.getValue("connection").jsonObject
+        assertTrue(storedConnection.getValue("openCodeCompat").jsonPrimitive.boolean)
+        assertEquals(enabled, store().read()!!.record)
+        assertTrue(store().read()!!.record.connection.openCodeCompat)
+        // Non-boolean or unknown connection fields stay rejected.
+        val envelope = Json.parseToJsonElement(file().readText()).jsonObject
+        for (bad in listOf(JsonPrimitive("true"), JsonPrimitive(1), JsonNull)) {
+            val connection = JsonObject(storedConnection + ("openCodeCompat" to bad))
+            val pending = envelope.getValue("pending").jsonObject
+            val tampered = JsonObject(envelope + ("pending" to JsonObject(pending + ("connection" to connection))))
+            file().writeText(tampered.toString())
+            assertTrue("Non-boolean openCodeCompat must be rejected", runCatching { store().read() }.isFailure)
+        }
+    }
+
     @Test
     @Config(sdk = [30])
     fun minSdkCredentialProtectedPendingCanBeSavedRestoredAndConsumed() = runBlocking {

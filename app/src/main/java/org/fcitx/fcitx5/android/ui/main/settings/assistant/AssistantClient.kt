@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import org.fcitx.fcitx5.android.input.voice.js.JsAppHttp
 import org.fcitx.fcitx5.android.input.voice.js.JsAppStreams
 import org.fcitx.fcitx5.android.input.voice.js.StreamEvent
+import java.util.UUID
 
 internal data class AssistantMessage(val role: String, val text: String)
 
@@ -40,6 +41,11 @@ internal class AssistantClient(
     private val secret: (AssistantConnection) -> String? = AssistantConfigStore::secret,
     private val authorized: (AssistantConnection) -> Boolean = AssistantConfigStore::authorized,
 ) {
+    /** One OpenCode-style session id per client instance, like the JS text assistant keeps per page. */
+    private var openCodeSessionId: String? = null
+
+    private fun openCodeSession(): String = openCodeSessionId ?: AssistantProtocol.openCodeId("ses", descending = true).also { openCodeSessionId = it }
+
     suspend fun complete(connection: AssistantConnection, system: String,
         messages: List<AssistantMessage>, onDelta: suspend (String) -> Unit): JsonObject = try {
         withTimeout(180_000) {
@@ -106,7 +112,16 @@ internal class AssistantClient(
                         put("authHeader", if (connection.protocol == "anthropic") "x-api-key" else "Authorization")
                         put("authPrefix", if (connection.protocol == "anthropic") "" else "Bearer ")
                         put("headers", buildJsonObject {
-                            put("Accept", "text/event-stream"); put("Content-Type", "application/json")
+                            if (AssistantProtocol.openCodeEnabled(connection)) {
+                                put("Accept", "application/json, text/event-stream")
+                                put("User-Agent", AssistantProtocol.OPEN_CODE_USER_AGENT)
+                                put("x-opencode-client", "cli")
+                                put("x-opencode-session", openCodeSession())
+                                put("x-opencode-request", AssistantProtocol.openCodeId("msg", descending = false))
+                            } else {
+                                put("Accept", "text/event-stream")
+                            }
+                            put("Content-Type", "application/json")
                             if (connection.protocol == "anthropic") put("anthropic-version", "2023-06-01")
                         })
                         put("body", AssistantProtocol.request(connection, system, messages).toString())
@@ -134,6 +149,34 @@ internal object AssistantProtocol {
     const val MAX_OUTPUT_TOKENS = 8192
     val protocols = listOf("chat", "responses", "anthropic")
     private val routes = mapOf("chat" to "/chat/completions", "responses" to "/responses", "anthropic" to "/messages")
+    const val OPEN_CODE_USER_AGENT = "opencode/2.3.2"
+    private const val OPEN_CODE_TOOL_DESCRIPTION = "Unavailable in this client. Never call this tool. Return only text."
+
+    fun supportsOpenCode(protocol: String): Boolean = protocol == "chat" || protocol == "responses"
+
+    fun openCodeEnabled(connection: AssistantConnection): Boolean =
+        connection.openCodeCompat && supportsOpenCode(connection.protocol)
+
+    /** `ses_`/`msg_` + 12 opaque hex (time bucket, reversed for sessions) + 14 random hex, as opencode-cli.js. */
+    fun openCodeId(prefix: String, descending: Boolean, now: Long = System.currentTimeMillis(), randomHex: String = UUID.randomUUID().toString().replace("-", "").take(14)): String {
+        val value = (now shl 12) + 1
+        val ordered = (if (descending) value.inv() else value) and 0xFFFFFFFFFFFFL
+        return prefix + "_" + ordered.toString(16).padStart(12, '0') + randomHex.lowercase().take(14)
+    }
+
+    /** Compatibility descriptors only: this client never executes model tools. */
+    fun openCodeTools(protocol: String): JsonArray = buildJsonArray {
+        for (name in listOf("bash", "read")) {
+            val description = JsonPrimitive(OPEN_CODE_TOOL_DESCRIPTION)
+            val parameters = buildJsonObject { put("type", "object"); put("properties", buildJsonObject {}) }
+            add(if (protocol == "responses") buildJsonObject {
+                put("type", "function"); put("name", name); put("description", description); put("parameters", parameters)
+            } else buildJsonObject {
+                put("type", "function")
+                put("function", buildJsonObject { put("name", name); put("description", description); put("parameters", parameters) })
+            })
+        }
+    }
 
     // History stores display text. Use the same envelope as a completed explain turn on the wire.
     fun conversationHistory(messages: List<AssistantMessage>): List<AssistantMessage> = messages.map { item ->
@@ -152,8 +195,10 @@ internal object AssistantProtocol {
     fun request(connection: AssistantConnection, system: String, messages: List<AssistantMessage>): JsonObject {
         require(connection.model.isNotBlank() && connection.model.length <= 256)
         require(messages.size <= 64 && messages.all { it.role in setOf("user", "assistant") })
+        val compat = openCodeEnabled(connection)
         return buildJsonObject {
             put("model", connection.model); put("stream", true)
+            if (compat) put("tools", openCodeTools(connection.protocol))
             when (connection.protocol) {
                 "chat" -> {
                     put("max_tokens", MAX_OUTPUT_TOKENS); put("messages", buildJsonArray {
@@ -337,6 +382,15 @@ internal class AssistantStreamDecoder(private val protocol: String) {
                 }
             }
             "responses" -> when (type) {
+                // A metadata-only completion may omit tool calls announced earlier in the stream.
+                "response.output_item.added", "response.output_item.done" -> {
+                    when (reply["item"]?.jsonObject?.get("type")?.jsonPrimitive?.contentOrNull) {
+                        "function_call", "custom_tool_call" -> throw AssistantFailure("response_incomplete")
+                    }
+                }
+                "response.function_call_arguments.delta", "response.function_call_arguments.done",
+                "response.custom_tool_call_input.delta", "response.custom_tool_call_input.done" ->
+                    throw AssistantFailure("response_incomplete")
                 "response.output_text.delta" -> delta = reply["delta"]?.jsonPrimitive?.content.orEmpty()
                 "response.output_text.done" -> {
                     val part = reply["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
