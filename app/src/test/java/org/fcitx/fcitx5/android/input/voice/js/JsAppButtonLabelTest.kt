@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.dokar.quickjs.binding.function
 import com.google.android.material.button.MaterialButton
@@ -90,6 +91,50 @@ class JsAppButtonLabelTest {
                 assertTrue(buttons.all { it.lineCount == 1 && it.layout.getEllipsisCount(0) == 0 })
                 assertFalse("Last row clipped for $style", scroll.canScrollVertically(1))
                 assertTrue(scroll.getChildAt(0).height <= scroll.height)
+            }
+        }
+    }
+
+    @Test fun foxyDialogWithTrailingPlainButtonRowPinsActionsInsideCompactHeight() {
+        val tools = JsAppPanelTools("LLM 助手", listOf(JsAppPanelEntry(
+            JsAppButtonBinding.Target("js:llm-assistant", "llm_assistant"), "LLM 助手")), { _ -> })
+        val spec = Json.parseToJsonElement("""
+            {"maxWidth":320,"maxHeight":208,"layout":{"type":"column","gap":6,"children":[
+              {"type":"text","text":"LLM 助手","size":13,"bold":true},
+              {"type":"row","gap":6,"children":[
+                {"type":"select","id":"purpose","label":"用途","options":[{"value":"short","label":"简答"}],"value":"short","weight":1,"height":36},
+                {"type":"select","id":"provider","label":"服务商","options":[{"value":"deepseek","label":"DeepSeek"}],"value":"deepseek","weight":1,"height":36}
+              ]},
+              {"type":"input","id":"input","label":"文本","labelPlacement":"top","multiline":true,"value":"","height":72},
+              {"type":"row","gap":6,"align":"end","children":[
+                {"type":"button","id":"clear","label":"清空"},
+                {"type":"button","id":"close","label":"关闭"},
+                {"type":"button","id":"confirm","label":"确认"},
+                {"type":"button","id":"send","label":"发送","style":"filled"}
+              ]}
+            ]}}
+        """.trimIndent()).jsonObject
+        withDialog(spec, widthDp = 320, tools = tools) { _, root, _ ->
+            val scroll = descendants(root).filterIsInstance<BoundedScrollView>().single()
+            val rows = descendants(root).filterIsInstance<LinearLayout>().filter {
+                it.orientation == LinearLayout.HORIZONTAL && it.childCount == 4 &&
+                    (0 until it.childCount).all { index -> it.getChildAt(index) is MaterialButton }
+            }
+            assertEquals("The trailing Foxy button row must become the pinned action row", 1, rows.size)
+            val row = rows.single()
+            var parent: android.view.ViewParent? = row.parent
+            while (parent != null) {
+                assertNotSame("Pinned actions must not live inside the scrolling viewport", scroll, parent)
+                parent = parent.parent
+            }
+            val buttons = (0 until row.childCount).map { row.getChildAt(it) as MaterialButton }
+            assertEquals(listOf("清空", "关闭", "确认", "发送"), buttons.map { it.text.toString() })
+            assertTrue("Buttons must stay inside the dialog card", row.bottom <= root.height)
+            buttons.forEach { button ->
+                assertTrue("Button top must be inside the card", button.top >= 0)
+                assertTrue("Button bottom must be inside the card", button.bottom <= root.height)
+                assertTrue("Buttons keep the host 48dp touch height", button.height >= (48 * root.resources.displayMetrics.density).toInt())
+                assertEquals(0, button.visibility)
             }
         }
     }

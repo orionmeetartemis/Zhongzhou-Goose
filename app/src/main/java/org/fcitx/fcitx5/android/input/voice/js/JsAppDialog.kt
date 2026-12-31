@@ -644,6 +644,7 @@ internal class JsAppDialog(
         }
         layoutColumn?.let { column ->
             actionsView = column.getChildAt(column.childCount - 1) as? JsAppActionRow
+                ?: trailingButtonRow(column)
             headerView?.let {
                 if (it.parent === column) column.removeView(it)
                 header.addView(it, FrameLayout.LayoutParams(-1, -2))
@@ -678,6 +679,16 @@ internal class JsAppDialog(
         maxHeightDp = (spec["maxHeight"] as? JsonPrimitive)?.intOrNull?.coerceIn(96, 600) ?: 360
         applyBounds()
         setBusy(busy)
+    }
+
+    /** Foxy dialogs may put the trailing unweighted button row in a plain row; pin it like [JsAppActionRow] so compact maxHeight layouts never clip their actions. */
+    private fun trailingButtonRow(column: LinearLayout): View? {
+        val row = column.getChildAt(column.childCount - 1) as? LinearLayout ?: return null
+        if (row === headerView || row is JsAppHeaderRow || row.orientation != LinearLayout.HORIZONTAL || row.childCount == 0) return null
+        val buttons = (0 until row.childCount).map { row.getChildAt(it) }
+        if (!buttons.all { it is MaterialButton }) return null
+        if (buttons.any { (it.layoutParams as? LinearLayout.LayoutParams)?.weight?.let { weight -> weight > 0f } == true }) return null
+        return row
     }
 
     private fun removeDuplicateScriptTitle(column: LinearLayout) {
