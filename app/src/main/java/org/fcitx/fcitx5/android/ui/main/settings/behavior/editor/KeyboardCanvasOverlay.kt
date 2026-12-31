@@ -21,7 +21,14 @@ import splitties.dimensions.dp
 import org.fcitx.fcitx5.android.utils.settingsColor
 import kotlin.math.abs
 
-internal data class EditorKeyBounds(val position: EditorKeyPosition, val rect: RectF, val label: String, val splitAfter: Boolean)
+internal data class EditorKeyBounds(
+    val position: EditorKeyPosition,
+    val rect: RectF,
+    val label: String,
+    val splitAfter: Boolean,
+    /** Auxiliary-bar surfaces are selectable but are not reorderable canvas keys. */
+    val movable: Boolean = true
+)
 
 /** Captures editor gestures above the real preview; never sends input actions to the IME. */
 internal class KeyboardCanvasOverlay(context: Context) : View(context) {
@@ -57,12 +64,19 @@ internal class KeyboardCanvasOverlay(context: Context) : View(context) {
             val key = hit(e.x, e.y) ?: return
             if (!onSelect(key.position)) return
             selected = key.position
+            if (!key.movable) {
+                onShowInspector()
+                return
+            }
             dragging = key.position
             parent.requestDisallowInterceptTouchEvent(true)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             updateDrop(e.x, e.y)
         }
-    })
+    }).apply {
+        // Adjacent keys can fall inside the double-tap radius. Each tap selects its own key.
+        setOnDoubleTapListener(null)
+    }
 
     private val accessibility = object : ExploreByTouchHelper(this) {
         override fun getVirtualViewAt(x: Float, y: Float): Int =
@@ -73,7 +87,12 @@ internal class KeyboardCanvasOverlay(context: Context) : View(context) {
         override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
             val key = boundsProvider().getOrNull(id)
             node.contentDescription = key?.let {
-                "${it.label}, ${context.getString(R.string.layout_editor_key_title, it.position.row + 1, it.position.key + 1)}"
+                val location = when (it.position.row) {
+                    AUX_BAR_SYMBOLS_ROW -> context.getString(R.string.text_keyboard_layout_aux_bar_t9_symbols_title)
+                    AUX_BAR_KEY_ROW -> context.getString(R.string.layout_editor_aux_bar_key_title, it.position.key + 1)
+                    else -> context.getString(R.string.layout_editor_key_title, it.position.row + 1, it.position.key + 1)
+                }
+                if (it.label.isBlank()) location else it.label + ", " + location
             } ?: context.getString(R.string.layout_editor_select_key)
             val rect = Rect()
             key?.rect?.roundOut(rect)
@@ -148,7 +167,14 @@ internal class KeyboardCanvasOverlay(context: Context) : View(context) {
     private fun updateDrop(x: Float, y: Float) {
         touchX = x
         touchY = y
-        val bounds = boundsProvider()
+        val allBounds = boundsProvider()
+        val bounds = allBounds.filter { it.movable }
+        if (bounds.isEmpty() || allBounds.any { !it.movable && it.rect.contains(x, y) }) {
+            destination = null
+            insertion = null
+            invalidate()
+            return
+        }
         if (x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) {
             destination = null; insertion = null; invalidate(); return
         }

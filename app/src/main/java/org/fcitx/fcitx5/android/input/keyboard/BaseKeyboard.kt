@@ -322,6 +322,9 @@ abstract class BaseKeyboard(
         get() = currentLayoutVariant
 
     data class EditorKeyView(val row: Int, val key: Int, val view: View)
+
+    /** A configured auxiliary-bar item that can be addressed by the layout editor. */
+    data class EditorAuxBarView(val key: Int?, val view: View)
     private var editorSourceRowSizes: List<Int> = emptyList()
     private var editorDisplayIndices: List<List<Int>> = emptyList()
 
@@ -333,6 +336,26 @@ abstract class BaseKeyboard(
             row.children.filterIsInstance<KeyView>().mapIndexedNotNull { index, view ->
                 indices.getOrNull(index)?.takeIf { it >= 0 }?.let { EditorKeyView(rowIndex, it, view) }
             }.toList()
+        }
+    }
+
+    /** The temporary preview layout has been released by the time the editor tests a tap. */
+    fun auxBarViewsForEditor(): List<EditorAuxBarView> = buildList {
+        val rv = auxBarScrollableRv ?: return@buildList
+        if (rv.adapter === auxBarSymbolAdapter && rv.isShown) {
+            add(EditorAuxBarView(null, rv))
+        } else if (rv.adapter === auxBarKeyAdapter && rv.isShown) {
+            for (childIndex in 0 until rv.childCount) {
+                val view = rv.getChildAt(childIndex)
+                val index = rv.getChildAdapterPosition(view)
+                if (index != RecyclerView.NO_POSITION) add(EditorAuxBarView(index, view))
+            }
+        }
+        auxBarScrollableItemViews.forEachIndexed { index, view -> add(EditorAuxBarView(index, view)) }
+        auxBarLastKeyHolder?.let { holder ->
+            for (index in 0 until holder.childCount) {
+                add(EditorAuxBarView(index, holder.getChildAt(index)))
+            }
         }
     }
 

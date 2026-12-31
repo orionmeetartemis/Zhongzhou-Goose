@@ -10,6 +10,8 @@ import androidx.core.view.children
 import org.fcitx.fcitx5.android.input.keyboard.BaseKeyboard
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorKeyBounds
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorKeyPosition
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AUX_BAR_KEY_ROW
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AUX_BAR_SYMBOLS_ROW
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -87,7 +89,7 @@ class KeyboardPreviewManager(
 
     internal fun keyBounds(rows: List<List<Map<String, Any?>>>): List<EditorKeyBounds> {
         val keys = previewKeyboard?.keyViewsForEditor(rows.map { it.size }) ?: textEditorKeys
-        return keys.mapNotNull { key ->
+        val layoutBounds = keys.mapNotNull { key ->
             val data = rows.getOrNull(key.row)?.getOrNull(key.key) ?: return@mapNotNull null
             if (key.view.width <= 0 || key.view.height <= 0 || !key.view.isShown) return@mapNotNull null
             val rect = Rect(0, 0, key.view.width, key.view.height)
@@ -96,6 +98,21 @@ class KeyboardPreviewManager(
                 ?: (data["main"] as? String) ?: (data["type"] as? String).orEmpty()
             EditorKeyBounds(EditorKeyPosition(key.row, key.key), RectF(rect), label, data["splitAfter"] == true)
         }
+        val auxBounds = previewKeyboard?.auxBarViewsForEditor().orEmpty().mapNotNull { aux ->
+            val rect = Rect()
+            if (!aux.view.isShown || !aux.view.getLocalVisibleRect(rect)) return@mapNotNull null
+            previewContainer.offsetDescendantRectToMyCoords(aux.view, rect)
+            val position = aux.key?.let { EditorKeyPosition(AUX_BAR_KEY_ROW, it) }
+                ?: EditorKeyPosition(AUX_BAR_SYMBOLS_ROW, 0)
+            EditorKeyBounds(
+                position,
+                RectF(rect),
+                aux.view.contentDescription?.toString().orEmpty(),
+                false,
+                movable = false
+            )
+        }
+        return layoutBounds + auxBounds
     }
     private val previewBlurMask by lazy { PreviewKeyBlurMaskView(context) }
 

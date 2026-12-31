@@ -5,6 +5,14 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 
 internal data class EditorKeyPosition(val row: Int, val key: Int)
 
+/** Reserved canvas positions for layout-owned auxiliary-bar selections. */
+internal const val AUX_BAR_KEY_ROW = -1
+internal const val AUX_BAR_SYMBOLS_ROW = -2
+// The bar can still be edited when a mode change leaves no key to select.
+internal val AUX_BAR_PROPERTIES = EditorKeyPosition(-3, 0)
+
+internal fun EditorKeyPosition.isAuxBarSelection(): Boolean = row < 0
+
 internal object LayoutKeyOperations {
     private const val SPLIT_ROW_DISABLED = "splitRowDisabled"
     private val directionalSwipeTypes = setOf(

@@ -36,6 +36,11 @@ internal data class LayoutDocument(
         })
         manager.layoutHeightPercentOverrides.apply { clear(); putAll(heights) }
         manager.layoutHeightPercentOverridesLandscape.apply { clear(); putAll(landscapeHeights) }
+        restoreAuxBarState(manager)
+    }
+
+    /** Restore only auxiliary-bar state for an inline auxiliary edit. */
+    fun restoreAuxBarState(manager: LayoutDataManager) {
         manager.layoutAuxBarConfigs.apply { clear(); putAll(auxConfigs) }
         manager.layoutCandidateFilterModes.apply { clear(); putAll(filterModes) }
         manager.layoutAuxBarKeys.apply {

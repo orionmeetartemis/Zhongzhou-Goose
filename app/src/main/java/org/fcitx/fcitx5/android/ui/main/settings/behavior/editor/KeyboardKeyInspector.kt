@@ -28,6 +28,7 @@ internal class KeyboardKeyInspector(context: Context) : LinearLayout(context) {
     var resultHost: KeyEditorResultHost? = null
     private var form: KeyEditorForm? = null
     private var lastEmitted: Map<String, Any?>? = null
+    private var auxiliary = false
     private val title = TextView(context).apply {
         setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
         setPadding(0, context.dp(12), context.dp(8), context.dp(12))
@@ -43,15 +44,17 @@ internal class KeyboardKeyInspector(context: Context) : LinearLayout(context) {
 
     private fun showKeyMenu() {
         PopupMenu(context, moreButton).apply {
-            menu.add(R.string.layout_editor_move_left).setOnMenuItemClickListener { if (validate()) onStepMove(-1); true }
-            menu.add(R.string.layout_editor_move_right).setOnMenuItemClickListener { if (validate()) onStepMove(1); true }
+            if (!auxiliary) {
+                menu.add(R.string.layout_editor_move_left).setOnMenuItemClickListener { if (validate()) onStepMove(-1); true }
+                menu.add(R.string.layout_editor_move_right).setOnMenuItemClickListener { if (validate()) onStepMove(1); true }
+            }
             menu.add(R.string.layout_editor_copy_key).setOnMenuItemClickListener { if (validate()) onCopy(); true }
             menu.add(Menu.NONE, R.string.layout_editor_swap_key_swipes, Menu.NONE, R.string.layout_editor_swap_key_swipes).apply {
                 isEnabled = canSwapSwipes()
                 setOnMenuItemClickListener { if (validate()) onSwapSwipes(); true }
             }
             menu.add(R.string.layout_editor_delete_key).setOnMenuItemClickListener { onDelete(); true }
-            menu.add(R.string.layout_editor_row_settings).setOnMenuItemClickListener { if (validate()) onRowSettings(); true }
+            if (!auxiliary) menu.add(R.string.layout_editor_row_settings).setOnMenuItemClickListener { if (validate()) onRowSettings(); true }
             menu.add(R.string.layout_editor_discard).setOnMenuItemClickListener { onCancel(); true }
         }.show()
     }
@@ -65,13 +68,21 @@ internal class KeyboardKeyInspector(context: Context) : LinearLayout(context) {
     fun clear() {
         form = null
         lastEmitted = null
+        auxiliary = false
         resultHost?.bind(null)
         removeAllViews()
     }
 
-    fun bind(position: EditorKeyPosition, key: Map<String, Any?>, options: Intent = Intent(), state: Bundle? = null) {
+    fun bind(
+        position: EditorKeyPosition,
+        key: Map<String, Any?>,
+        options: Intent = Intent(),
+        state: Bundle? = null,
+    ) {
         clear()
-        title.text = context.getString(R.string.layout_editor_key_title, position.row + 1, position.key + 1)
+        auxiliary = position.row == AUX_BAR_KEY_ROW
+        title.text = if (auxiliary) context.getString(R.string.layout_editor_aux_bar_key_title, position.key + 1)
+            else context.getString(R.string.layout_editor_key_title, position.row + 1, position.key + 1)
         options.putExtra(KeyEditorForm.EXTRA_KEY_DATA, KeyEditorForm.toSerializableMap(key))
         options.putExtra(KeyEditorForm.EXTRA_ROW_INDEX, position.row)
         options.putExtra(KeyEditorForm.EXTRA_KEY_INDEX, position.key)

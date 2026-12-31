@@ -54,6 +54,11 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardCanvasO
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardEditorWorkspace
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardEditorChrome
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardKeyInspector
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AuxBarInlineInspector
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AUX_BAR_KEY_ROW
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AUX_BAR_PROPERTIES
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.AUX_BAR_SYMBOLS_ROW
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.isAuxBarSelection
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.LayoutKeyOperations
 import com.google.android.material.tabs.TabLayout
 import android.text.InputType
@@ -107,6 +112,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.KeyEditorResult
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.KeyEditorActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.KeyEditorForm
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.AuxBarT9SymbolsDialog
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.KeyColorEditor
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.LayoutFileProfileInputActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.LayoutNameInputActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.manager.SubModeManager
@@ -117,6 +123,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.share.LayoutQrTransfer
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.share.QrChunkCollector
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.share.QrScanOptions
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
+import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeColorEditorActivity
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.serializable
@@ -180,6 +187,37 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
             isNestedScrollingEnabled = false
+        }
+    }
+
+    private val auxBarStructureTitle by lazy {
+        TextView(this).apply {
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            setTextColor(settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            minHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { selectKey(AUX_BAR_PROPERTIES) }
+        }
+    }
+    private val auxBarStructureKeys by lazy { FlowLayout(this) }
+    private val auxBarStructureView by lazy {
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(auxBarStructureTitle, LinearLayout.LayoutParams(0, wrapContent, 1f))
+            addView(EditorUi.icon(context, R.drawable.ic_baseline_plus_24,
+                R.string.text_keyboard_layout_aux_bar_add_key) { openInlineAuxBarKeyEditor() })
+            addView(EditorUi.icon(context, R.drawable.ic_baseline_more_horiz_24,
+                R.string.text_keyboard_layout_aux_bar) { openAuxBarDialog() })
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(6))
+            addView(header)
+            addView(auxBarStructureKeys)
+        }
+        EditorUi.card(this, content).apply {
+            layoutParams = LinearLayout.LayoutParams(matchParent, wrapContent).apply { bottomMargin = dp(12) }
+            visibility = View.GONE
         }
     }
 
@@ -431,7 +469,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             currentLayoutProfile,
             entry,
             editTarget(),
-            selectedKey.takeIf { selectedLayoutKey == entry },
+            selectedKey?.takeIf { selectedLayoutKey == entry && !it.isAuxBarSelection() },
             if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait",
             previewComposing,
             LayoutDocument.capture(dataManager),
@@ -493,25 +531,29 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             resultHost = inlineKeyResults
             onDraft = { draft ->
                 val position = selectedKey
-                val rows = selectedLayoutKey?.let(entries::get)
-                if (position != null && rows != null && position.row in rows.indices && position.key in rows[position.row].indices) {
-                    deleteSnackbar?.dismiss()
-                    inlineTransactionActive = true
-                    LayoutKeyOperations.replaceKey(rows[position.row], position.key, draft)
-                    currentLayout?.let { previewManager.updatePreview(it, resolvePreviewLabel(), fcitxConnection) }
-                    canvasOverlay.refresh()
-                    updateSaveButtonState()
+                if (position?.row == AUX_BAR_KEY_ROW) {
+                    applyAuxBarKeyDraft(position.key, draft)
+                } else {
+                    val rows = selectedLayoutKey?.let(entries::get)
+                    if (position != null && rows != null && position.row in rows.indices && position.key in rows[position.row].indices) {
+                        deleteSnackbar?.dismiss()
+                        inlineTransactionActive = true
+                        LayoutKeyOperations.replaceKey(rows[position.row], position.key, draft)
+                        currentLayout?.let { previewManager.updatePreview(it, resolvePreviewLabel(), fcitxConnection) }
+                        canvasOverlay.refresh()
+                        updateSaveButtonState()
+                    }
                 }
             }
             onDone = { if (finishInlineEdit()) clearKeySelection() }
             onCancel = { cancelInlineEdit() }
-            onCopy = { duplicateSelectedKey() }
+            onCopy = { if (selectedKey?.isAuxBarSelection() == true) duplicateSelectedAuxBarKey() else duplicateSelectedKey() }
             canSwapSwipes = {
                 selectedKeyData()?.let { LayoutKeyOperations.canSwapSwipeDirections(it, legacySwipeTargetsUp()) } == true
             }
             onSwapSwipes = { swapSelectedKeySwipes() }
-            onDelete = { deleteSelectedKey() }
-            onRowSettings = { selectedKey?.let { openRowSettings(it.row) } }
+            onDelete = { if (selectedKey?.isAuxBarSelection() == true) deleteSelectedAuxBarKey() else deleteSelectedKey() }
+            onRowSettings = { if (selectedKey?.isAuxBarSelection() != true) selectedKey?.let { openRowSettings(it.row) } }
             onStepMove = { delta ->
                 selectedKey?.let { source ->
                     val slot = source.key + if (delta > 0) 2 else -1
@@ -520,11 +562,20 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             }
         }
     }
+    private val auxBarInspector: AuxBarInlineInspector by lazy {
+        AuxBarInlineInspector(this).apply {
+            onChange = ::applyAuxBarProperties
+            onT9ConfigChange = ::applyAuxBarT9Config
+            onEditColor = ::showAuxBarT9ColorOptions
+            onDone = { if (finishInlineEdit()) clearKeySelection() }
+            onCancel = ::cancelInlineEdit
+        }
+    }
     private val canvasOverlay: KeyboardCanvasOverlay by lazy {
         KeyboardCanvasOverlay(this).apply {
             boundsProvider = { previewManager.keyBounds(currentRowsRef) }
             onSelect = { selectKey(it, reveal = false) }
-            onShowInspector = { workspace.revealProperties(inspector) }
+            onShowInspector = ::revealKeyProperties
             onMove = { source, target -> moveCanvasKey(source, target) }
         }
     }
@@ -599,33 +650,262 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
     private fun updateEditorPanel() {
         rowsRecyclerView.visibility = if (editorPanel == EditorPanel.STRUCTURE) View.VISIBLE else View.GONE
-        inspector.visibility = if (editorPanel == EditorPanel.KEY) View.VISIBLE else View.GONE
+        refreshAuxBarStructure()
+        val auxSelected = selectedKey?.isAuxBarSelection() == true
+        val keyVisible = !auxSelected || selectedKey?.row == AUX_BAR_KEY_ROW
+        inspector.visibility = if (editorPanel == EditorPanel.KEY && keyVisible) View.VISIBLE else View.GONE
+        auxBarInspector.visibility = if (editorPanel == EditorPanel.KEY && auxSelected) View.VISIBLE else View.GONE
         canvasHint.visibility = if (selectedKey == null && editorPanel == EditorPanel.KEY) View.VISIBLE else View.GONE
         canvasOverlay.visibility = if (editorPanel == EditorPanel.ASSISTANT) View.GONE else View.VISIBLE
         workspace.showAssistantPanel(editorPanel == EditorPanel.ASSISTANT)
         if (editorPanel == EditorPanel.ASSISTANT) layoutAssistantPanel.restorePendingProposal()
     }
 
-    private fun selectKey(position: EditorKeyPosition, reveal: Boolean = true, formState: Bundle? = null): Boolean {
-        if (selectedKey == position && selectedLayoutKey == currentEditingLayoutKey()) {
-            viewTabs.getTabAt(0)?.select()
-            if (reveal) workspace.revealProperties(inspector)
-            return true
+    private fun AuxBarConfig.usesT9Keys() = pinLastKey &&
+        (position == AuxBarPosition.Left || position == AuxBarPosition.Right)
+
+    private fun currentFilterOwner() = LayoutJsonUtils.entryKeyOf(
+        requireNotNull(currentLayout), currentSubLayoutLabel(), LayoutVariant.Docked
+    )
+
+    // Ordinary and split rows share metadata. Only a missing child bar inherits from the base.
+    private fun auxBarConfigOwner(entry: String): String {
+        val owner = LayoutJsonUtils.auxBarOwnerKey(entry)
+        val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
+        return owner.takeIf { it in dataManager.layoutAuxBarConfigs } ?: base
+    }
+
+    private fun auxBarKeysOwner(entry: String): String {
+        val owner = LayoutJsonUtils.auxBarOwnerKey(entry)
+        val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
+        return owner.takeIf { it in dataManager.layoutAuxBarConfigs || it in dataManager.layoutAuxBarKeys } ?: base
+    }
+
+    private fun effectiveAuxBarConfig(entry: String): AuxBarConfig? =
+        dataManager.getLayoutAuxBarConfig(auxBarConfigOwner(entry))?.copy(
+            // A child layout may override only the candidate filter while inheriting
+            // the bar geometry. Keep that local filter when exposing the effective form.
+            filterMode = dataManager.getLayoutCandidateFilterMode(entry)
+        )
+
+    private fun effectiveAuxBarT9Config(entry: String): AuxBarT9Config =
+        dataManager.getLayoutAuxBarT9Config(auxBarConfigOwner(entry))
+
+    private fun effectiveAuxBarKeys(entry: String): List<Map<String, Any?>> =
+        dataManager.getLayoutAuxBarKeys(auxBarKeysOwner(entry))
+
+    /** Freeze inherited auxiliary-bar data in the currently edited owner before writing it. */
+    private fun ensureAuxBarOwnerForEdit(entry: String): String {
+        val owner = LayoutJsonUtils.auxBarOwnerKey(entry)
+        if (owner in dataManager.layoutAuxBarConfigs) return owner
+        // Resolve keys before setting the config, as that also switches their fallback owner.
+        val inheritedKeys = effectiveAuxBarKeys(entry)
+        dataManager.setLayoutAuxBarConfig(owner, effectiveAuxBarConfig(entry))
+        if (owner !in dataManager.layoutAuxBarKeys && inheritedKeys.isNotEmpty()) {
+            dataManager.setLayoutAuxBarKeys(owner, inheritedKeys)
         }
-        if (!finishInlineEdit()) return false
-        val key = currentRowsRef.getOrNull(position.row)?.getOrNull(position.key) ?: return false
-        selectedKey = position
-        selectedLayoutKey = currentEditingLayoutKey()
-        invalidateLayoutAssistant()
-        bindKeyInspector(position, key, formState)
-        canvasOverlay.selected = position
-        updateEditingChrome()
+        return owner
+    }
+
+    private fun activeAuxBarKeys(entry: String, config: AuxBarConfig) =
+        if (config.usesT9Keys()) effectiveAuxBarT9Config(entry).keys else effectiveAuxBarKeys(entry)
+
+    /** The structure tab mirrors the layout-owned auxiliary keys without exposing runtime tabs. */
+    private fun refreshAuxBarStructure() {
+        val view = auxBarStructureView
+        view.visibility = View.GONE
+        if (editorPanel != EditorPanel.STRUCTURE) return
+        val entry = currentEditingLayoutKey() ?: return
+        val config = effectiveAuxBarConfig(entry) ?: return
+        view.visibility = View.VISIBLE
+        val positionLabel = AuxBarInlineInspector.positions.first { it.second == config.position }.first
+        auxBarStructureTitle.text = getString(R.string.text_keyboard_layout_aux_bar_title, getString(positionLabel))
+        auxBarStructureKeys.removeAllViews()
+        if (config.usesT9Keys()) {
+            val count = (config.t9 ?: AuxBarT9Config()).symbols.size
+            addAuxBarStructureChip(getString(R.string.text_keyboard_layout_aux_bar_t9_symbols_count, count),
+                EditorKeyPosition(AUX_BAR_SYMBOLS_ROW, 0))
+        }
+        activeAuxBarKeys(entry, config).forEachIndexed { index, key ->
+            addAuxBarStructureChip(buildKeyLabelForEditor(key), EditorKeyPosition(AUX_BAR_KEY_ROW, index))
+        }
+    }
+
+    private fun addAuxBarStructureChip(label: String, position: EditorKeyPosition) {
+        val chip = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            minWidth = dp(48)
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isSelected = position == selectedKey
+            EditorUi.tile(this, emphasized = isSelected)
+            setOnClickListener { selectKey(position) }
+        }
+        auxBarStructureKeys.addView(chip, ViewGroup.MarginLayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            rightMargin = dp(6)
+            bottomMargin = dp(6)
+        })
+    }
+
+    private fun revealKeyProperties() {
+        workspace.revealProperties(if (selectedKey?.isAuxBarSelection() == true) auxBarInspector else inspector)
+    }
+
+    private fun selectKey(position: EditorKeyPosition, reveal: Boolean = true, formState: Bundle? = null): Boolean {
+        val entry = currentEditingLayoutKey() ?: return false
+        if (selectedKey != position || selectedLayoutKey != entry) {
+            if (!finishInlineEdit()) return false
+            val config = if (position.isAuxBarSelection()) effectiveAuxBarConfig(entry) ?: return false else null
+            val key = when {
+                config == null -> currentRowsRef.getOrNull(position.row)?.getOrNull(position.key) ?: return false
+                position.row == AUX_BAR_KEY_ROW -> activeAuxBarKeys(entry, config).getOrNull(position.key) ?: return false
+                position == AUX_BAR_PROPERTIES -> null
+                position.row == AUX_BAR_SYMBOLS_ROW && config.usesT9Keys() -> null
+                else -> return false
+            }
+            selectedKey = position
+            selectedLayoutKey = entry
+            invalidateLayoutAssistant()
+            if (config == null) auxBarInspector.clear() else bindAuxBarInspector(config)
+            if (key == null) inspector.clear() else bindKeyInspector(position, key, formState)
+            canvasOverlay.selected = position
+            updateEditingChrome()
+            updateEditorPanel()
+        }
         viewTabs.getTabAt(0)?.select()
-        if (reveal) workspace.revealProperties(inspector)
+        if (reveal) revealKeyProperties()
         return true
     }
 
-    private fun bindKeyInspector(position: EditorKeyPosition, key: Map<String, Any?>, formState: Bundle? = null) {
+    private fun bindAuxBarInspector(config: AuxBarConfig) {
+        val entry = selectedLayoutKey ?: currentEditingLayoutKey() ?: return
+        // A child can own just the filter while using its parent's keyboard rows.
+        auxBarInspector.bind(config.copy(filterMode = dataManager.getLayoutCandidateFilterMode(currentFilterOwner())),
+            t9Config = effectiveAuxBarT9Config(entry),
+            keySelected = selectedKey?.row == AUX_BAR_KEY_ROW,
+            symbolsSelected = selectedKey?.row == AUX_BAR_SYMBOLS_ROW)
+    }
+
+    private fun applyAuxBarProperties(config: AuxBarConfig?) {
+        val entry = selectedLayoutKey ?: return
+        val selection = selectedKey?.takeIf { it.isAuxBarSelection() } ?: return
+        val previous = effectiveAuxBarConfig(entry) ?: return
+        val switchesKeys = config == null || previous.usesT9Keys() != config.usesT9Keys()
+        if (switchesKeys && !inspector.validate()) {
+            bindAuxBarInspector(previous)
+            return
+        }
+        deleteSnackbar?.dismiss()
+        if (config == null) {
+            dataManager.setLayoutAuxBarConfig(entry, null)
+            inlineTransactionActive = false
+            clearKeySelection()
+            refreshAuxBarPreview()
+            return
+        }
+        val filterOwner = currentFilterOwner()
+        if (config.filterMode != dataManager.getLayoutCandidateFilterMode(filterOwner)) {
+            dataManager.setLayoutCandidateFilterMode(filterOwner, config.filterMode)
+        } else {
+            // Keep the latest keys, symbols and colors, including edits since the form was bound.
+            val owner = ensureAuxBarOwnerForEdit(entry)
+            val latest = dataManager.getLayoutAuxBarConfig(owner) ?: return
+            dataManager.setLayoutAuxBarConfig(owner, latest.copy(
+                position = config.position, sizePercent = config.sizePercent,
+                tabVisibleCount = config.tabVisibleCount, pinLastKey = config.pinLastKey
+            ))
+        }
+        inlineTransactionActive = true
+        if (switchesKeys) {
+            val key = if (selection.row == AUX_BAR_KEY_ROW) activeAuxBarKeys(entry, config).getOrNull(selection.key) else null
+            if (key != null) {
+                bindKeyInspector(selection, key)
+            } else {
+                // There may be no corresponding key in the other list. Keep the bar draft editable.
+                selectedKey = if (config.usesT9Keys()) EditorKeyPosition(AUX_BAR_SYMBOLS_ROW, 0) else AUX_BAR_PROPERTIES
+                canvasOverlay.selected = selectedKey
+                inspector.clear()
+                bindAuxBarInspector(config)
+                updateEditorPanel()
+            }
+        }
+        refreshAuxBarPreview()
+    }
+
+    private fun refreshAuxBarPreview() {
+        currentLayout?.let { previewManager.updatePreview(it, resolvePreviewLabel(), fcitxConnection) }
+        canvasOverlay.refresh()
+        refreshAuxBarStructure()
+        updateSaveButtonState()
+    }
+
+    private fun applyAuxBarT9Config(config: AuxBarT9Config) {
+        val entry = selectedLayoutKey ?: return
+        if (effectiveAuxBarConfig(entry)?.usesT9Keys() != true) return
+        if (effectiveAuxBarT9Config(entry) == config) return
+        deleteSnackbar?.dismiss()
+        val owner = ensureAuxBarOwnerForEdit(entry)
+        setAuxBarT9Config(owner, config)
+        inlineTransactionActive = true
+        refreshAuxBarPreview()
+    }
+
+    private fun showAuxBarT9ColorOptions(
+        titleRes: Int,
+        fieldName: String,
+        customColor: Int?,
+        colorRef: String?,
+        fallbackColor: Int,
+        onChange: (Int?, String?) -> Unit,
+    ) {
+        val entry = selectedLayoutKey ?: return
+        KeyColorEditor.showOptions(
+            context = this,
+            titleRes = titleRes,
+            fieldName = fieldName,
+            customColor = customColor,
+            colorRef = colorRef,
+            fallbackColor = fallbackColor,
+            launchColor = { input ->
+                pendingInlineAuxBarColorEntry = entry
+                auxBarInlineColorLauncher.launch(input)
+            },
+            onChange = onChange,
+        )
+    }
+
+    private fun applyPendingInlineAuxBarColorResult() {
+        if (!stateLoaded) return
+        val result = pendingInlineAuxBarColorResult ?: return
+        pendingInlineAuxBarColorResult = null
+        val entry = pendingInlineAuxBarColorEntry ?: return
+        pendingInlineAuxBarColorEntry = null
+        if (entries.keys.none { LayoutJsonUtils.auxBarOwnerKey(it) == entry }) return
+        val config = effectiveAuxBarConfig(entry)?.takeIf { it.usesT9Keys() } ?: return
+        val t9 = effectiveAuxBarT9Config(entry)
+        val updated = when (result.fieldName) {
+            "aux_t9_text" -> t9.copy(textColor = result.color, textColorRef = null)
+            "aux_t9_background" -> t9.copy(backgroundColor = result.color, backgroundColorRef = null)
+            "aux_t9_shadow" -> t9.copy(shadowColor = result.color, shadowColorRef = null)
+            else -> return
+        }
+        val owner = ensureAuxBarOwnerForEdit(entry)
+        setAuxBarT9Config(owner, updated)
+        inlineTransactionActive = true
+        if (selectedLayoutKey == entry && selectedKey?.row == AUX_BAR_SYMBOLS_ROW) {
+            bindAuxBarInspector(config)
+        }
+        refreshAuxBarPreview()
+    }
+
+    private fun bindKeyInspector(
+        position: EditorKeyPosition,
+        key: Map<String, Any?>,
+        formState: Bundle? = null,
+    ) {
         val options = Intent().apply {
             putExtra(KeyEditorActivity.EXTRA_LAYOUT_NAME, currentLayout)
             putExtra(KeyEditorActivity.EXTRA_IS_EDITING_SUBMODE_LAYOUT, selectedLayoutKey != currentLayout)
@@ -644,6 +924,12 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
 
     private fun selectedKeyData(): Map<String, Any?>? {
         val position = selectedKey ?: return null
+        if (position.isAuxBarSelection()) {
+            if (position.row != AUX_BAR_KEY_ROW) return null
+            val entry = selectedLayoutKey ?: return null
+            val config = effectiveAuxBarConfig(entry) ?: return null
+            return activeAuxBarKeys(entry, config).getOrNull(position.key)
+        }
         return selectedLayoutKey?.let(entries::get)?.getOrNull(position.row)?.getOrNull(position.key)
     }
 
@@ -660,7 +946,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         if (inlineTransactionActive) {
             inlineTransactionActive = false
             updateSaveButtonState()
-            selectedKey?.let { rowsAdapter?.notifyRowChanged(it.row) }
+            selectedKey?.takeIf { it.row >= 0 }?.let { rowsAdapter?.notifyRowChanged(it.row) }
         }
         return true
     }
@@ -670,15 +956,24 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         selectedLayoutKey = null
         invalidateLayoutAssistant()
         inspector.clear()
+        auxBarInspector.clear()
         canvasOverlay.selected = null
         (getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
             ?.hideSoftInputFromWindow(ui.windowToken, 0)
         updateEditingChrome()
+        updateEditorPanel()
     }
 
     private fun cancelInlineEdit() {
         val position = selectedKey
         val layout = selectedLayoutKey
+        if (inlineTransactionActive && position?.isAuxBarSelection() == true) {
+            editHistory.current?.document?.restoreAuxBarState(dataManager)
+            inlineTransactionActive = false
+            clearKeySelection()
+            refreshAuxBarPreview()
+            return
+        }
         val previous = editHistory.current?.document?.entries?.get(layout)?.getOrNull(position?.row ?: -1)
             ?.getOrNull(position?.key ?: -1)
         if (inlineTransactionActive && position != null && layout != null && previous != null) {
@@ -722,6 +1017,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
     }
 
     private fun moveCanvasKey(source: EditorKeyPosition, target: EditorKeyPosition) {
+        if (source.isAuxBarSelection() || target.isAuxBarSelection()) return
         if (!finishInlineEdit()) return
         val moved = LayoutKeyOperations.move(currentRowsRef, source, target) ?: return
         clearKeySelection()
@@ -746,6 +1042,68 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         currentLayout?.let { previewManager.updatePreview(it, resolvePreviewLabel(), fcitxConnection) }
         updateSaveButtonState()
         selectKey(EditorKeyPosition(position.row, position.key + 1))
+    }
+
+    private fun auxBarKeysForEdit(entry: String, t9: Boolean): MutableList<MutableMap<String, Any?>> =
+        if (t9) effectiveAuxBarT9Config(entry).keys.map(::copyKeyData).toMutableList()
+        else effectiveAuxBarKeys(entry).map(::copyKeyData).toMutableList()
+
+    private fun saveAuxBarKeys(entry: String, t9: Boolean, keys: List<MutableMap<String, Any?>>) {
+        val owner = ensureAuxBarOwnerForEdit(entry)
+        if (t9) {
+            val config = dataManager.getLayoutAuxBarT9Config(owner)
+            setAuxBarT9Config(owner, config.copy(keys = keys))
+        } else {
+            dataManager.setLayoutAuxBarKeys(owner, keys)
+        }
+    }
+
+    private fun applyAuxBarKeyDraft(index: Int, draft: MutableMap<String, Any?>) {
+        val entry = selectedLayoutKey ?: return
+        val config = effectiveAuxBarConfig(entry) ?: return
+        if (selectedKey?.row != AUX_BAR_KEY_ROW) return
+        val t9 = config.usesT9Keys()
+        val keys = auxBarKeysForEdit(entry, t9)
+        if (index !in keys.indices) return
+        deleteSnackbar?.dismiss()
+        keys[index] = copyKeyData(draft)
+        saveAuxBarKeys(entry, t9, keys)
+        inlineTransactionActive = true
+        refreshAuxBarPreview()
+    }
+
+    private fun duplicateSelectedAuxBarKey() {
+        val position = selectedKey ?: return
+        if (position.row != AUX_BAR_KEY_ROW || !finishInlineEdit()) return
+        val entry = selectedLayoutKey ?: return
+        val config = effectiveAuxBarConfig(entry) ?: return
+        val t9 = config.usesT9Keys()
+        val keys = auxBarKeysForEdit(entry, t9)
+        val key = keys.getOrNull(position.key) ?: return
+        keys.add(position.key + 1, copyKeyData(key).apply {
+            remove("splitAfter")
+            remove("splitRowDisabled")
+        })
+        saveAuxBarKeys(entry, t9, keys)
+        clearKeySelection()
+        refreshAuxBarPreview()
+        selectKey(EditorKeyPosition(AUX_BAR_KEY_ROW, position.key + 1))
+    }
+
+    private fun deleteSelectedAuxBarKey() {
+        val position = selectedKey ?: return
+        if (position.row != AUX_BAR_KEY_ROW) return
+        val entry = selectedLayoutKey ?: return
+        val config = effectiveAuxBarConfig(entry) ?: return
+        val t9 = config.usesT9Keys()
+        val keys = auxBarKeysForEdit(entry, t9)
+        if (position.key !in keys.indices) return
+        keys.removeAt(position.key)
+        saveAuxBarKeys(entry, t9, keys)
+        inlineTransactionActive = false
+        clearKeySelection()
+        refreshAuxBarPreview()
+        showDeleteUndo()
     }
 
     private fun deleteSelectedKey() {
@@ -864,17 +1222,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                     dataManager.layoutHeightPercentOverrides, dataManager.layoutHeightPercentOverridesLandscape
                 )
             },
-            layoutAuxBarConfigProvider = { layoutKey ->
-                val owner = LayoutJsonUtils.auxBarOwnerKey(layoutKey)
-                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
-                dataManager.getLayoutAuxBarConfig(if (owner in dataManager.layoutAuxBarConfigs) owner else base)
-            },
-            layoutAuxBarKeysProvider = { layoutKey ->
-                val owner = LayoutJsonUtils.auxBarOwnerKey(layoutKey)
-                val base = LayoutJsonUtils.baseLayoutNameFromEntryKey(owner)
-                dataManager.getLayoutAuxBarKeys(if (owner in dataManager.layoutAuxBarConfigs ||
-                    owner in dataManager.layoutAuxBarKeys) owner else base)
-            },
+            layoutAuxBarConfigProvider = ::effectiveAuxBarConfig,
+            layoutAuxBarKeysProvider = ::effectiveAuxBarKeys,
             candidateFilterProvider = { dataManager.getLayoutCandidateFilterMode(it).value },
             subModeNameToIdProvider = {
                 subModeManager.nameToIdMap
@@ -904,8 +1253,23 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             if (result.resultCode != RESULT_OK) auxBarKeyConfigDraft = null
         }
 
+    private var pendingInlineAuxBarColorEntry: String? = null
+    private var pendingInlineAuxBarColorResult: ThemeColorEditorActivity.EditorResult? = null
+    private val auxBarInlineColorLauncher = registerForActivityResult(ThemeColorEditorActivity.Contract()) { result ->
+        if (result == null) {
+            pendingInlineAuxBarColorEntry = null
+            pendingInlineAuxBarColorResult = null
+        } else {
+            pendingInlineAuxBarColorResult = result
+            applyPendingEditorResults()
+        }
+    }
+
     private fun applyPendingEditorResults() {
-        if (stateLoaded) applyPendingAuxBarSymbolsResult()
+        if (stateLoaded) {
+            applyPendingAuxBarSymbolsResult()
+            applyPendingInlineAuxBarColorResult()
+        }
         while (stateLoaded) {
             val result = pendingEditorResults.takeNext() ?: return
             val target = result.target
@@ -944,6 +1308,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             showToast(getString(R.string.text_keyboard_layout_save_failed))
             return
         }
+        val inline = selectedLayoutKey?.let(LayoutJsonUtils::auxBarOwnerKey) == entry &&
+            selectedKey?.isAuxBarSelection() == true
+        if (inline) ensureAuxBarOwnerForEdit(entry)
         // A newly created bar must keep the launch-time position/count while the color page is open.
         if (dataManager.getLayoutAuxBarConfig(entry) == null) {
             result.getBundle(AuxBarT9SymbolsDialog.BAR_DRAFT)?.let { saved ->
@@ -966,8 +1333,11 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 result.getInt(AuxBarT9SymbolsDialog.SHADOW_COLOR) else null,
             shadowColorRef = result.getString(AuxBarT9SymbolsDialog.SHADOW_REF)))
         if (auxBarDialogLayoutKey == entry) refreshAuxBarKeysInDialog()
-        currentLayout?.let { previewManager.updatePreview(it, resolvePreviewLabel(), fcitxConnection) }
-        updateSaveButtonState()
+        if (inline) {
+            inlineTransactionActive = true
+            effectiveAuxBarConfig(entry)?.let(::bindAuxBarInspector)
+        }
+        refreshAuxBarPreview()
     }
 
     private fun applyKeyEditorResult(data: Intent, entry: String) {
@@ -1221,6 +1591,14 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         pendingEditorResults.restore(savedInstanceState)
         auxBarKeyConfigDraft = savedInstanceState?.getBundle("aux_bar_key_config_draft")
         pendingAuxBarSymbolsResult = savedInstanceState?.getBundle("pending_aux_bar_symbols_result")
+        pendingInlineAuxBarColorEntry = savedInstanceState?.getString("inline_aux_bar_color_entry")
+        if (savedInstanceState?.getBoolean("inline_aux_bar_color_result_pending") == true) {
+            val color = if (savedInstanceState.getBoolean("inline_aux_bar_color_result_has_color"))
+                savedInstanceState.getInt("inline_aux_bar_color_result_color") else null
+            pendingInlineAuxBarColorResult = ThemeColorEditorActivity.EditorResult(
+                savedInstanceState.getString("inline_aux_bar_color_result_field").orEmpty(), color
+            )
+        }
         supportFragmentManager.setFragmentResultListener(AuxBarT9SymbolsDialog.RESULT_KEY, this) { _, result ->
             pendingAuxBarSymbolsResult = Bundle(result)
             applyPendingEditorResults()
@@ -1355,6 +1733,13 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         pendingEditorResults.save(outState)
         auxBarKeyConfigDraft?.let { outState.putBundle("aux_bar_key_config_draft", it) }
         pendingAuxBarSymbolsResult?.let { outState.putBundle("pending_aux_bar_symbols_result", it) }
+        pendingInlineAuxBarColorEntry?.let { outState.putString("inline_aux_bar_color_entry", it) }
+        pendingInlineAuxBarColorResult?.let { result ->
+            outState.putBoolean("inline_aux_bar_color_result_pending", true)
+            outState.putString("inline_aux_bar_color_result_field", result.fieldName)
+            outState.putBoolean("inline_aux_bar_color_result_has_color", result.color != null)
+            outState.putInt("inline_aux_bar_color_result_color", result.color ?: 0)
+        }
         if (!stateLoaded) {
             pendingEditorSelection?.let(outState::putAll)
             // Stopped before loadState() finished, so the in-memory entries are not the user's
@@ -2658,7 +3043,9 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             listContainer.removeAllViews()
 
             listContainer.addView(canvasHint)
+            listContainer.addView(auxBarStructureView)
             listContainer.addView(rowsRecyclerView)
+            listContainer.addView(auxBarInspector)
             listContainer.addView(inspector, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             updateEditorPanel()
 
@@ -2842,6 +3229,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         } else {
             rowsAdapter?.updateRows(rows)
         }
+        refreshAuxBarStructure()
         syncSplitCheckBoxState()
         // Update button behavior based on current submode state
         updateLayoutButtonBehavior()
@@ -2852,6 +3240,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
      * Refresh the auxiliary bar keys editor inside the aux bar dialog.
      */
     private fun refreshAuxBarKeysInDialog() {
+        refreshAuxBarStructure()
         val adapter = auxBarDialogKeysAdapter ?: return
         val rv = auxBarDialogKeysRv
         val editingKey = auxBarDialogLayoutKey ?: currentEditingLayoutKey()
@@ -2888,11 +3277,33 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
      */
     private fun openAuxBarKeyEditor(keyIndex: Int?) {
         if (!stateLoaded || !auxBarDialogKeysEnabled) return
-        val layoutName = currentLayout ?: return
         val editingLayoutKey = currentEditingLayoutKey() ?: return
         val t9 = auxBarDialogT9
         val keys = if (t9) dataManager.getLayoutAuxBarT9Config(editingLayoutKey).keys
             else dataManager.getLayoutAuxBarKeys(editingLayoutKey)
+        val configDraft = if (t9 && dataManager.getLayoutAuxBarConfig(editingLayoutKey) == null) {
+            auxBarDialogConfigDraft?.invoke()
+        } else null
+        launchAuxBarKeyEditor(editingLayoutKey, t9, keyIndex, keys, configDraft)
+    }
+
+    private fun openInlineAuxBarKeyEditor() {
+        if (!stateLoaded) return
+        val entry = currentEditingLayoutKey() ?: return
+        val config = effectiveAuxBarConfig(entry) ?: return
+        val t9 = config.usesT9Keys()
+        val configDraft = config.takeIf { t9 && dataManager.getLayoutAuxBarConfig(entry) == null }
+        launchAuxBarKeyEditor(entry, t9, null, activeAuxBarKeys(entry, config), configDraft)
+    }
+
+    private fun launchAuxBarKeyEditor(
+        editingLayoutKey: String,
+        t9: Boolean,
+        keyIndex: Int?,
+        keys: List<Map<String, Any?>>,
+        configDraft: AuxBarConfig?,
+    ) {
+        val layoutName = currentLayout ?: return
         if (keyIndex != null && keyIndex !in keys.indices) return
         val keyData = keyIndex?.let { keys.getOrNull(it) }?.toMutableMap() ?: mutableMapOf()
         val isEditingSubModeLayout = editingLayoutKey != layoutName
@@ -2920,7 +3331,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         // Preserve a small launch-time draft without committing anything when the child opens.
         // A cancelled key editor must not create a previously absent bar.
         auxBarKeyConfigDraft = if (t9 && dataManager.getLayoutAuxBarConfig(editingLayoutKey) == null) {
-            auxBarDialogConfigDraft?.invoke()?.let { draft -> Bundle().apply {
+            configDraft?.let { draft -> Bundle().apply {
                 putString("profile", currentLayoutProfile)
                 putString("entry", LayoutJsonUtils.auxBarOwnerKey(editingLayoutKey))
                 putString("position", draft.position.name)
@@ -3732,10 +4143,10 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
     }
 
     private fun openAuxBarDialog() {
-        val base = currentLayout ?: return
+        if (selectedKey?.isAuxBarSelection() == true) clearKeySelection()
         val layoutName = currentEditingLayoutKey()?.let(LayoutJsonUtils::auxBarOwnerKey) ?: return
         // Mode-only children keep their own setting without changing the existing aux-bar owner.
-        val filterOwner = LayoutJsonUtils.entryKeyOf(base, currentSubLayoutLabel(), LayoutVariant.Docked)
+        val filterOwner = currentFilterOwner()
         val currentConfig = dataManager.getLayoutAuxBarConfig(layoutName)
         val currentFilterMode = dataManager.getLayoutCandidateFilterMode(filterOwner)
         auxBarDialogLayoutKey = layoutName
@@ -3752,15 +4163,8 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             setPadding(0, 0, 0, dp(4))
         }
         val positionSpinner = MaterialSpinner(this).apply { tag = "aux_bar_position" }
-        val positions = listOf(
-            getString(R.string.text_keyboard_layout_aux_bar_none) to null,
-            getString(R.string.text_keyboard_layout_aux_bar_left) to AuxBarPosition.Left,
-            getString(R.string.text_keyboard_layout_aux_bar_right) to AuxBarPosition.Right,
-            getString(R.string.text_keyboard_layout_aux_bar_top) to AuxBarPosition.Top,
-            getString(R.string.text_keyboard_layout_aux_bar_bottom) to AuxBarPosition.Bottom,
-            getString(R.string.text_keyboard_layout_aux_bar_above_preedit) to AuxBarPosition.AbovePreedit
-        )
-        val positionLabels = positions.map { it.first }
+        val positions = AuxBarInlineInspector.positions
+        val positionLabels = positions.map { getString(it.first) }
         positionSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positionLabels)
         val initialPosIdx = if (currentConfig == null) 0 else
             positions.indexOfFirst { it.second == currentConfig.position }.coerceAtLeast(0)
@@ -3770,13 +4174,12 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, dp(10), 0, dp(4))
         }
-        val filterModes = listOf(CandidateFilterMode.PINYIN, CandidateFilterMode.STROKE)
+        val filterModes = AuxBarInlineInspector.filters.map { it.second }
         val filterModeSpinner = MaterialSpinner(this).apply {
             tag = "aux_bar_filter_mode"
             adapter = ArrayAdapter(this@TextKeyboardLayoutEditorActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                listOf(getString(R.string.text_keyboard_layout_candidate_filter_pinyin),
-                    getString(R.string.text_keyboard_layout_candidate_filter_stroke)))
+                AuxBarInlineInspector.filters.map { getString(it.first) })
             setSelection(filterModes.indexOf(currentFilterMode))
         }
         val sizeLabel = TextView(this).apply {
@@ -4000,6 +4403,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             auxBarDialogConfigDraft = null
             auxBarDialogT9 = false
             auxBarDialogKeysEnabled = true
+            refreshAuxBarStructure()
         }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

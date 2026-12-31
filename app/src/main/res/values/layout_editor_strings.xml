@@ -81,4 +81,7 @@
     <string name="layout_editor_row_menu">整行操作</string>
     <string name="layout_editor_delete_row">删除整行</string>
     <string name="layout_editor_row_title">第 %1$d 行</string>
+    <string name="layout_editor_aux_bar_properties">辅助选择栏属性</string>
+    <string name="layout_editor_aux_bar_percent_value">%1$d%%</string>
+    <string name="layout_editor_aux_bar_key_title">辅助栏按键 %1$d</string>
 </resources>
