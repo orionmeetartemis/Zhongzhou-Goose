@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.UUID
 
 class AssistantProtocolTest {
     @Test fun mapsBaseAndFullEndpointsAndRejectsCredentialBearingUrls() {
@@ -92,6 +93,62 @@ class AssistantProtocolTest {
         assertTrue(Regex("^msg_[0-9a-f]{12}[0-9a-f]{14}$").matches(generated))
         assertFalse(AssistantProtocol.openCodeEnabled(AssistantConnection("https://model.example/v1", "m", "anthropic", openCodeCompat = true)))
         assertTrue(AssistantProtocol.openCodeEnabled(AssistantConnection("https://model.example/v1", "m", "chat", openCodeCompat = true)))
+    }
+
+    @Test fun codexCompatibilityMatchesTheReferenceRequestShape() {
+        val messages = listOf(AssistantMessage("user", "request"))
+        for (protocol in AssistantProtocol.protocols) {
+            val plain = AssistantProtocol.request(AssistantConnection("https://model.example/v1", "chosen", protocol), "contract", messages)
+            assertNull("$protocol must not send tools unless enabled", plain["tools"])
+            val enabled = AssistantProtocol.request(
+                AssistantConnection("https://model.example/v1", "chosen", protocol, codexCompat = true), "contract", messages, codexSession = "fixture-session")
+            assertTrue(enabled.getValue("stream").jsonPrimitive.boolean)
+            if (protocol == "anthropic") {
+                assertNull("anthropic never uses the Codex shape", enabled["tools"])
+                assertNull(enabled["prompt_cache_key"])
+                continue
+            }
+            val tools = enabled.getValue("tools").jsonArray
+            assertEquals(listOf("bash", "read"), tools.map {
+                val tool = it.jsonObject
+                if (protocol == "responses") tool.getValue("name").jsonPrimitive.content
+                else tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
+            })
+            tools.forEach {
+                val tool = it.jsonObject
+                val descriptor = if (protocol == "responses") tool else tool.getValue("function").jsonObject
+                assertEquals("function", tool.getValue("type").jsonPrimitive.content)
+                if (protocol == "responses") assertFalse("responses flattens the function", tool.containsKey("function"))
+                assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.",
+                    descriptor.getValue("description").jsonPrimitive.content)
+                val parameters = descriptor.getValue("parameters").jsonObject
+                assertEquals("object", parameters.getValue("type").jsonPrimitive.content)
+                assertTrue(parameters.getValue("properties").jsonObject.isEmpty())
+            }
+            if (protocol == "responses") {
+                assertEquals("auto", enabled.getValue("tool_choice").jsonPrimitive.content)
+                assertFalse(enabled.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+                assertEquals(listOf("reasoning.encrypted_content"), enabled.getValue("include").jsonArray.map { it.jsonPrimitive.content })
+                assertEquals("fixture-session", enabled.getValue("prompt_cache_key").jsonPrimitive.content)
+            } else {
+                assertNull("chat only adds tools", enabled["tool_choice"])
+                assertNull(enabled["parallel_tool_calls"])
+                assertNull(enabled["include"])
+                assertNull(enabled["prompt_cache_key"])
+            }
+        }
+        // Codex wins when a hand-edited profile sets both flags; Anthropic enables neither.
+        val both = AssistantConnection("https://model.example/v1", "m", "chat", openCodeCompat = true, codexCompat = true)
+        assertTrue(AssistantProtocol.codexEnabled(both))
+        assertFalse(AssistantProtocol.openCodeEnabled(both))
+        val bothBody = AssistantProtocol.request(both, "contract", messages)
+        assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.",
+            bothBody.getValue("tools").jsonArray.first().jsonObject.getValue("function").jsonObject.getValue("description").jsonPrimitive.content)
+        assertFalse(AssistantProtocol.codexEnabled(AssistantConnection("https://model.example/v1", "m", "anthropic", codexCompat = true)))
+        assertTrue(AssistantProtocol.codexEnabled(AssistantConnection("https://model.example/v1", "m", "responses", codexCompat = true)))
+        val generated = AssistantProtocol.request(AssistantConnection("https://model.example/v1", "m", "responses", codexCompat = true), "contract", messages)
+        val cacheKey = generated.getValue("prompt_cache_key").jsonPrimitive.content
+        assertEquals(cacheKey, UUID.fromString(cacheKey).toString())
     }
 
     @Test fun unstructuredMixedOrOversizedRepliesCannotProduceAProposal() {

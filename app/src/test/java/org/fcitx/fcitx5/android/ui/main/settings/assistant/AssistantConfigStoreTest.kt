@@ -113,6 +113,61 @@ class AssistantConfigStoreTest {
         assertEquals("third", AssistantConfigStore.secret(reloaded))
     }
 
+    @Test fun codexCompatRoundTripsPerProfileAndConflictsWithOpenCode() {
+        val plain = AssistantConnection("https://model.example/v1", "fixture-model", "chat")
+        assertFalse(plain.codexCompat)
+        assertTrue(AssistantConfigStore.save(plain, "fixture-key"))
+        val first = AssistantConfigStore.load()
+        assertFalse(first.codexCompat)
+        assertTrue(AssistantConfigStore.save(first.copy(codexCompat = true), null, provider = "Codex"))
+        val enabled = AssistantConfigStore.load()
+        assertTrue(enabled.codexCompat)
+        assertFalse(enabled.openCodeCompat)
+        assertTrue(AssistantConfigStore.profiles().first().codexCompat)
+        assertFalse(AssistantConfigStore.profiles().first().openCodeCompat)
+        AssistantConfigStore.approve(enabled)
+        assertTrue(AssistantConfigStore.authorized(enabled))
+        assertFalse(AssistantConfigStore.authorized(first))
+        // A legacy profiles entry without codexCompat keeps OpenCode only; missing flags default off.
+        JsVoiceSettingsStore.setValue(owner, "profiles", "[{\"id\":\"default\",\"provider\":\"Old\",\"endpoint\":\"https://model.example/v1\",\"model\":\"fixture-model\",\"protocol\":\"chat\",\"openCodeCompat\":true}]")
+        val legacy = AssistantConfigStore.profiles().single()
+        assertFalse(legacy.codexCompat)
+        assertTrue(legacy.openCodeCompat)
+        val legacyConnection = AssistantConfigStore.load()
+        assertTrue(legacyConnection.openCodeCompat)
+        assertFalse(legacyConnection.codexCompat)
+        // A new Codex profile keeps its own flag while the older OpenCode profile is selected separately.
+        assertTrue(AssistantConfigStore.save(AssistantConnection("https://model.example/v1", "fixture-model", "responses", codexCompat = true), "second", provider = "Codex", create = true))
+        val storedJson = Json.parseToJsonElement(JsVoiceSettingsStore.value(owner, "profiles")!!).jsonArray
+        assertTrue(storedJson[0].jsonObject.getValue("codexCompat").jsonPrimitive.boolean)
+        assertFalse(storedJson[0].jsonObject["openCodeCompat"]?.jsonPrimitive?.boolean ?: false)
+        assertFalse(storedJson[1].jsonObject["codexCompat"]?.jsonPrimitive?.boolean ?: false)
+        assertTrue(storedJson[1].jsonObject.getValue("openCodeCompat").jsonPrimitive.boolean)
+        val upgraded = AssistantConfigStore.load()
+        assertTrue(upgraded.codexCompat)
+        assertFalse(upgraded.openCodeCompat)
+        val upgradedId = AssistantConfigStore.profiles().first().id
+        AssistantConfigStore.select(AssistantConfigStore.profiles().last().id)
+        val fallback = AssistantConfigStore.load()
+        assertTrue(fallback.openCodeCompat)
+        assertFalse(fallback.codexCompat)
+        AssistantConfigStore.select(upgradedId)
+        val reloaded = AssistantConfigStore.load()
+        assertEquals(upgraded.copy(revision = reloaded.revision), reloaded)
+        assertTrue(reloaded.codexCompat)
+        assertEquals("second", AssistantConfigStore.secret(reloaded))
+        // Both flags on one saved connection normalize to Codex only; Anthropic never keeps either.
+        assertTrue(AssistantConfigStore.save(reloaded.copy(openCodeCompat = true, codexCompat = true), null))
+        val codexOnly = AssistantConfigStore.load()
+        assertTrue(codexOnly.codexCompat)
+        assertFalse(codexOnly.openCodeCompat)
+        assertTrue(AssistantConfigStore.save(codexOnly.copy(protocol = "anthropic"), null))
+        val anthropic = AssistantConfigStore.load()
+        assertEquals("anthropic", anthropic.protocol)
+        assertFalse(anthropic.codexCompat)
+        assertFalse(anthropic.openCodeCompat)
+    }
+
     @Test fun savingANewModelChangesRevisionAndRequiresNewHostApprovalWhileKeepingTheKey() {
         assertTrue(AssistantConfigStore.save(connection(), "fixture-key"))
         val first = AssistantConfigStore.load()

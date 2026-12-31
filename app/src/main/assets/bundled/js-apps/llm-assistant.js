@@ -1,4 +1,4 @@
-// LLM Assistant — Foxy v1.7 services/compatibility merged into the 中州鹅 adaptation.
+// LLM Assistant — Foxy v1.7 services/compatibility and Codex compatibility merged into the 中州鹅 adaptation.
 // 所有 API 地址由用户在设置中填写，本文件不内置官方地址、中转站地址或静态主机名单。
 // JS 负责三种协议的请求与结果解析；App 从配置提取主机名、询问授权并注入密钥。
 // 本适配版依赖中州鹅的动态端点授权，不适用于仅允许静态 hosts 声明的宿主。
@@ -66,6 +66,8 @@ const STRINGS = {
     serviceTextLimit: "Text processing supports up to 8192 characters per input and result.",
     opencodeCompat: "OpenCode compatibility",
     opencodeCompatDescription: "For Chat and Responses endpoints that require OpenCode headers and streaming replies. Leave off for ordinary APIs.",
+    codexCompat: "Codex compatibility",
+    codexCompatDescription: "Send Codex client headers and stream requests with placeholder tools. Enable only when your gateway requires Codex client identification.",
     invalidStreamingResult: "Invalid streaming response",
     provider: "Provider",
     providerDescription: "Prefer this configuration when its address and API key are set; otherwise use another configured service. No API address is built in.",
@@ -145,6 +147,8 @@ const STRINGS = {
     serviceTextLimit: "每次处理的输入和结果均不能超过 8192 个字符。",
     opencodeCompat: "OpenCode 兼容",
     opencodeCompatDescription: "用于要求 OpenCode 请求头和流式响应的 Chat、Responses 端点，普通 API 无需开启。",
+    codexCompat: "Codex 兼容模式",
+    codexCompatDescription: "发送 Codex 客户端请求头，并使用带占位工具的流式请求。仅在中转服务要求识别为 Codex 客户端时开启。",
     invalidStreamingResult: "流式响应格式无效",
     provider: "服务商",
     providerDescription: "此配置的地址和密钥齐全时优先使用，否则选择其他已配置服务。所有 API 地址均需自行填写。",
@@ -224,6 +228,8 @@ const STRINGS = {
     serviceTextLimit: "每次處理的輸入和結果均不能超過 8192 個字元。",
     opencodeCompat: "OpenCode 相容",
     opencodeCompatDescription: "用於要求 OpenCode 請求標頭和串流回應的 Chat、Responses 端點，一般 API 無需開啟。",
+    codexCompat: "Codex 相容模式",
+    codexCompatDescription: "傳送 Codex 用戶端標頭，並使用含佔位工具的串流請求。僅在中轉服務要求識別為 Codex 用戶端時開啟。",
     invalidStreamingResult: "串流回應格式無效",
     provider: "服務商",
     providerDescription: "此設定的位址和金鑰齊全時優先使用，否則選擇其他已設定服務。所有 API 位址均需自行填寫。",
@@ -569,13 +575,52 @@ function openCodeTools(protocol) {
     : {type: "function", function: {name, description, parameters}});
 }
 
+function codexCompatEnabled(settings, provider, protocol) {
+  const value = settings[provider.value + "CodexCompat"];
+  return protocol !== "anthropic" && (value === true || value === "true");
+}
+
+let codexSessionId = "";
+function codexHeaders() {
+  if (!codexSessionId) codexSessionId = randomUuid();
+  return {
+    "User-Agent": "codex_cli_rs/0.178.0",
+    "originator": "codex_cli_rs",
+    "session-id": codexSessionId,
+    "thread-id": codexSessionId,
+    "x-client-request-id": codexSessionId
+  };
+}
+
+// Compatibility descriptors only: this client never executes model tools.
+function codexTools(protocol) {
+  const description = "Unavailable in this client. Never call this tool; use the other tools instead.";
+  const parameters = {type: "object", properties: {}};
+  return ["bash", "read"].map(name => protocol === "responses"
+    ? {type: "function", name, description, parameters}
+    : {type: "function", function: {name, description, parameters}});
+}
+
 function textRequest(provider, settings, model, purpose, input, t) {
   const protocol = providerProtocol(provider, settings);
   const prompt = purpose.prefix + input;
   const system = plainTextEnabled(settings) ? t.systemRole + "\n" + t.plainTextInstruction : t.systemRole;
-  const useOpenCodeCompat = openCodeCompatEnabled(settings, provider, protocol);
-  const body = {model, stream: useOpenCodeCompat};
-  if (useOpenCodeCompat) body.tools = openCodeTools(protocol);
+  // Codex wins when a profile has both compatibility switches enabled.
+  const useCodexCompat = codexCompatEnabled(settings, provider, protocol);
+  const useOpenCodeCompat = !useCodexCompat && openCodeCompatEnabled(settings, provider, protocol);
+  const streaming = useCodexCompat || useOpenCodeCompat;
+  const body = {model, stream: streaming};
+  if (useCodexCompat) {
+    body.tools = codexTools(protocol);
+    if (protocol === "responses") {
+      body.tool_choice = "auto";
+      body.parallel_tool_calls = false;
+      body.include = ["reasoning.encrypted_content"];
+      body.prompt_cache_key = codexSessionId || (codexSessionId = randomUuid());
+    }
+  } else if (useOpenCodeCompat) {
+    body.tools = openCodeTools(protocol);
+  }
   if (protocol === "anthropic") {
     body.max_tokens = outputTokenLimit(provider, settings, t);
     body.system = system;
@@ -594,8 +639,10 @@ function textRequest(provider, settings, model, purpose, input, t) {
     method: "POST",
     ...transport,
     headers: {...transport.headers, "Content-Type": "application/json",
-      ...(useOpenCodeCompat ? {"Accept": "application/json, text/event-stream", ...openCodeHeaders()} : {})},
-    ...(useOpenCodeCompat ? {aiEventStream: true} : {}),
+      ...(useCodexCompat
+        ? {"Accept": "application/json, text/event-stream", ...codexHeaders()}
+        : useOpenCodeCompat ? {"Accept": "application/json, text/event-stream", ...openCodeHeaders()} : {})},
+    ...(streaming ? {aiEventStream: true} : {}),
     body: JSON.stringify(body)
   };
 }
@@ -1063,7 +1110,7 @@ function dialogSpec(t, title, purposeId, input, messageTone = "") {
 foxy.plugin.register({
   id: "llm-assistant",
   name: stringsFor(foxy.locale).name,
-  version: "1.25.0-fx",
+  version: "1.26.0-fx",
   hosts: [],
   features: [],
   configure(ui, locale) {
@@ -1095,6 +1142,9 @@ foxy.plugin.register({
       });
       ui.switch(provider.value + "OpenCodeCompat", t.opencodeCompat, false, {
         visibleWhen: when, description: t.opencodeCompatDescription
+      });
+      ui.switch(provider.value + "CodexCompat", t.codexCompat, false, {
+        visibleWhen: when, description: t.codexCompatDescription
       });
       ui.text(provider.value + "Model", t.model, provider.model, custom
         ? {visibleWhen: when, description: t.modelDescription}

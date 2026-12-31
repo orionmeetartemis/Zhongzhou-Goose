@@ -84,7 +84,7 @@ function harness({session = 'service', settings = {}, locale = 'zh-CN', noServic
 test('production metadata exposes eight modes and preserves empty hosts, endpoints and 20 named slots', () => {
   const h = harness({session: 'describe'});
   const meta = JSON.parse(h.evaluate('__meta()'));
-  assert.equal(meta.version, '1.25.0-fx');
+  assert.equal(meta.version, '1.26.0-fx');
   assert.equal(meta.version, manifest.version);
   assert.deepEqual(meta.hosts, []);
   assert.deepEqual(meta.features, []);
@@ -107,6 +107,7 @@ test('production metadata exposes eight modes and preserves empty hosts, endpoin
   assert.ok(fields.filter(field => field.key.endsWith('Url')).every(field => field.default === ''));
   assert.equal(fields.find(field => field.key === 'plainTextOutput').default, 'false');
   assert.equal(fields.find(field => field.key === 'custom20OpenCodeCompat').default, 'false');
+  assert.equal(fields.find(field => field.key === 'custom20CodexCompat').default, 'false');
   assert.equal(h.requests.length, 0);
   h.assertHeadless();
 });
@@ -256,6 +257,74 @@ test('Anthropic ignores the OpenCode option and keeps ordinary Messages transpor
   assert.deepEqual(await h.service(), {text: 'ok'});
   assert.equal(h.body().stream, false); assert.equal(h.body().tools, undefined);
   assert.equal(h.requests[0].headers['User-Agent'], undefined); h.assertHeadless();
+});
+
+test('Codex Chat sends reference headers and placeholder tools while reusing one session id', async () => {
+  const h = harness({settings: {custom20CodexCompat: 'true'}});
+  const stream = frame({choices: [{delta: {content: 'Hello'}}]}) +
+    frame({choices: [{delta: {content: ' world'}, finish_reason: 'stop'}]}) + 'data: [DONE]\n\n';
+  h.replies.push({body: stream}, {body: stream});
+  assert.deepEqual(await h.service(), {text: 'Hello world'});
+  assert.deepEqual(await h.service(), {text: 'Hello world'});
+  const [first, second] = h.requests;
+  const session = first.headers['session-id'];
+  assert.match(session, /^[0-9a-f-]{36}$/);
+  assert.equal(first.headers['User-Agent'], 'codex_cli_rs/0.178.0');
+  assert.equal(first.headers.originator, 'codex_cli_rs');
+  assert.equal(first.headers['thread-id'], session);
+  assert.equal(first.headers['x-client-request-id'], session);
+  assert.equal(second.headers['session-id'], session);
+  assert.equal(first.headers.Accept, 'application/json, text/event-stream');
+  assert.equal(first.headers['x-opencode-client'], undefined);
+  assert.equal(first.aiEventStream, true);
+  const body = h.body();
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.tools, ['bash', 'read'].map(name => ({type: 'function', function: {name,
+    description: 'Unavailable in this client. Never call this tool; use the other tools instead.',
+    parameters: {type: 'object', properties: {}}}})));
+  assert.equal(body.tool_choice, undefined);
+  assert.equal(body.prompt_cache_key, undefined);
+  h.assertHeadless();
+});
+
+test('Codex Responses adds placeholder tools and Responses-only compatibility fields', async () => {
+  const h = harness({settings: {custom20Protocol: 'responses', custom20CodexCompat: true}});
+  h.replies.push({body: frame({type: 'response.output_text.delta', delta: 'Hello '}) +
+    frame({type: 'response.output_text.delta', delta: 'world'}) +
+    frame({type: 'response.completed', response: responseAnswer('Hello world')})});
+  assert.deepEqual(await h.service(), {text: 'Hello world'});
+  const body = h.body();
+  assert.deepEqual(body.tools, ['bash', 'read'].map(name => ({type: 'function', name,
+    description: 'Unavailable in this client. Never call this tool; use the other tools instead.',
+    parameters: {type: 'object', properties: {}}})));
+  assert.equal(body.tool_choice, 'auto');
+  assert.equal(body.parallel_tool_calls, false);
+  assert.deepEqual(body.include, ['reasoning.encrypted_content']);
+  assert.equal(body.prompt_cache_key, h.requests[0].headers['session-id']);
+  assert.equal(body.stream, true);
+  assert.equal(h.requests[0].aiEventStream, true);
+  assert.equal(h.requests[0].headers['User-Agent'], 'codex_cli_rs/0.178.0');
+  h.assertHeadless();
+});
+
+test('Codex takes precedence over OpenCode and Anthropic ignores Codex', async () => {
+  const both = harness({settings: {custom20CodexCompat: 'true', custom20OpenCodeCompat: 'true'}});
+  both.replies.push({body: answer('ok')});
+  assert.deepEqual(await both.service(), {text: 'ok'});
+  assert.equal(both.requests[0].headers['User-Agent'], 'codex_cli_rs/0.178.0');
+  assert.equal(both.requests[0].headers['x-opencode-client'], undefined);
+  assert.equal(both.body().tools[0].function.description,
+    'Unavailable in this client. Never call this tool; use the other tools instead.');
+  both.assertHeadless();
+  const anthropic = harness({settings: {custom20Protocol: 'anthropic', custom20CodexCompat: 'true'}});
+  anthropic.replies.push({body: {stop_reason: 'end_turn', content: [{type: 'text', text: 'ok'}]}});
+  assert.deepEqual(await anthropic.service(), {text: 'ok'});
+  assert.equal(anthropic.body().stream, false);
+  assert.equal(anthropic.body().tools, undefined);
+  assert.equal(anthropic.requests[0].headers['User-Agent'], undefined);
+  assert.equal(anthropic.requests[0].headers['session-id'], undefined);
+  assert.equal(anthropic.requests[0].aiEventStream, undefined);
+  anthropic.assertHeadless();
 });
 
 test('legacy Foxy ResponsesApi setting is read only when no explicit protocol is saved', async () => {

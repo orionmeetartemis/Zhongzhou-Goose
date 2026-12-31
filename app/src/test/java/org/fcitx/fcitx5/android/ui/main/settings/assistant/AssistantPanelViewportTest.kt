@@ -325,8 +325,9 @@ class AssistantPanelViewportTest {
             field(panel, "input").setText("Unsent request draft")
             saved = parcelCopy(panel.saveUiState())
             assertEquals(setOf("request", "endpoint", "model", "protocol", "configurationExpanded",
-                "provider", "creatingProfile", "editingRevision", "openCodeCompat"), saved.keySet())
+                "provider", "creatingProfile", "editingRevision", "openCodeCompat", "codexCompat"), saved.keySet())
             assertTrue(saved.getBoolean("openCodeCompat"))
+            assertFalse(saved.getBoolean("codexCompat"))
             assertFalse(saved.keySet().any { saved.get(it).toString().contains("must-not-enter-state") })
         }
         val callsBeforeRecreation = AssistantPanelClientShadow.calls
@@ -396,6 +397,50 @@ class AssistantPanelViewportTest {
             button(panel, "configure").performClick()
             assertTrue(openCode.isChecked)
             assertTrue(openCode.isEnabled)
+        }
+    }
+
+    @Test fun codexCompatSavesWithChatAndResponsesAndIsExclusiveWithOpenCode() {
+        page { panel, _ ->
+            layout(panel)
+            button(panel, "configure").performClick()
+            val protocol: MaterialSpinner = ReflectionHelpers.getField(panel, "protocol")
+            val openCode: android.widget.CheckBox = ReflectionHelpers.getField(panel, "openCodeCompat")
+            val codex: android.widget.CheckBox = ReflectionHelpers.getField(panel, "codexCompat")
+            assertEquals(panel.context.getString(R.string.assistant_codex_compat), codex.text.toString())
+            assertTrue(codex.isEnabled)
+            assertFalse(codex.isChecked)
+            openCode.performClick(); idle()
+            assertTrue(openCode.isChecked)
+            codex.performClick(); idle()
+            assertTrue(codex.isChecked)
+            assertFalse("Checking Codex clears OpenCode", openCode.isChecked)
+            openCode.performClick(); idle()
+            assertTrue(openCode.isChecked)
+            assertFalse("Checking OpenCode clears Codex", codex.isChecked)
+            codex.performClick(); idle()
+            protocol.setSelection(1); idle()
+            assertEquals("Spinner still responses after layout", 1, protocol.selectedItemPosition)
+            val status: TextView = ReflectionHelpers.getField(panel, "status")
+            status.text = ""
+            namedButton(panel, R.string.assistant_save_connection).performClick(); idle()
+            val saved = AssistantConfigStore.load()
+            assertEquals("Save status was: " + status.text, "responses", saved.protocol)
+            assertTrue(saved.codexCompat)
+            assertFalse(saved.openCodeCompat)
+            // Reopening reflects the stored flag; Anthropic disables both and clears them on save.
+            button(panel, "configure").performClick()
+            assertTrue(codex.isChecked)
+            assertTrue(codex.isEnabled)
+            assertFalse(openCode.isChecked)
+            protocol.setSelection(2); idle()
+            assertFalse("Anthropic never uses the Codex shape", codex.isEnabled)
+            assertFalse(openCode.isEnabled)
+            namedButton(panel, R.string.assistant_save_connection).performClick(); idle()
+            val anthropic = AssistantConfigStore.load()
+            assertEquals("anthropic", anthropic.protocol)
+            assertFalse(anthropic.codexCompat)
+            assertFalse(anthropic.openCodeCompat)
         }
     }
 

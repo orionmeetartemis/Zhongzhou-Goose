@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.InetAddress
 import java.net.Proxy
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -153,6 +154,86 @@ class AssistantClientTest {
             assertNull(request.getHeader("x-opencode-request"))
             val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
             assertNull(body["tools"])
+        } finally { server.shutdown() }
+    }
+
+    @Test fun codexCompatibilitySendsReferenceHeadersAndReusesOneSessionId() = runBlocking {
+        val (server, transport) = server()
+        try {
+            val client = AssistantClient(transport, { "fixture-secret" }, { true })
+            val sessions = mutableListOf<String>()
+            for (protocol in AssistantProtocol.protocols) {
+                server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    sse(protocol, "{\"message\":\"hello\",\"operations\":[]}")))
+                val response = withTimeout(10_000) { client.complete(
+                    AssistantConnection(server.url("/v1").toString(), "fixture-model", protocol, codexCompat = true), "contract",
+                    listOf(AssistantMessage("user", "request"))) { }
+                }
+                assertEquals("hello", response.getValue("message").jsonPrimitive.content)
+                val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+                val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                if (protocol == "anthropic") {
+                    assertNull(request.getHeader("session-id"))
+                    assertNull(request.getHeader("thread-id"))
+                    assertNull(request.getHeader("x-client-request-id"))
+                    assertNull(request.getHeader("originator"))
+                    assertEquals("text/event-stream", request.getHeader("Accept"))
+                    assertNull(body["prompt_cache_key"])
+                } else {
+                    assertEquals("codex_cli_rs/0.178.0", request.getHeader("User-Agent"))
+                    assertEquals("codex_cli_rs", request.getHeader("originator"))
+                    val session = request.getHeader("session-id")!!
+                    assertEquals(UUID.fromString(session).toString(), session)
+                    assertEquals(session, request.getHeader("thread-id"))
+                    assertEquals(session, request.getHeader("x-client-request-id"))
+                    assertNull("Codex never sends OpenCode headers", request.getHeader("x-opencode-client"))
+                    assertNull(request.getHeader("x-opencode-session"))
+                    assertNull(request.getHeader("x-opencode-request"))
+                    sessions += session
+                    assertEquals("application/json, text/event-stream", request.getHeader("Accept"))
+                    assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+                    assertEquals(listOf("bash", "read"), body.getValue("tools").jsonArray.map {
+                        val tool = it.jsonObject
+                        if (protocol == "responses") tool.getValue("name").jsonPrimitive.content
+                        else tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
+                    })
+                    if (protocol == "responses") {
+                        assertEquals(session, body.getValue("prompt_cache_key").jsonPrimitive.content)
+                        assertEquals("auto", body.getValue("tool_choice").jsonPrimitive.content)
+                        assertFalse(body.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+                        assertEquals(listOf("reasoning.encrypted_content"), body.getValue("include").jsonArray.map { it.jsonPrimitive.content })
+                    } else {
+                        assertNull(body["prompt_cache_key"])
+                        assertNull(body["tool_choice"])
+                        assertNull(body["parallel_tool_calls"])
+                        assertNull(body["include"])
+                    }
+                }
+            }
+            // One stable session for every request from this client; all three Codex headers carry it.
+            assertEquals(2, sessions.size)
+            assertEquals(setOf(sessions.first()), sessions.toSet())
+        } finally { server.shutdown() }
+    }
+
+    @Test fun codexWinsOverOpenCodeWhenBothFlagsAreSet() = runBlocking {
+        val (server, transport) = server()
+        try {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sse("responses", "{\"message\":\"hello\",\"operations\":[]}")))
+            withTimeout(10_000) { AssistantClient(transport, { "fixture-secret" }, { true }).complete(
+                AssistantConnection(server.url("/v1").toString(), "fixture-model", "responses", openCodeCompat = true, codexCompat = true), "contract",
+                listOf(AssistantMessage("user", "request"))) { }
+            }
+            val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("codex_cli_rs/0.178.0", request.getHeader("User-Agent"))
+            assertNull(request.getHeader("x-opencode-client"))
+            assertNull(request.getHeader("x-opencode-session"))
+            assertNull(request.getHeader("x-opencode-request"))
+            assertNotNull(request.getHeader("session-id"))
+            val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+            assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.",
+                body.getValue("tools").jsonArray.first().jsonObject.getValue("description").jsonPrimitive.content)
         } finally { server.shutdown() }
     }
 
