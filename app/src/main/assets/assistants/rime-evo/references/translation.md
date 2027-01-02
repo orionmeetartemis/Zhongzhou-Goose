@@ -7,20 +7,22 @@
 EVO 通过 `build/$name` 的 `type: auxiliary` 构建独立辅助资源，`aux` 子组可由 `type: auxiliary` 的单选设置选中。翻译器用 `aux: $name` 或引用该变量。编译及查询遵循当前词库词条附带的编码和组转写。用 `aux/.../.../abbrev` 声明弱辅助码，用 `display` 区分显示码。实际方案中直接辅助和后置辅助要分别核对。
 
 - `direct_aux_mode` 有 `off`、`char`、`word` 三态。真辅码、弱辅码和完整自然音节同码时，回放选词之后是否还保留应该继续翻译的音节。
+- 主翻译器 `enable_aux_yield` 默认关闭。仅逐字辅在末尾追加一个辅助码字母且首选文字不变时，若新列表前两项是不同的完整匹配字词，则交换新列表前两项。移动光标、组句、预测和前缀匹配不触发。此功能与面板辅助栏独立。
 - 后置辅助由 `auxiliary_suffix_segmentor/trigger` 界定，确认一段后测试辅助后缀消费及后续原码。反查前缀相同的方案按 processor 顺序和 tag 分流。
 - 读音反查、辅助显示以及反查注释分别查 Reverse 字典、辅助资源和 filter。Lua 中使用对应资源和组，绑定细节见 [EVO Lua](lua.md)。
 - `charset` 策略从 Rewrite 数据读取单字的属性。独立翻译器均可声明 `charset: policy_name`。规则可随普通 option 开关，启用的 base 与 addlist 合并，blacklist 优先排除。只处理系统单汉字，正常词组和用户词沿自身路径。组句在同音词取舍前应用准入。配置见 `docs/charset.zh-CN.md`。
 
 ## 原生复写
 
-用 `type: rewrite` 声明数据，`rewriter@注释名` 消费同名空间的 `data`。源 TSV 每行是键、TAB、值。普通文件按列表顺序加载。需要预设转换时，在同一资源选择 `files` 或 `preset` 之一。预设的阶段、源路径等由 `src/rime/lever/rewrite_preset.cc` 解释。英文大小写查找可显式设置 `ascii_lowercase_fallback`。
+用 `type: rewrite` 声明数据，`rewriter@注释名` 消费同名空间的 `data`。源 TSV 用 Tab 分隔键和值。`lookup` 候选可加第三列分类注释，重复键可按顺序提供多项。普通文件按列表顺序加载。需要预设转换时，在同一资源选择 `files` 或 `preset` 之一。预设的阶段、源路径等由 `src/rime/lever/rewrite_preset.cc` 解释。英文大小写查找可显式设置 `ascii_lowercase_fallback`。
 
 | 模式 | 用法 |
 | --- | --- |
 | `replace` | 替换输出，例如字形转换。 |
 | `derive` | 生成派生候选，例如正文到表情。 |
 | `comment` | 附加注释，例如固定翻译和拆分。 |
-| `abbrev` | 根据当前输入按指定位置插入词条，使用 `insert_position`、`insert_count` 并检查覆盖区间。 |
+| `lookup` | 新方案显式指定 `match_source` 和 `output`。普通候选用 `menu`，可点击简码用 `aux_menu`，只读消息用 `tips`。见[面板与回退](panel.md)。 |
+| `abbrev` | 旧简码模式默认匹配输入。迁移时保留必要的 `candidate_type: abbrev` 和旧菜单的 `insert_position`、`insert_count`。 |
 
 `option: true` 总是启用，字符串为普通选项名，列表表示其中任一启用。用 `tags`、`excluded_types`、`promote_on_types` 和 `candidate_type` 限定范围。需要词组级替换时检查 `enable_sentence`、词边界和读音。按原码插入的词条需单独验证真实字词学习和前端可移动能力。
 

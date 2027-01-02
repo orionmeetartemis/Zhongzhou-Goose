@@ -9,7 +9,9 @@
 
 数字／文本编辑用途仍按当前方案有效套装解析。旧数字偏好 `@wanxiang-number` 已退役并规范为自动，不再有“万象专用数字盘”选择器；万象IME 套装自己的数字布局仍保留。需要新增用途条目时由原生「从模板新建布局…」创建当前套装草稿，助手不跨 entry 建立或绑定目标。
 
-文本编辑面板支持普通 14 键型中的 12 种，排除 PlaceholderKey 和 StickyModifierKey。总计 1..32 行、≤512 键。任一键出现 `column`、`columnSpan` 或 `rowSpan`，整份就进入网格模式：
+**数字盘**可以使用与主键盘相同的[显式网格](<format.md#grid>)。例如两行高的回车只写一个带 `rowSpan:2` 的 `ReturnKey`。普通辅助栏和 T9 功能键各用一维按键数组。
+
+**常规文本编辑面板**使用二维行数组。外层数组下标决定 `row`，格子位置只写在行内各键上。这里的网格与 `type:"grid"` 区段分开处理，使用[编辑网格示例](<../examples/04-editing-grid.json>)。文本编辑面板支持普通 14 键型中的 12 种，排除 PlaceholderKey 和 StickyModifierKey。总计 1..32 行、≤512 键。任一键出现 `column`、`columnSpan` 或 `rowSpan`，整份就进入网格模式：
 
 | 字段 | 约束 |
 | --- | --- |
@@ -19,11 +21,11 @@
 
 网格重叠、坏坐标、坏键或不支持键型拒绝整个自定义编辑布局；普通行模式可以跳过坏键。箭头没有显式 Repeat 时可从点击动作自动重复。编辑面板先用键型预设 Press/LongPress，再回退 keyJson.tap/longPress，不能把普通键盘的“非 MacroKey 忽略 tap”规则原样套过来。([P11](<sources.md#p11>))
 
-[编辑网格示例](<../examples/04-editing-grid.json>)单独提供 editor 条目；需在手机文本编辑布局偏好中选择相应目标或让自动规则命中。示例中“选择”键使用 `{"type":"edit","action":"toggleSelection"}` 切换面板的选择状态；“全选”用 selectAll，“复制”用 copy。键面标签不会替代动作。网格 column 不是普通键盘行的通用宽度，网页普通键盘预览不能证明网格已按 Android 面板排布。
+示例单独提供 editor 条目，需在手机文本编辑布局偏好中选择相应目标或让自动规则命中。示例中“选择”键使用 `{"type":"edit","action":"toggleSelection"}` 切换面板的选择状态；“全选”用 selectAll，“复制”用 copy。键面标签不会替代动作。网格 column 不是普通键盘行的通用宽度，网页普通键盘预览不能证明网格已按 Android 面板排布。
 
 ## text_editor 旧触控板底部栏
 
-根键 `text_editor` 用于 Foxy 触控板模式的专用底栏；这里的 Foxy 是中州鹅 UI 内的模式名，不是另一套 JSON 文法。栏高固定 50dp，读取默认普通排列，不按 schema/split 选择，也不套普通行高/合成态逻辑。空配置时显示的参考六键不是自动写回的数据。它被编辑布局自动检测排除，但仍可显式选择。不要把它当普通编辑网格的同义名字。([P11](<sources.md#p11>)、[E1](<sources.md#e1>))
+根键 `text_editor` 用于 Foxy 触控板模式的专用底栏；这里的 Foxy 是中州鹅 UI 内的模式名，不是另一套 JSON 文法。栏高固定 50dp，使用普通行数组，读取默认普通排列，不按 schema/split 选择，也不套普通行高/合成态逻辑。空配置时显示的参考六键不是自动写回的数据。它被编辑布局自动检测排除，但仍可显式选择。不要把它当普通编辑网格的同义名字。([P11](<sources.md#p11>)、[E1](<sources.md#e1>))
 
 <a id="buttons"></a>
 ## ButtonsLayout 工具栏和状态区

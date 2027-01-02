@@ -2,7 +2,9 @@
 package org.fcitx.fcitx5.android.core
 
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
@@ -13,23 +15,43 @@ import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.RadioButton
+import android.widget.TextView
+import androidx.core.view.allViews
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import org.fcitx.fcitx5.android.BuildConfig
+import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.directrime.Native
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.engine.RimeEngineSelection
 import org.fcitx.fcitx5.android.core.engine.RimeEngineStore
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.data.BundledPresets
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.theme.IconTheme
+import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.input.InputView
+import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
+import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateViewAdapter
+import org.fcitx.fcitx5.android.input.keyboard.AuxBarSymbolAdapter
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction
+import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
+import org.fcitx.fcitx5.android.input.keyboard.KeyView
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.keyboard.NumberKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.MacroKey
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboardLayoutState
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.ui.main.MainActivity
+import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.manager.SubModeManager
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeImportActivity
 import org.fcitx.fcitx5.android.utils.config.ConfigDescriptor
@@ -39,6 +61,8 @@ import org.junit.After
 import org.junit.Test
 import org.junit.Rule
 import org.junit.rules.TestName
+import kotlinx.serialization.json.Json
+import org.fcitx.fcitx5.android.data.RimeResourceImports
 import java.io.File
 import java.io.FileInputStream
 
@@ -140,10 +164,27 @@ class DirectRimeFrontendTest {
             if (testName.methodName == "newSessionsRespectRimeSchemaOrder") {
                 default.appendText("\nswitcher:\n  fix_schema_list_order: true\n")
             }
-            if (testName.methodName == "wanxiangAdvancedReadsPreserveDeployedFilesAndChineseInput") {
-                File(directory, "wanxiang.schema.yaml").writeText(File(directory, "direct_smoke.schema.yaml").readText()
-                    .replace("schema_id: direct_smoke", "schema_id: wanxiang"))
+            if (testName.methodName == "wanxiangNineKeySeparatesAndSwipesOnTheRealKeyboard") {
+                writeWanxiangNineKeyFixture(directory)
+                default.writeText(default.readText().replace("schema: direct_smoke", "schema: wanxiang_9key"))
+            }
+            val numberPad = testName.methodName == "wanxiangNumberPadRoutesCalculatorAndLiteralOperators"
+            if (numberPad || testName.methodName == "wanxiangAdvancedReadsPreserveDeployedFilesAndChineseInput") {
+                var schema = File(directory, "direct_smoke.schema.yaml").readText()
+                    .replace("schema_id: direct_smoke", "schema_id: wanxiang")
+                if (numberPad) {
+                    // A real V composition routes operators to Rime. Outside it the same key is literal.
+                    schema = schema.replace("alphabet: ", "alphabet: V+")
+                    File(directory, "direct_smoke.dict.yaml").appendText("\n算\tV\t1000\n加\tV+\t1000\n")
+                }
+                File(directory, "wanxiang.schema.yaml").writeText(schema)
                 default.writeText(default.readText().replace("schema: direct_smoke", "schema: wanxiang"))
+            }
+            if (testName.methodName == "catalogRetryReadsRepairedManifestInTheSameDeployment") {
+                File(directory, "${RimeResourceImports.DIRECTORY}/manifest.json").apply {
+                    check(parentFile!!.isDirectory || parentFile!!.mkdirs())
+                    writeText("{")
+                }
             }
             if (testName.methodName == "redeployReloadsLuaAndSchema") writeReloadFixture(directory, "部署前", "before")
         }
@@ -231,6 +272,26 @@ class DirectRimeFrontendTest {
         check(text.contains("translator:\n"))
         schema.writeText(text.replace("translator:\n", "translator:\n  preedit_format:\n    - 'xform/^(.)(.*)$/${'$'}1 ${'$'}2/'\n"))
         File(directory, "direct_smoke.dict.yaml").appendText("\n奶\tnai\t200\n")
+    }
+
+    @Test fun catalogRetryReadsRepairedManifestInTheSameDeployment(): Unit = runBlocking {
+        val manifest = File(context.getExternalFilesDir(null), "data/$profile/${RimeResourceImports.DIRECTORY}/manifest.json")
+        connection.runOnReady {
+            suspend fun read(path: String = "resource-imports") = Json.decodeFromString<RimeResourceImports.Catalog>(
+                getAddonSubConfig("rime", path)["Catalog"].value)
+            assertTrue(runCatching { read() }.exceptionOrNull() is kotlinx.serialization.SerializationException)
+            manifest.writeText("{}")
+            val first = read()
+            assertTrue(first.manifest.assets.isEmpty())
+            manifest.writeText("{")
+            assertTrue(runCatching { read("resource-imports-refresh") }.exceptionOrNull() is kotlinx.serialization.SerializationException)
+            val corrected = RimeResourceImports.Manifest(assets = listOf(
+                RimeResourceImports.Asset(RimeResourceImports.Kind.DICTIONARY, "corrected.dict.yaml", "corrected")))
+            manifest.writeText(Json.encodeToString(corrected))
+            val retried = read()
+            assertEquals(first.revision, retried.revision)
+            assertEquals(corrected, retried.manifest)
+        }
     }
 
     @Test fun nativeSnapshotsShareOnlyEqualDisplayArrays(): Unit = runBlocking {
@@ -1137,6 +1198,41 @@ end
         }
     }
 
+    /** Exercise the upstream binding in isolation. The translator exposes Rime's actual raw
+     * input as a candidate so assertions do not depend on a dictionary or a preedit style. */
+    private fun writeWanxiangNineKeyFixture(directory: File) {
+        val modules = File(directory, "lua/wanxiang").apply { check(isDirectory || mkdirs()) }
+        for (name in listOf("wanxiang.lua", "key_binder.lua")) {
+            instrumentation.context.assets.open("wanxiang-key-test/$name").use { input ->
+                File(modules, name).outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        File(directory, "lua/nine_key_raw.lua").writeText("""
+            return function(input, seg, env)
+                if seg:has_tag("abc") then
+                    yield(Candidate("raw", seg.start, seg._end, "raw:" .. env.engine.context.input, ""))
+                end
+            end
+        """.trimIndent())
+        File(directory, "wanxiang_9key.schema.yaml").writeText("""
+            schema: {schema_id: wanxiang_9key, name: 万象九键回归, version: '1'}
+            switches: [{name: ascii_mode, reset: 0}]
+            engine:
+              processors: [lua_processor@*wanxiang.key_binder, speller, punctuator, selector, navigator, express_editor]
+              segmentors: [abc_segmentor, punct_segmentor, fallback_segmentor]
+              translators: [punct_translator, lua_translator@*nine_key_raw]
+            speller:
+              alphabet: '987654320'
+              initials: '987654320'
+              delimiter: " '"
+            key_binder:
+              bindings: [{accept: 1, send_sequence: '{apostrophe}'}]
+            punctuator:
+              half_shape: {"1": ["1", "@", ".", "/", ":", "_", "-", "#"]}
+              full_shape: {"1": ["１", "＠", "．", "／", "：", "＿", "－", "＃"]}
+        """.trimIndent())
+    }
+
     private fun writePunctuationFixture(directory: File) {
         val schema = File(directory, "direct_smoke.schema.yaml")
         val text = schema.readText().replace("\r\n", "\n")
@@ -1155,8 +1251,20 @@ end
             """.trimIndent() + "\n")
     }
 
+    @Test fun wanxiangNineKeySeparatesAndSwipesOnTheRealKeyboard(): Unit = runBlocking {
+        keyboardTouchScenario(false, layout = TouchLayout.WanxiangNine)
+    }
+
+    @Test fun wanxiangNumberPadRoutesCalculatorAndLiteralOperators(): Unit = runBlocking {
+        keyboardTouchScenario(false, layout = TouchLayout.WanxiangNumber)
+    }
+
     @Test fun symbolKeysAndPopupsUseRimePunctuation(): Unit = runBlocking {
-        keyboardTouchScenario(false, punctuation = true)
+        keyboardTouchScenario(false, layout = TouchLayout.Punctuation)
+    }
+
+    @Test fun retainedKeyboardRefreshesIconThemeAfterPicker(): Unit = runBlocking {
+        keyboardTouchScenario(false, layout = TouchLayout.IconTheme)
     }
 
     @Test fun originalKeyboardCanTypeUsingTouch(): Unit = runBlocking { keyboardTouchScenario(false) }
@@ -1164,7 +1272,7 @@ end
     @Test fun immediateTypingAndCandidateTapAfterRebind(): Unit = runBlocking { keyboardTouchScenario(true) }
 
     @Test fun letterMacroTouchesComposeAndCommitOnce(): Unit = runBlocking {
-        keyboardTouchScenario(false, macroLetters = true)
+        keyboardTouchScenario(false, layout = TouchLayout.LetterMacros)
     }
 
     @Test fun statusAreaModeMenuFollowsTouchSwitches(): Unit = runBlocking {
@@ -1296,6 +1404,11 @@ end
         }
     }
 
+    private fun visibleCandidateHolder(list: RecyclerView, text: String): CandidateViewHolder? =
+        (0 until list.childCount).asSequence()
+            .mapNotNull { list.getChildViewHolder(list.getChildAt(it)) as? CandidateViewHolder }
+            .firstOrNull { it.itemView.isShown && it.candidate.text == text }
+
     @Test fun candidateActionMenuCannotOutliveItsEditor(): Unit = runBlocking {
         val component = "${context.packageName}/org.fcitx.fcitx5.android.input.FcitxInputMethodService"
         val previous = shell("settings get secure default_input_method")
@@ -1379,9 +1492,10 @@ end
                     // A matching word alone may still belong to an earlier candidate publication.
                     if (field.get(view) != producerContext) return@runOnMainSync
                     val anchor = descendants(view)
-                        .filterIsInstance<org.fcitx.fcitx5.android.input.keyboard.CustomGestureView>()
-                        .firstOrNull { root -> descendants(root).filterIsInstance<android.widget.TextView>()
-                            .any { it.text.toString() == "你" } } ?: return@runOnMainSync
+                        .filterIsInstance<RecyclerView>()
+                        .filter { it.adapter is HorizontalCandidateViewAdapter }
+                        .firstNotNullOfOrNull { visibleCandidateHolder(it, "你")?.ui?.root }
+                        ?: return@runOnMainSync
                     assertTrue("Candidate view must handle events", view.handleEvents)
                     assertTrue("The original view must own the service", view.service.inputView === view)
                     assertNotNull("The editor session must still be active", view.service.editorSession.capture())
@@ -1672,16 +1786,104 @@ end
         }
     }
 
-    private suspend fun keyboardTouchScenario(
-        immediate: Boolean,
-        punctuation: Boolean = false,
-        macroLetters: Boolean = false,
-    ) {
+    private suspend fun verifyNineKeyGestures(editor: EditText, tap: (String) -> Unit, separator: () -> Rect) {
+        suspend fun expectWord(word: String) = withTimeout(10_000) {
+            while (connection.runOnReady { getCandidates(0, 16).none { it.text == word } }) delay(40)
+        }
+        connection.runOnReady { reset(); setRimeOption("ascii_mode", false); setRimeOption("full_shape", false) }
+        tap("分词")
+        expectWord("@")
+        tap("分词")
+        connection.runOnReady { sendKey("space") }
+        assertEquals("@", withTimeout(10_000) { commits.receive() })
+        tap("ABC")
+        expectWord("raw:2")
+        tap("分词")
+        expectWord("raw:2'")
+        tap("DEF")
+        expectWord("raw:2'3")
+        connection.runOnReady { reset() }
+        val rect = separator()
+        val down = SystemClock.uptimeMillis()
+        fun pointer(action: Int, dy: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                rect.exactCenterX(), rect.exactCenterY() + dy, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+        }
+        val distance = -48f * context.resources.displayMetrics.density
+        pointer(MotionEvent.ACTION_DOWN, 0f)
+        try {
+            SystemClock.sleep(30)
+            pointer(MotionEvent.ACTION_MOVE, distance / 2)
+            pointer(MotionEvent.ACTION_MOVE, distance)
+            pointer(MotionEvent.ACTION_UP, distance)
+        } catch (error: Throwable) {
+            runCatching { pointer(MotionEvent.ACTION_CANCEL, distance) }
+                .exceptionOrNull()?.let(error::addSuppressed)
+            throw error
+        }
+        await("Swiping up on the separator must insert one literal digit into the Android editor") {
+            var text = ""
+            instrumentation.runOnMainSync { text = editor.text.toString() }
+            text == "@1"
+        }
+    }
+
+    private suspend fun verifyIconThemeAfterPicker(input: InputView) {
+        val prefs = FcitxApplication.getInstance().directBootAwareContext.getSharedPreferences("icon_theme", 0)
+        val savedName = prefs.getString("active_icon_theme", null)
+        val original = IconThemeManager.activeTheme
+        fun icons(color: String) = IconTheme(name = "retained-keyboard", icons = mapOf(
+            "keys.backspace" to """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="$color"/></svg>"""
+        ))
+        fun backspace(): ImageView = input.allViews.filterIsInstance<KeyView>()
+            .first { it.isShown && it.themedIconSlot == "keys.backspace" }
+            .allViews.filterIsInstance<ImageView>().first { it.isShown }
+        fun centerPixel(): Int {
+            val bitmap = (backspace().drawable as BitmapDrawable).bitmap
+            return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                val manager = InputView::class.java.getDeclaredField("windowManager").apply { isAccessible = true }
+                    .get(input) as InputWindowManager
+                val window = manager.currentWindowOrNull() as KeyboardWindow
+                val retained = window.currentKeyboard
+                IconThemeManager.selectTheme(icons("#FF0000"))
+                assertEquals(Color.RED, centerPixel())
+                val originalDrawable = backspace().drawable
+                manager.attachWindow(PickerWindow.Key.Symbol)
+                manager.attachWindow(KeyboardWindow)
+                assertSame("An unchanged theme must reuse its icon", originalDrawable, backspace().drawable)
+                manager.attachWindow(PickerWindow.Key.Symbol)
+                assertTrue(manager.currentWindowOrNull() is PickerWindow)
+                IconThemeManager.selectTheme(icons("#0000FF"))
+                manager.attachWindow(KeyboardWindow)
+                assertSame(window, manager.currentWindowOrNull())
+                assertSame(retained, window.currentKeyboard)
+                assertEquals("A same-name edit made in the picker must reach the retained keys", Color.BLUE, centerPixel())
+            }
+            instrumentation.waitForIdleSync()
+            shell("screencap -p /data/local/tmp/direct-frontend-icon-return.png")
+        } finally {
+            withContext(Dispatchers.Main) {
+                IconThemeManager.selectTheme(original)
+                prefs.edit().putString("active_icon_theme", savedName).apply()
+            }
+        }
+    }
+
+    private enum class TouchLayout { Default, Punctuation, LetterMacros, WanxiangNumber, WanxiangNine, IconTheme }
+
+    private suspend fun keyboardTouchScenario(immediate: Boolean, layout: TouchLayout = TouchLayout.Default) {
         val component = "${context.packageName}/org.fcitx.fcitx5.android.input.FcitxInputMethodService"
         val previous = shell("settings get secure default_input_method")
         val enabled = component in shell("ime list -s")
         val prefs = AppPrefs.getInstance()
         val oldFloating = prefs.candidates.mode.getValue()
+        val oldNumeric = prefs.keyboard.numericLayoutOverride.getValue()
         val oldLayout = prefs.keyboard.textKeyboardLayoutProfile.getValue()
         var activity: RimeImportActivity? = null
         var hintView: InputView? = null
@@ -1723,7 +1925,15 @@ end
             shell("settings put secure show_ime_with_hard_keyboard 1")
             instrumentation.runOnMainSync {
                 prefs.candidates.mode.setValue(FloatingCandidatesMode.Disabled)
-                prefs.keyboard.textKeyboardLayoutProfile.setValue(if (macroLetters) "水彩" else "default")
+                if (layout == TouchLayout.WanxiangNumber) {
+                    // Discover the numeric entry within the active Wanxiang profile.
+                    prefs.keyboard.numericLayoutOverride.setValue("")
+                }
+                prefs.keyboard.textKeyboardLayoutProfile.setValue(when (layout) {
+                    TouchLayout.LetterMacros -> "水彩"
+                    TouchLayout.WanxiangNine, TouchLayout.WanxiangNumber -> BundledPresets.WANXIANG_PROFILE
+                    else -> "default"
+                })
             }
             shell("ime enable $component"); shell("ime set $component")
             val beforeShowBinding = if (immediate) androidBinding() else null
@@ -1741,18 +1951,21 @@ end
             fun key(text: String, root: View? = null): Rect? {
                 var result: Rect? = null
                 instrumentation.runOnMainSync {
+                    fun bounds(view: View): Rect? {
+                        val rect = Rect()
+                        if (!view.getGlobalVisibleRect(rect) || rect.isEmpty) return null
+                        val origin = IntArray(2)
+                        view.getLocationOnScreen(origin)
+                        return Rect(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height)
+                    }
                     fun find(view: android.view.View): Rect? {
                         if (!view.isShown) return null
+                        if (view is RecyclerView && view.adapter is HorizontalCandidateViewAdapter) {
+                            return visibleCandidateHolder(view, text)?.itemView?.let(::bounds)
+                        }
                         if (view is org.fcitx.fcitx5.android.input.AutoScaleTextView) {
                             val label = view.text.toString().trim()
-                            if (label.equals(text, ignoreCase = true) || (text == "你" && label.startsWith(text))) {
-                                val rect = Rect()
-                                if (view.getGlobalVisibleRect(rect) && !rect.isEmpty) {
-                                    val origin = IntArray(2)
-                                    view.getLocationOnScreen(origin)
-                                    return Rect(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height)
-                                }
-                            }
+                            if (label.equals(text, ignoreCase = true)) return bounds(view)
                         }
                         if (view is android.view.ViewGroup) for (i in 0 until view.childCount)
                             find(view.getChildAt(i))?.let { return it }
@@ -1832,8 +2045,62 @@ end
                         "ime=${connection.runImmediately { inputMethodEntryCached }}", e)
                 }
             }
+            if (layout == TouchLayout.WanxiangNine) {
+                await("The real nine-key schema and keyboard must be active") { key("分词") != null && androidBinding(editor) != null }
+                verifyNineKeyGestures(editor, { tap(it) }, { requireNotNull(key("分词")) })
+                return
+            }
             await("Keyboard must be visible before mode switching") { key("n") != null }
-            if (macroLetters) {
+            if (layout == TouchLayout.IconTheme) {
+                await("The icon test must bind its editor") { androidBinding(editor) != null }
+                verifyIconThemeAfterPicker(requireNotNull(androidBinding(editor)?.service?.inputView))
+                tap("n")
+                expectPreedit("n")
+                return
+            }
+            if (layout == TouchLayout.WanxiangNumber) {
+                await("Numeric preset test must bind its editor") { androidBinding(editor) != null }
+                val input = requireNotNull(androidBinding(editor)?.service?.inputView)
+                instrumentation.runOnMainSync {
+                    val keyboard = input.allViews.filterIsInstance<TextKeyboard>().first { it.isShown }
+                    requireNotNull(keyboard.keyActionListener).onKeyAction(
+                        KeyAction.LayoutSwitchAction(NumberKeyboard.Name), KeyActionListener.Source.Keyboard)
+                }
+                await("The Wanxiang numeric entry must expose its T9 operators") { key("%", input) != null }
+                connection.runOnReady { setRimeOption("ascii_mode", false); sendKey('V') }
+                expectPreedit("V")
+                assertTrue(connection.runOnReady { isCalculatorInput() })
+                await("Operators must remain visible in calculator mode") { key("+", input) != null }
+                var measurements = ""
+                await("Four complete operator rows must fit the compact keyboard") {
+                    var ready = false
+                    instrumentation.runOnMainSync {
+                        val rv = input.allViews.filterIsInstance<RecyclerView>().firstOrNull { it.isShown && it.adapter is AuxBarSymbolAdapter }
+                        val rows = (0..3).mapNotNull { rv?.findViewHolderForAdapterPosition(it)?.itemView }
+                        ready = rows.size == 4 && rows.all { row ->
+                            val rect = Rect()
+                            row.height > 0 && row.getLocalVisibleRect(rect) && rect.height() >= row.height - 1
+                        }
+                        measurements = "viewport=${rv?.height}, rows=${rows.map { it.top to it.bottom }}"
+                    }
+                    ready
+                }
+                android.util.Log.i("WanxiangNumberTest", measurements)
+                shell("screencap -p /data/local/tmp/direct-frontend-wanxiang-number.png")
+                tap("+")
+                expectPreedit("V+")
+                connection.runOnReady { sendKey("space") }
+                assertEquals("加", withTimeout(10_000) { commits.receive() })
+                assertFalse(connection.runOnReady { isCalculatorInput() })
+                tap("+")
+                await("The calculator result and the following literal operator must both reach the editor") {
+                    var text = ""
+                    instrumentation.runOnMainSync { text = editor.text.toString() }
+                    text == "加+"
+                }
+                return
+            }
+            if (layout == TouchLayout.LetterMacros) {
                 await("The letter macro keyboard must bind its actual editor") { androidBinding(editor) != null }
                 val binding = requireNotNull(androidBinding(editor))
                 instrumentation.runOnMainSync {
@@ -1856,7 +2123,7 @@ end
                 assertNull("A candidate from letter macros must commit exactly once", withTimeoutOrNull(250) { commits.receive() })
                 return
             }
-            if (punctuation) {
+            if (layout == TouchLayout.Punctuation) {
                 await("Punctuation test must bind its actual editor") { androidBinding(editor) != null }
                 val symbolLabel = tapFirstStable(listOf(".", "。"))
                 await("The SymbolKey must let Rime convert period to Chinese punctuation") {
@@ -2160,6 +2427,10 @@ end
             activity?.let { instrumentation.runOnMainSync { it.finish() } }
             instrumentation.runOnMainSync {
                 prefs.candidates.mode.setValue(oldFloating)
+                if (layout == TouchLayout.WanxiangNumber) {
+                    TextKeyboard.releaseManualNumericLayout()
+                    prefs.keyboard.numericLayoutOverride.setValue(oldNumeric)
+                }
                 prefs.keyboard.textKeyboardLayoutProfile.setValue(oldLayout)
             }
             if (previous.isNotBlank() && previous != "null") shell("ime set $previous")

@@ -157,13 +157,32 @@ internal object TextEditingLayoutResolver {
         return null
     }
 
+    /**
+     * Resolve a flattened layout entry key against the nested JSON object.
+     *
+     * Ordinary entries use `base:sub`. A variant attached to a child layout is
+     * flattened as `base:sub:__variant__:split`, while the JSON keeps the
+     * variant below the child object. Keep the exact one-level lookup first for
+     * backwards compatibility with ordinary child labels that contain colons.
+     */
+    internal fun elementForLayoutKey(layoutJson: JsonObject, layoutKey: String): JsonElement? {
+        val base = layoutKey.substringBefore(':')
+        val element = layoutJson[base] ?: return null
+        val sub = layoutKey.substringAfter(':', "")
+        if (sub.isEmpty()) return element
+        val container = element as? JsonObject ?: return null
+        container[sub]?.let { return it }
+        val marker = ":${LayoutJsonUtils.VARIANT_SUBMODE_PREFIX}"
+        val markerIndex = sub.indexOf(marker)
+        if (markerIndex <= 0) return null
+        val child = sub.substring(0, markerIndex)
+        val variant = sub.substring(markerIndex + 1)
+        return (container[child] as? JsonObject)?.get(variant)
+    }
+
     /** 与布局键查找保持一致：base 或 base:sub。 */
     private fun containsLayoutKey(layoutJson: JsonObject, layoutKey: String): Boolean {
-        val base = layoutKey.substringBefore(':')
-        val element = layoutJson[base] ?: return false
-        val sub = layoutKey.substringAfter(':', "")
-        if (sub.isEmpty()) return hasRows(element)
-        return (element as? JsonObject)?.get(sub)?.let(::hasRows) == true
+        return elementForLayoutKey(layoutJson, layoutKey)?.let(::hasRows) == true
     }
 
     /** 条目是否真的有可渲染的行：数组本身，或带 default / 空串子项的对象。 */

@@ -2,21 +2,26 @@ name: Material settings UI
 
 on:
   workflow_dispatch:
-  push:
-    branches: [Zhongzhou-Goose, 'ui/**', 'fix/**']
-    paths:
-      - 'app/src/main/java/**/ui/**'
-      - 'app/src/main/java/**/input/dialog/**'
-      - 'app/src/main/java/**/clipboardsync/ui/**'
-      - 'app/src/main/java/**/utils/**'
-      - 'app/src/main/java/**/input/FcitxInputMethodService.kt'
-      - 'app/src/main/res/**'
-      - 'app/src/fx/res/**'
-      - 'app/src/androidTest/**'
-      - 'tools/test-material-settings.sh'
-      - 'tools/test-settings-navigation.sh'
-      - 'tools/check-junit-results.py'
-      - '.github/workflows/material-settings.yml'
+    inputs:
+      pages_enabled:
+        description: 'Run Material page tests'
+        type: boolean
+        default: true
+      pages_apis:
+        description: 'Material pages API matrix (JSON)'
+        type: string
+        default: '["35", "37.0"]'
+  workflow_call:
+    inputs:
+      navigation:
+        type: boolean
+        required: true
+      pages_enabled:
+        type: boolean
+        required: true
+      pages_apis:
+        type: string
+        default: '["35", "37.0"]'
 
 permissions:
   contents: read
@@ -24,23 +29,23 @@ permissions:
 env:
   BUILD_ABI: x86_64
 
-concurrency:
-  group: material-settings-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   navigation:
     name: Animated navigation (API ${{ matrix.api }})
+    if: inputs.navigation || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 35, 36]
+        api: ['34', '35', '36', '37.0']
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          submodules: recursive
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -59,6 +64,9 @@ jobs:
         run: |
           ./gradlew -PbuildABI=x86_64 :app:assembleFxDebug :app:assembleFxDebugAndroidTest
           ./gradlew --stop
+      - name: Update Android command-line tools for API 37.0
+        if: matrix.api == '37.0'
+        uses: ./.github/actions/update-android-cmdline-tools
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -77,12 +85,21 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/connected/
   android:
+    name: Material pages (API ${{ matrix.api }})
+    if: inputs.pages_enabled
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.pages_apis) }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          submodules: recursive
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -98,9 +115,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Update Android command-line tools for API 37.0
+        if: matrix.api == '37.0'
+        uses: ./.github/actions/update-android-cmdline-tools
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: aosp_atd
           arch: x86_64
           disable-animations: true
@@ -108,7 +128,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: material-settings-ui-results
+          name: material-settings-ui-results-api-${{ matrix.api }}
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/connected/

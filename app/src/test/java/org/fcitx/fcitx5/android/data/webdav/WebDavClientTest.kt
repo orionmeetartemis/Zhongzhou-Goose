@@ -89,13 +89,14 @@ class WebDavClientTest {
                         "MKCOL" to "/sync/", "MKCOL" to "/sync/Phone/" -> MockResponse().setResponseCode(405)
                         "PUT" to "/sync/Phone/local.userdb.tsv" -> MockResponse().setResponseCode(201)
                         "PROPFIND" to "/sync/Phone/local.userdb.tsv" -> listing("/sync/Phone/local.userdb.tsv" to false)
+                        "GET" to "/sync/Phone/local.userdb.tsv" -> MockResponse().setBody("local dictionary")
                         "GET" to "/sync/Phone/remote.userdb.tsv" -> MockResponse().setBody(remote)
                         else -> MockResponse().setResponseCode(404)
                     }
                 }
                 server.start()
                 val config = WebDavConfig(server.url("/").toString(), "sync", "", "")
-                val outcome = runBlocking { WebDavSyncEngine(config, File(root, "sync"), state).run() }
+                val outcome = runBlocking { WebDavSyncEngine(config, File(root, "sync"), "Local", state).run() }
                 assertEquals(WebDavSyncEngine.Outcome(1, 1, emptyList(), emptyList()), outcome)
                 val transfers = List(server.requestCount) { server.takeRequest() }
                     .filter { it.method == "PUT" || it.method == "GET" }
@@ -123,7 +124,7 @@ class WebDavClientTest {
             val header = "#@/db_type\tuserdb\r\n#@/db_name\tzc\r\n#@/record_count\t0\r\n"
             MockWebServer().use { server ->
                 val config = WebDavConfig(server.url("/").toString(), "sync", "", "")
-                val mirror = WebDavSyncEngine(config, directory, state)
+                val mirror = WebDavSyncEngine(config, directory, "Local", state)
                 fun pull(body: String): WebDavSyncEngine.Outcome {
                     server.enqueue(listing("/sync/Phone/" to true))
                     server.enqueue(listing("/sync/Phone/zc.userdb.tsv" to false))
@@ -199,13 +200,97 @@ class WebDavClientTest {
     fun connectionTestUsesSelectedRemoteFolder() {
         MockWebServer().use { server ->
             server.start()
-            server.enqueue(MockResponse().setResponseCode(207))
+            server.enqueue(listing("/home/rime-sync/" to true))
             val config = WebDavConfig(server.url("/").toString(), "home/rime-sync", "", "")
             WebDavClient(config).checkConnection()
             val request = server.takeRequest()
             assertEquals("PROPFIND", request.method)
             assertEquals("/home/rime-sync/", request.path)
             assertEquals("0", request.getHeader("Depth"))
+        }
+    }
+
+    @Test
+    fun connectionRejectsLoginPagesWrongFoldersAndUnreadableCollections() {
+        MockWebServer().use { server ->
+            val client = WebDavClient(WebDavConfig(server.url("/").toString(), "sync", "", ""))
+            server.enqueue(MockResponse().setResponseCode(207))
+            assertThrows(WebDavException::class.java) { client.checkConnection() }
+            for (response in listOf(
+                MockResponse().setBody("<html><body>Login</body></html>"),
+                listing("/sync/Phone/" to true),
+                listing("/sync/" to false),
+                MockResponse().setResponseCode(207).setBody("""
+                    <d:multistatus xmlns:d="DAV:"><d:response><d:href>/sync/</d:href>
+                    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+                    <d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat></d:response></d:multistatus>
+                """.trimIndent())
+            )) {
+                server.enqueue(response)
+                assertThrows(IllegalStateException::class.java) { client.checkConnection() }
+            }
+        }
+    }
+
+    @Test
+    fun statUsesOnlyTheRequestedPathAndMergesSuccessfulPropertyGroups() {
+        MockWebServer().use { server ->
+            val client = WebDavClient(WebDavConfig(server.url("/").toString(), "sync", "", ""))
+            server.enqueue(MockResponse().setResponseCode(207).setBody("""
+                <d:multistatus xmlns:d="DAV:">
+                <d:response><d:href>/sync/unrelated</d:href>
+                    <d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+                <d:response><d:href>/sync/A%2bB</d:href>
+                    <d:propstat><d:prop><d:getetag>bad</d:getetag></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
+                    <d:propstat><d:prop><d:getcontentlength>17</d:getcontentlength></d:prop><d:status>HTTP/2 200</d:status></d:propstat>
+                    <d:propstat><d:prop><d:getetag> "ok" </d:getetag></d:prop><d:status>HTTP/1.1  200 OK</d:status></d:propstat>
+                </d:response></d:multistatus>
+            """.trimIndent()))
+            assertEquals(WebDavClient.Entry("A+B", false, 17, 0, "\"ok\""), client.stat("A+B"))
+            server.enqueue(listing("/sync/other" to false))
+            assertThrows(WebDavException::class.java) { client.stat("A+B") }
+            server.enqueue(listing("/sync/A+B" to false))
+            assertEquals(-1L, client.stat("A+B")?.size)
+        }
+    }
+
+    @Test
+    fun downloadUsesObservedVersionAndChecksActualBytesBeforePublishing() {
+        val root = Files.createTempDirectory("webdav-download-version").toFile()
+        try {
+            val file = File(root, "old").apply { writeText("untouched") }
+            MockWebServer().use { server ->
+                val client = WebDavClient(WebDavConfig(server.url("/").toString(), "sync", "", ""))
+                val version = RemoteSnapshot(3, 1_000L, "\"v1\"")
+                for (response in listOf(
+                    MockResponse().setBody("abc").setHeader("ETag", "\"v2\""),
+                    MockResponse().setBody("abc").setHeader("Last-Modified", "Thu, 01 Jan 1970 00:00:02 GMT"),
+                    MockResponse().setChunkedBody("ab", 1),
+                    MockResponse().setChunkedBody("abcd", 1)
+                )) {
+                    server.enqueue(response)
+                    assertThrows(IllegalStateException::class.java) {
+                        client.download("old", file, root, observed = version)
+                    }
+                    val request = server.takeRequest()
+                    assertEquals("identity", request.getHeader("Accept-Encoding"))
+                    assertEquals("\"v1\"", request.getHeader("If-Match"))
+                    assertEquals("untouched", file.readText())
+                }
+                server.enqueue(MockResponse().setResponseCode(206).setBody("abc"))
+                assertThrows(WebDavException::class.java) { client.download("old", file, root, observed = version) }
+                server.takeRequest()
+                assertEquals("untouched", file.readText())
+                server.enqueue(MockResponse().setBody("abc"))
+                client.download("old", file, root, observed = version.copy(etag = "W/\"v1\""))
+                val weak = server.takeRequest()
+                assertEquals(null, weak.getHeader("If-Match"))
+                assertEquals("Thu, 01 Jan 1970 00:00:01 GMT", weak.getHeader("If-Unmodified-Since"))
+                assertEquals("abc", file.readText())
+                assertEquals(listOf("old"), root.list()?.toList())
+            }
+        } finally {
+            root.deleteRecursively()
         }
     }
 

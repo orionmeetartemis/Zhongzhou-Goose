@@ -295,6 +295,7 @@ class MacroEditorDialogFragment : DialogFragment() {
             "text_processing",
             "js_tools",
             "cursor_move",
+            "hide_keyboard",
             "floating_toggle",
             "split_keyboard",
             "key_alt_labels_toggle",

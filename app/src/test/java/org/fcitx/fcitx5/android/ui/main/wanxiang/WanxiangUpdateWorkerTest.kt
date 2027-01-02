@@ -90,7 +90,8 @@ class WanxiangUpdateWorkerTest {
 
     private fun immediate() = SettableFuture.create<Void>().apply { set(null) }
 
-    private fun worker(selection: WanxiangSelection, id: UUID = UUID.randomUUID(), attempt: Int = 0): WanxiangUpdateWorker {
+    private fun worker(selection: WanxiangSelection, id: UUID = UUID.randomUUID(), attempt: Int = 0,
+                       runtime: WanxiangUpdateHost = host): WanxiangUpdateWorker {
         // Match enqueue: a large selection lives in the private job, outside WorkManager Data.
         val directory = WanxiangUpdates.directory(context, id).apply { mkdirs() }
         File(directory, "selection.json").writeText(Json.encodeToString(selection))
@@ -98,7 +99,7 @@ class WanxiangUpdateWorkerTest {
             .setInputData(workDataOf(WanxiangUpdateWorker.TARGET to Json.encodeToString(WanxiangTarget("rime", user.canonicalPath))))
             .setWorkerFactory(object : WorkerFactory() {
                 override fun createWorker(appContext: Context, workerClassName: String, parameters: WorkerParameters) =
-                    WanxiangUpdateWorker(appContext, parameters, host)
+                    WanxiangUpdateWorker(appContext, parameters, runtime)
             })
             .setProgressUpdater { _, _, data -> progress += data; progressGate?.invoke(data) ?: immediate() }
             .setForegroundUpdater { _, _, info -> foregrounds += info; immediate() }
@@ -122,6 +123,37 @@ class WanxiangUpdateWorkerTest {
 
     private fun evoModelSelection() = WanxiangSelection(scheme = WanxiangSelection.Scheme.EVO,
         evoComponents = listOf(WanxiangPackage.Kind.MODEL))
+
+    @Test fun queuedPrefixAppliesAfterReleaseResolutionAndToTheExtraCatalog() = runBlocking {
+        val prefix = "https://proxy.example/gh/"
+        val selection = WanxiangSelection(source = WanxiangSelection.Source.GITHUB,
+            scope = WanxiangSelection.Scope.SCHEME, githubProxyPrefix = prefix)
+        val name = selection.packages().single().name
+        val assetUrl = "https://github.com/amzxyz/rime-wanxiang/releases/download/v1/$name"
+        val requests = mutableListOf<String>()
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request().url.toString()
+            chain.proceed(chain.request().newBuilder().url(server.url("/file")).build())
+        }.build()
+        val runtime = object : WanxiangUpdateHost by host {
+            override fun client() = transport
+            override fun resolvedUrl(client: OkHttpClient, asset: WanxiangPackage) = WanxiangGithub.downloadUrl(client, asset)
+        }
+        server.enqueue(MockResponse().setBody("""{"assets":[{"name":"$name","browser_download_url":"$assetUrl"}]}"""))
+        server.enqueue(MockResponse().setBody(zip("wanxiang.schema.yaml" to "new")))
+        server.enqueue(MockResponse().setBody("""[{"id":"math","name":"数学"}]"""))
+        val task = worker(selection, runtime = runtime)
+        val queued = WanxiangUpdates.jobSelection(context, task.id)
+        assertEquals(prefix, queued.githubProxyPrefix)
+        assertTrue(task.doWork() is ListenableWorker.Result.Success)
+        val entries = WanxiangExtraDictionaries.refresh(context, prefix, transport)
+        assertEquals("math", entries.single().id)
+        assertEquals(listOf(
+            "https://api.github.com/repos/amzxyz/rime-wanxiang/releases/latest",
+            prefix + assetUrl,
+            prefix + "https://raw.githubusercontent.com/amzxyz/rime-wanxiang-data/wanxiang/extra-dicts.json"
+        ), requests)
+    }
 
     @Test fun evoModelUsesCnbWithoutContactingGithubWhenSuccessful() = runBlocking {
         val bytes = evoModelBytes()
@@ -232,6 +264,8 @@ class WanxiangUpdateWorkerTest {
         val destination = next.directory.parentFile!!
         assertNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection, "different", destination))
         assertNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection.copy(protection = ".*"), target, destination))
+        assertNull(WanxiangUpdates.adoptFailedDownloads(context, oldId,
+            selection.copy(githubProxyPrefix = "https://proxy.example/"), target, destination))
         assertTrue(old.part.exists())
         assertNotNull(WanxiangUpdates.adoptFailedDownloads(context, oldId, selection, target, destination))
         server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"scheme-v1\"")

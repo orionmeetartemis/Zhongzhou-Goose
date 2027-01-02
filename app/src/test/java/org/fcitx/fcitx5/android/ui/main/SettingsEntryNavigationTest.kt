@@ -36,6 +36,8 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.editing.TextEditingStyle
 import org.fcitx.fcitx5.android.input.keyboard.StrokeGestureSensitivityLevel
+import org.fcitx.fcitx5.android.input.preedit.AuxiliaryAlignment
+import org.fcitx.fcitx5.android.input.preedit.PreeditCursorStyle
 import org.fcitx.fcitx5.android.ui.main.modified.MyListPreferenceDialogFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
@@ -129,6 +131,51 @@ class SettingsEntryNavigationTest {
         ?: entries().filterIsInstance<PreferenceGroup>().firstNotNullOfOrNull { group ->
             runCatching { group.find(title) }.getOrNull()
         } ?: error("Missing preference: $title")
+
+    @Test fun auxiliaryAlignmentPersistsFromTheCandidateStylePage() = page { activity, current ->
+        val preference = AppPrefs.getInstance().keyboard.auxiliaryAlignment
+        val previous = navigationStorage.getString(preference.key, null)
+        try {
+            assertTrue(navigationStorage.edit().remove(preference.key).commit())
+            val host = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+            host.navController.navigate(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_CANDIDATE))
+            val page = current() as KeyboardGroupFragment
+            val row = requireNotNull(page.findPreference<ListPreference>(preference.key))
+            assertEquals("辅助候选栏", row.title)
+            assertEquals(listOf("跟随编码", "尾部紧凑"), row.entries.toList())
+            assertEquals("跟随编码", row.summary)
+            val accent = requireNotNull(page.findPreference<ListPreference>("candidate_accent"))
+            assertEquals("跟随主题", accent.summary)
+            assertEquals(7, accent.entries.size)
+            for (key in listOf("auxiliary_gradient", "preedit_single_line", "preedit_idle_date")) {
+                val option = requireNotNull(page.findPreference<SwitchPreferenceCompat>(key))
+                assertFalse(option.isChecked)
+                option.performClick()
+                assertTrue(navigationStorage.getBoolean(key, false))
+                option.performClick()
+                assertFalse(navigationStorage.getBoolean(key, true))
+            }
+            for (choice in listOf(AuxiliaryAlignment.End, AuxiliaryAlignment.Follow)) {
+                val manager = page.parentFragmentManager
+                row.performClick()
+                manager.executePendingTransactions()
+                shadowOf(Looper.getMainLooper()).idle()
+                val dialog = manager.fragments.filterIsInstance<MyListPreferenceDialogFragment>().single()
+                assertSame(row, dialog.preference)
+                val list = (dialog.requireDialog() as AlertDialog).listView
+                assertEquals(row.findIndexOfValue(row.value), list.checkedItemPosition)
+                val index = row.findIndexOfValue(choice.name)
+                assertTrue(list.performItemClick(null, index, list.adapter.getItemId(index)))
+                shadowOf(Looper.getMainLooper()).idle()
+                manager.executePendingTransactions()
+                assertEquals(activity.getString(choice.stringRes), row.summary)
+                assertEquals(choice, preference.getValue())
+                assertEquals(choice.name, navigationStorage.getString(preference.key, null))
+            }
+        } finally {
+            assertTrue(navigationStorage.edit().putString(preference.key, previous).commit())
+        }
+    }
 
     @Test fun freshBehaviorPageDefaultsToMediumAndDoesNotExposeDistances() = page { activity, current ->
         val preferences = AppPrefs.getInstance().keyboard
@@ -583,6 +630,27 @@ class SettingsEntryNavigationTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("CommitPreview", mode.value)
             assertFalse(mode.isPersistent)
+            val style = requireNotNull(input.findPreference<ListPreference>("preedit_cursor_style"))
+            assertEquals("编码区光标样式", style.title)
+            assertEquals(listOf("当前段下划线", "下游标（‸）", "隐藏"), style.entries.toList())
+            assertEquals("当前段下划线", style.summary)
+            for (choice in listOf(PreeditCursorStyle.Caret, PreeditCursorStyle.Hidden, PreeditCursorStyle.Underline)) {
+                val manager = current().parentFragmentManager
+                style.performClick()
+                manager.executePendingTransactions()
+                shadowOf(Looper.getMainLooper()).idle()
+                val dialog = manager.fragments.filterIsInstance<MyListPreferenceDialogFragment>().single()
+                assertSame(style, dialog.preference)
+                val list = (dialog.requireDialog() as AlertDialog).listView
+                assertEquals(style.findIndexOfValue(style.value), list.checkedItemPosition)
+                val index = style.findIndexOfValue(choice.name)
+                assertTrue(list.performItemClick(null, index, list.adapter.getItemId(index)))
+                shadowOf(Looper.getMainLooper()).idle()
+                manager.executePendingTransactions()
+                assertEquals(activity.getString(choice.stringRes), style.summary)
+                assertEquals(choice, AppPrefs.getInstance().keyboard.preeditCursorStyle.getValue())
+            }
+            assertEquals("CommitPreview", mode.value)
             for (key in listOf("start_in_chinese_mode", "use_single_rime_session", "allow_ime_in_password_fields")) {
                 assertNotNull(input.findPreference<SwitchPreferenceCompat>(key))
             }
@@ -628,6 +696,7 @@ class SettingsEntryNavigationTest {
                 activity.getString(R.string.rime_engine_variants_title),
                 activity.getString(R.string.rime_assistant_title), activity.getString(R.string.rime_resource_imports),
                 activity.getString(R.string.rime_clean_deploy), "Engine option",
+                activity.getString(R.string.preedit_cursor_style),
                 activity.getString(R.string.use_single_rime_session),
                 activity.getString(R.string.start_in_chinese_mode),
                 activity.getString(R.string.allow_ime_in_password_fields)),
@@ -684,6 +753,19 @@ class SettingsEntryNavigationTest {
         assertEquals(combined, entries.single { it.titleRes == R.string.wanxiang_group }.pathRes)
         assertEquals(RimeEngineManagerActivity::class.java, variants.activityClass)
         assertNull(variants.route)
+        val cursor = entries.single { it.titleRes == R.string.preedit_cursor_style }
+        assertEquals(breadcrumb, cursor.pathRes)
+        assertEquals(entries.single { it.titleRes == R.string.direct_rime_preedit_mode }.route, cursor.route)
+        assertEquals("preedit_cursor_style", cursor.preferenceKey)
+        val auxiliary = entries.single { it.titleRes == R.string.auxiliary_candidate_bar }
+        assertEquals(breadcrumb, auxiliary.pathRes)
+        assertEquals(entries.single { it.titleRes == R.string.horizontal_candidate_style }.route, auxiliary.route)
+        assertEquals("auxiliary_alignment", auxiliary.preferenceKey)
+        for (key in listOf("candidate_accent", "auxiliary_gradient", "preedit_single_line", "preedit_idle_date")) {
+            val entry = entries.single { it.preferenceKey == key }
+            assertEquals(breadcrumb, entry.pathRes)
+            assertEquals(auxiliary.route, entry.route)
+        }
         assertEquals(breadcrumb, entries.single { it.titleRes == R.string.start_in_chinese_mode }.pathRes)
         assertEquals(breadcrumb, entries.single { it.titleRes == R.string.allow_ime_in_password_fields }.pathRes)
     }

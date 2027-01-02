@@ -4,7 +4,7 @@
 
 ## 支持的 14 种 type
 
-类型名区分大小写。普通键盘未知类型可能退成 SpaceKey，而不是报错；缺少 type 会跳过。不能以“仍有键出现”判断拼写正确。
+类型名区分大小写。普通行的未知类型可能回退为 SpaceKey，缺少 type 的键可能被跳过。显式网格校验要求使用下表中的键型。默认权重一列适用于普通数组行。
 
 | type | 规范必填/可选专属字段 | 默认 weight | 实际行为 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | MiniSpaceKey | 无专属必填字段 | 0.15 | 发送小空格键 |
 | PlaceholderKey | 可选 main、alt、transparent | 0.1 | 静态装饰/占位，无输入、手势和 popup |
 | StickyModifierKey | modifier：严格小写 ctrl/shift/alt；可选 label、双划和长按宏 | 0.1 | 点击锁存一次修饰状态；不消费自定义 tap |
-| MacroKey | 普通键建议非空 label 和有效 tap；可选 displayText、sharedLetters、双划和长按 | 0.1 | 按相应槽执行宏；缺 tap 且无有效共键成员会被跳过 |
+| MacroKey | 普通键写非空 label 和有效 tap，显式网格中有非空 tap.macro 的键可写 `"label":""`；可选 displayText、sharedLetters、双划和长按 | 0.1 | 按相应槽执行宏；缺 tap 且无有效共键成员会被跳过 |
 
 网页表单以 Unicode code point 计数，原生保存以 UTF-16 长度计数。不要将 emoji/非 BMP 字符用作 AlphabetKey.main/alt 的单字符。用 MacroKey 的 `text` 宏步骤输出完整文本。
 
@@ -43,8 +43,9 @@
 | longPressLabel | MacroKey 的长按宏候选/预览文字 |
 | tap / swipeUp / swipeDown / swipe / longPress | 动作对象；按[支持矩阵](<actions.md#slots>)使用 |
 | ref / override | 手机兼容导入时，仅省略 `type` 且 `ref` 为 `rime.KP_Enter` 才转换为 `ReturnKey` 并合并 `override`。详见 [JS 手势](<actions.md#js-gestures>) |
-| weight | 数字 0..1；省略/null 使用键型默认，0 为弹性，不是“隐藏” |
-| rowHeightPercent | 数字 1..100，可小数；同一行取最大有效值 |
+| weight | 数组行取 0..1，省略或 null 使用键型默认。对象行取正数或 `"auto"`，省略按 1 份。网格由跨度设宽 |
+| column / row / columnSpan / rowSpan | 主键盘和数字盘的[显式网格](<format.md#grid>)使用区段内坐标与跨度。文本编辑网格用[数组下标](<special-layouts.md#editing>)确定行号 |
+| rowHeightPercent | 键上填写 1..100，可小数。在同一个普通行或显式网格中取最大有效值作为整个区段的高度提示 |
 | splitAfter | 布尔；分体在该键之后断开，同一行最后有效标记胜出 |
 | splitRowDisabled | 布尔；只写行首，分体时该行保持连接 |
 | transparent | PlaceholderKey 布尔；省略/true 透明，false 绘制键底/边距，依旧不能点击 |
@@ -74,20 +75,27 @@ Monet 后缀字段同时容纳两种引用：`theme:字段名` 读取当前主�
 
 自动匹配时以当前可见字母为准，字母与输入码需相符；要随 Shift/Caps 变化，通常不写 `iconSlot`，也不要用固定 `displayText` 锁定键面。显式 `iconSlot` 固定图标，不会自动换大小写；合成态需要单独指定。字母键底素材由外观主题按可见标签解析，不把主题图片写进布局。交换位置、复制或导出要连同键本身的标签、槽、宏和 `composeOverride` 一起保留。
 
-普通行宽度以整行为 1。正 weight 固定占相应比例，所有 weight≤0 的键平分 `max(1−固定比例之和,0)`；正数不会自动归一化。推荐每行固定比例≤1，并给弹性键留下空间。要 10% 写 0.1，不写 10。省略 BackspaceKey.weight 仍是 0.15，省略 SpaceKey.weight 才是弹性。分体另有缩放，不用它掩盖普通宽度超配。([P6](<sources.md#p6>))
+<a id="sizes"></a>
+### 宽度和高度
 
-行高：同行取最大有效 rowHeightPercent；未声明的行分享剩余，若无剩余使用默认份额，然后统一归一化为 100%。总和不是 100 时不会简单裁切。推荐整行使用一致值，避免增删键改变最大值。键盘总高度则是[元数据](<format.md#selection>)；两种百分比不可互换。
+**数组行**宽度以整行为 1。正 weight 固定占相应比例，所有 weight≤0 的键平分 `max(1−固定比例之和,0)`；正数不会自动归一化。推荐每行固定比例≤1，并给弹性键留下空间。要 10% 写 0.1，不写 10。省略 BackspaceKey.weight 仍是 0.15，省略 SpaceKey.weight 才是弹性。分体另有缩放，不用它掩盖普通宽度超配。([P6](<sources.md#p6>))
+
+**对象行**用 `keys` 和可选的 `totalWeight` 分配份数。固定 `weight` 必须是有限正数，可大于 1。缺省键每个计 1 份，包括空格。全部固定时，宽度为各键份数除以实际合计。有 `"auto"` 时必须指定大于固定合计的有限 `totalWeight`。每个自动键分得 `(totalWeight − 固定合计) / 自动键数` 份，再除以 `totalWeight` 得到宽度。例见[混排文件](<../examples/05-mixed-grid.json>)末行，缺省、`2`、`"auto"` 在总计 10 份时分别占 10%、20%、70%。保存时保留原单位。兼容的行级 `width`（0..1）和 `height`（正数）可随对象行保存，实际排版使用上述权重和下方的区段高度。
+
+**显式网格**中每键宽度为 `columnSpan / columns`，高度为覆盖的 `rowHeights` 之和占该网格总份数的比例。省略 `rowHeights` 时各行等高。跨格键在整块矩形内共用同一套动作。
+
+**区段高度**取各键 `rowHeightPercent` 的最大有效值。未指定的区段按物理行数分配剩余高度，普通行计 1，网格计 `rows`。显式高度合计达到或超过 100 时，未指定区段可为零高。最后把所有区段归一到 100%，网格再按内部行高分配。示例的三个区段都省略此字段时，高度占比为 25%、50%、25%。键盘窗口总高度默认跟随全局设置，可通过[元数据](<format.md#metadata>)覆盖。
 
 相对行高示例：原有四行等高，新增数字行，要求高度为字母行的 72.5%。五行分别用 `72.5, 100, 100, 100, 100`，实际归一化后约占 `15.34%, 21.16%, 21.16%, 21.16%, 21.16%`。只写数字行 `72.5` 而其余行缺省时，数字行会占整盘的 72.5%。若原底栏较矮，先算出原各行实际比例，按目标字母行乘 0.725 推出新行，统一按最高行缩放到 100，保留原比例。再次编辑前先检查数字行是否存在，避免重复插入。
 
-分体：splitAfter 放在非末尾键；多标记以最后一个为准，末键标记不能形成有效断点时回自动。splitRowDisabled 放在行首；其优先让该行不拆分并禁用中键复制。若行首键畸形被跳过，解析器仍把原行首标记传给首个成功解析的键。移动/复制行首键要保留行语义；普通单键复制不应意外带走行设置。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
+普通行的分体标记仅用于按键顺序排列的行。splitAfter 放在非末尾键；多标记以最后一个为准，末键标记不能形成有效断点时回自动。splitRowDisabled 放在行首；其优先让该行不拆分并禁用中键复制。若行首键畸形被跳过，解析器仍把原行首标记传给首个成功解析的键。移动/复制行首键要保留行语义；普通单键复制不应意外带走行设置。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
 
 <a id="compose"></a>
 ## 合成态覆盖
 
 合成态按 preedit 或候选非空判断。`composeOverride` 在外层键的位置上重新构造另一份显示/动作定义，**不逐字段继承**；只在它省略 type 时补入外层 type。例：外层 MacroKey 里只写覆盖 label，会因覆盖缺 tap 而无法构造。需明确写齐覆盖态动作。
 
-`weight`、`rowHeightPercent` 及更深 composeOverride 不参与覆盖态尺寸构造；助手不接受嵌套覆盖。改 `composeOverride` 时保留原态的 `iconSlot`、`sharedLetters`、`displayText` 各方案映射、完整宏步骤和手势；勿只写本次变化字段。键位尺寸和排列保持外层，写在覆盖内的 split 标记也不会重新排版。independentColor=false（缺省）跟外层颜色；true 使用覆盖色。PlaceholderKey 自身保持静态显示/无动作语义，不用于制作交互合成键。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
+`weight`、`rowHeightPercent`、网格坐标与跨度及更深 composeOverride 不参与覆盖态尺寸构造；助手不接受嵌套覆盖。改 `composeOverride` 时保留原态的 `iconSlot`、`sharedLetters`、`displayText` 各方案映射、完整宏步骤和手势；勿只写本次变化字段。键位尺寸和排列保持外层，写在覆盖内的 split 标记也不会重新排版。independentColor=false（缺省）跟外层颜色；true 使用覆盖色。PlaceholderKey 自身保持静态显示/无动作语义，不用于制作交互合成键。([P1](<sources.md#p1>)、[P6](<sources.md#p6>))
 
 ```json
 {"type":"MacroKey","label":"a","tap":{"macro":[{"type":"tap","keys":[{"fcitx":"a"}]}]},"composeOverride":{"type":"MacroKey","label":"选1","tap":{"macro":[{"type":"tap","keys":[{"fcitx":"1"}]}]},"independentColor":true,"backgroundColor":"#FF336699"}}

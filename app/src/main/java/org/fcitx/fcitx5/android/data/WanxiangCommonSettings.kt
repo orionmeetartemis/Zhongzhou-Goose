@@ -28,23 +28,73 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
     private fun producer(abbrev: Boolean) = if (abbrev) "wanxiang_abbrev.schema.yaml" else "wanxiang_phrase.schema.yaml"
     private fun consumer(abbrev: Boolean) = if (abbrev) "abbrev_phrase/dictionary" else "custom_phrase/dictionary"
     private fun dictionaryReference(node: Node?) = (node as? ScalarNode)?.takeIf { it.tag != Tag.NULL }?.value?.takeIf { it.isNotBlank() }
-    private fun consumerFiles() = listOf(primary) + mains.filter { it != primary }
-    private fun dictionaryName(abbrev: Boolean): String = producer(abbrev).takeIf { it in session.documents }
-        ?.let { dictionaryReference(session.value(it, "translator/dictionary")) }
-        ?: consumerFiles().firstNotNullOfOrNull { dictionaryReference(session.value(it, consumer(abbrev))) }
-        // Disabling every association in a draft must not immediately replace its
-        // original dictionary name with the default before it can be re-enabled.
-        ?: consumerFiles().firstNotNullOfOrNull { dictionaryReference(session.baseline(it, consumer(abbrev))) }
-        ?: if (abbrev) "wanxiang_abbrev" else "custom_phrase"
+    // Each installed scheme can migrate abbreviations and tips independently.
+    fun applicableFiles(key: Key): List<String> = when (key) {
+        Key.ABBREV_DICTIONARY -> mains.filter { session.text(it, "abbrev/mode") != "lookup" }
+        Key.PHRASE_SCHEMAS, Key.ABBREV_SCHEMAS -> {
+            val abbrev = key == Key.ABBREV_SCHEMAS
+            val name = dictionaryName(abbrev)
+            consumerFiles(abbrev).filter { file ->
+                val current = session.text(file, consumer(abbrev))
+                // A build reference is local to the schema declaring the resource.
+                if (name.startsWith('$')) current == name || declaresDictionary(file, name)
+                else !current.startsWith('$')
+            }
+        }
+        Key.TIPS_DATABASE, Key.TIPS_KEY, Key.TIPS_DISABLED -> mains.filter {
+            session.value(it, "super_tips") is MappingNode &&
+                (key == Key.TIPS_DISABLED || session.text(it, "super_tips/mode") != "lookup")
+        }
+        else -> mains
+    }
+
+    fun supports(key: Key) = applicableFiles(key).isNotEmpty()
+
+    private fun preferredFiles(key: Key): List<String> {
+        val first = primary
+        return applicableFiles(key).sortedByDescending { it == first }
+    }
+
+    private fun consumerFiles(abbrev: Boolean) = preferredFiles(if (abbrev) Key.ABBREV_DICTIONARY else Key.PHRASE_DICTIONARY)
+
+    private fun declaresDictionary(file: String, name: String): Boolean {
+        val build = session.value(file, "build") as? MappingNode ?: return false
+        val resource = y.member(build, name) as? MappingNode ?: return false
+        return scalar(y.member(resource, "type")) == "dictionary"
+    }
+
+    private fun dictionaryName(abbrev: Boolean): String {
+        val files = consumerFiles(abbrev)
+        val path = consumer(abbrev)
+        val default = if (abbrev) "wanxiang_abbrev" else "custom_phrase"
+        val resource = "$$default"
+        // A disabled EVO translator retains its build declaration across save/reopen.
+        files.firstOrNull()?.let { file ->
+            val current = dictionaryReference(session.value(file, path))
+            if (current?.startsWith('$') == true) return current
+            if (current == null && declaresDictionary(file, resource)) return resource
+        }
+        return producer(abbrev).takeIf { it in session.documents }
+            ?.let { dictionaryReference(session.value(it, "translator/dictionary")) }
+            ?: files.firstNotNullOfOrNull { dictionaryReference(session.value(it, path)) }
+            ?: files.firstNotNullOfOrNull { dictionaryReference(session.baseline(it, path)) }
+            ?: default
+    }
+
+    fun readOnly(key: Key): Boolean = when (key) {
+        Key.MAIN_DICTIONARY, Key.PHRASE_DICTIONARY, Key.ABBREV_DICTIONARY -> scalar(get(key)).startsWith('$')
+        else -> false
+    }
 
     fun help(key: Key): String {
+        if (readOnly(key)) return "这个词库由方案的 build 声明，常用设置仅显示资源名称。"
         val abbrev = when (key) {
             Key.PHRASE_DICTIONARY, Key.PHRASE_SCHEMAS -> false
             Key.ABBREV_DICTIONARY, Key.ABBREV_SCHEMAS -> true
             else -> return ""
         }
         if (producer(abbrev) in session.documents) return ""
-        val references = consumerFiles().mapNotNull { file -> dictionaryReference(session.value(file, consumer(abbrev)))?.let { file to it } }
+        val references = preferredFiles(key).mapNotNull { file -> dictionaryReference(session.value(file, consumer(abbrev)))?.let { file to it } }
         if (references.map { it.second }.distinct().size < 2) return ""
         val (file, name) = references.first()
         return "此处显示 ${file.removeSuffix(".schema.yaml")} 使用的词库「$name」。重命名只更新使用该词库的方案；关联列表仅列出该词库的方案，未选中的其他词库保持不变。"
@@ -72,12 +122,13 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
         Key.PHRASE_DICTIONARY, Key.ABBREV_DICTIONARY -> y.string(dictionaryName(key == Key.ABBREV_DICTIONARY))
         Key.PHRASE_SCHEMAS, Key.ABBREV_SCHEMAS -> {
             val abbrev = key == Key.ABBREV_SCHEMAS
-            y.sequence(mains.filter { session.text(it, consumer(abbrev)) == dictionaryName(abbrev) }.map { y.string(it.removeSuffix(".schema.yaml")) })
+            val name = dictionaryName(abbrev)
+            y.sequence(applicableFiles(key).filter { session.text(it, consumer(abbrev)) == name }.map { y.string(it.removeSuffix(".schema.yaml")) })
         }
-        Key.TIPS_DISABLED -> session.value(primary, path(key)) ?: y.sequence(emptyList())
+        Key.TIPS_DISABLED -> preferredFiles(key).firstNotNullOfOrNull { session.value(it, path(key)) } ?: y.sequence(emptyList())
         Key.GRAMMAR -> y.scalar(0)
         Key.REMEMBER_SWITCHES -> session.value("default.yaml", "switcher/save_options") ?: y.sequence(emptyList())
-        else -> session.value(primary, path(key)) ?: y.string(when (key) {
+        else -> preferredFiles(key).firstOrNull()?.let { session.value(it, path(key)) } ?: y.string(when (key) {
             Key.REVERSE_KEY -> "`"
             Key.TIPS_DATABASE -> "lua/tips"
             Key.TIPS_KEY -> "comma"
@@ -87,6 +138,8 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
     }
 
     fun set(key: Key, node: Node) {
+        require(supports(key)) { "当前方案不支持此设置" }
+        require(!readOnly(key)) { help(key) }
         when (key) {
             Key.SCHEMAS -> session.change("default.yaml", "schema_list", node)
             Key.PAGE_SIZE -> (listOf("default.yaml") + mains).forEach { session.change(it, "menu/page_size", node) }
@@ -102,7 +155,7 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
                 val abbrev = key == Key.ABBREV_DICTIONARY
                 val old = dictionaryName(abbrev)
                 val name = scalar(node).trim()
-                val selected = mains.filter { session.text(it, consumer(abbrev)) == old }
+                val selected = applicableFiles(key).filter { session.text(it, consumer(abbrev)) == old }
                 session.prepareDictionary(old, name)
                 if (producer(abbrev) in session.documents) session.change(producer(abbrev), "translator/dictionary", y.string(name))
                 selected.forEach { session.change(it, consumer(abbrev), y.string(name)) }
@@ -111,7 +164,9 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
                 val abbrev = key == Key.ABBREV_SCHEMAS
                 val selected = (node as SequenceNode).value.map { scalar(it) }.toSet()
                 val name = dictionaryName(abbrev)
-                mains.forEach { file ->
+                val files = applicableFiles(key)
+                require(selected.all { "$it.schema.yaml" in files }) { "选择的方案不支持此设置" }
+                files.forEach { file ->
                     if (file.removeSuffix(".schema.yaml") in selected) session.change(file, consumer(abbrev), y.string(name))
                     // Removing a patch restores the scheme's default association. An empty
                     // dictionary explicitly disables this translator in either editing mode.
@@ -133,8 +188,8 @@ internal class WanxiangCommonSettings(private val session: WanxiangAdvancedSessi
                     if (alphabet.isNotEmpty()) session.change(file, "speller/alphabet", y.string(alphabet.replace(old, "").let { if (next in it) it else it + next }))
                 }
             }
-            Key.TIPS_DATABASE, Key.TIPS_KEY, Key.TIPS_DISABLED -> mains.filter { y.get(session.documents.getValue(it).source, "super_tips") != null }
-                .forEach { session.change(it, path(key), node) }
+            Key.TIPS_DATABASE, Key.TIPS_KEY, Key.TIPS_DISABLED ->
+                applicableFiles(key).forEach { session.change(it, path(key), node) }
             Key.GRAMMAR -> {
                 val action = scalar(node).toInt()
                 require(action in 0..2)

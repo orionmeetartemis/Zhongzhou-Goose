@@ -152,6 +152,46 @@ class BackspaceBoundaryGuardTest {
         assertEquals(BackspaceBoundaryGuard.Decision.PassThrough, guard.onBackspace())
     }
 
+    /**
+     * 点按删空后马上长按：点按的退格在抬手之后才发出，"删空"事件晚于抬手到达。
+     * 随后的长按是新的按压，应当删正文。
+     */
+    @Test
+    fun holdRightAfterClearingTapDeletes() {
+        val clock = Clock()
+        val guard = guard(clock)
+        guard.onComposingStateChanged(nonEmpty = true)
+        guard.onBackspacePressStarted()
+        clock.advance(60)
+        guard.onUserKeyAction() // 抬手
+        clock.advance(10)
+        guard.onComposingStateChanged(nonEmpty = false)
+        // 120ms 后再次按下，300ms 后开始重复。
+        clock.advance(120)
+        guard.onBackspacePressStarted()
+        assertEquals(false, guard.isConsumingBackspaces())
+        clock.advance(300)
+        repeat(10) {
+            assertEquals(BackspaceBoundaryGuard.Decision.PassThrough, guard.onBackspace())
+            clock.advance(50)
+        }
+    }
+
+    /** 新的长按自己删空编码时，保护照常生效。 */
+    @Test
+    fun holdThatClearsComposingIsStillProtected() {
+        val clock = Clock()
+        val guard = guard(clock)
+        guard.onComposingStateChanged(nonEmpty = true)
+        guard.onBackspacePressStarted()
+        clock.advance(300)
+        guard.onComposingStateChanged(nonEmpty = false)
+        repeat(10) {
+            clock.advance(50)
+            assertEquals(BackspaceBoundaryGuard.Decision.Consume, guard.onBackspace())
+        }
+    }
+
     @Test
     fun gestureEndBeforeBoundaryBackspaceDisarms() {
         val clock = Clock()

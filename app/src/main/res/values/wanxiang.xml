@@ -2,6 +2,14 @@
 <resources>
     <string name="wanxiang_show_directory">工作目录</string>
     <string name="wanxiang_network_options">GitHub 连接（可选）</string>
+    <string name="wanxiang_github_proxy">GitHub 前缀代理</string>
+    <string name="wanxiang_proxy_direct">GitHub 下载：直连</string>
+    <string name="wanxiang_proxy_hint">代理仅用于 GitHub 文件下载和附加词库目录。CNB 和 GitHub API 直连。</string>
+    <string name="wanxiang_proxy_address">HTTPS 前缀</string>
+    <string name="wanxiang_proxy_example" translatable="false">https://proxy.example.com/</string>
+    <string name="wanxiang_proxy_help">请填写可信的代理地址，下载时会在其后拼接完整链接。留空恢复直连。</string>
+    <string name="wanxiang_proxy_choose">从应用更新选取</string>
+    <string name="wanxiang_proxy_invalid">请输入有效的 HTTPS 前缀，去掉账号、密码、查询参数和片段。</string>
     <string name="wanxiang_advanced_entry_hint">调整方案选项、自定义短语与拼写规则。</string>
     <string name="wanxiang_scope_all_hint">更新方案、词库、已选附加词库及语法模型。模型较大，请留意流量。</string>
     <string name="wanxiang_scope_scheme_hint">更新所选方案，不下载词库和语法模型。</string>
@@ -49,8 +57,8 @@
     <string name="wanxiang_token_set">已配置 Token</string>
     <string name="wanxiang_token_unset">未配置 Token</string>
     <string name="wanxiang_token_clear">清除 Token</string>
-    <string name="wanxiang_github_check">检查 GitHub 连接</string>
-    <string name="wanxiang_github_ok">GitHub 连接成功：%1$s</string>
+    <string name="wanxiang_github_check">检查 GitHub API</string>
+    <string name="wanxiang_github_ok">GitHub API 连接成功：%1$s</string>
     <string name="wanxiang_extra">附加词库</string>
     <string name="wanxiang_extra_hint">保留原始词库格式，可自动挂载到固定词库。</string>
     <string name="wanxiang_extra_legacy_hint">按所选方案转换词库。Pro 使用匹配的辅助码字表。</string>

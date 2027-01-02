@@ -9,8 +9,10 @@ import android.content.ClipDescription
 import android.os.Build
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Ignore
 import androidx.room.PrimaryKey
 import org.fcitx.fcitx5.android.common.ClipboardMetadata
+import org.fcitx.fcitx5.android.data.clipboard.firstClipboardContent
 import org.fcitx.fcitx5.android.utils.timestamp
 
 @Entity(tableName = ClipboardEntry.TABLE_NAME)
@@ -32,7 +34,9 @@ data class ClipboardEntry(
     @ColumnInfo(defaultValue = "0")
     val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "0")
-    val sensitive: Boolean = false
+    val sensitive: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val uriEntry: Boolean = false
 ) {
     companion object {
         const val BULLET = "•"
@@ -50,14 +54,10 @@ data class ClipboardEntry(
 
         fun fromClipData(
             clipData: ClipData,
-            transformer: ((String) -> String)? = null
+            transformer: ((String, Boolean) -> String)? = null
         ): ClipboardEntry? {
             val desc = clipData.description
-            // TODO: handle multiple items (when does this happen?)
-            val item = clipData.getItemAt(0) ?: return null
-            val str = item.text?.toString()
-                ?: item.uri?.toString()
-                ?: return null
+            val (content, uriEntry) = clipData.firstClipboardContent() ?: return null
             val sensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 desc.extras?.getBoolean(IS_SENSITIVE) ?: false
             } else {
@@ -76,19 +76,21 @@ data class ClipboardEntry(
                 ""
             }
             return ClipboardEntry(
-                text = if (transformer != null) transformer(str) else str,
+                text = transformer?.invoke(content, uriEntry) ?: content,
                 originalText = "",
                 originalRootUri = originalRootUri,
                 timestamp = clipData.timestamp(),
                 type = if (desc.mimeTypeCount > 0) desc.getMimeType(0) else ClipDescription.MIMETYPE_TEXT_PLAIN,
                 source = source,
-                sensitive = sensitive
+                sensitive = sensitive,
+                uriEntry = uriEntry
             )
         }
     }
 
+    @Ignore
     fun isUriEntry(): Boolean {
-        return text.startsWith("content://") || text.startsWith("file://")
+        return uriEntry
     }
 
     fun isRemoteTextEntry(): Boolean {

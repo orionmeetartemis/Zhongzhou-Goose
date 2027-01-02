@@ -58,7 +58,8 @@ class ClipboardAdapterUriLabelTest {
 
         val document = ClipboardEntry(
             text = "content://$DENYING_AUTHORITY/cache/report.pdf",
-            type = "application/pdf"
+            type = "application/pdf",
+            uriEntry = true
         )
         assertEquals(
             context.getString(R.string.clipboard_entry_file_named, "report.pdf"),
@@ -71,7 +72,8 @@ class ClipboardAdapterUriLabelTest {
         register(DenyingFileProvider(), DENYING_AUTHORITY)
         val image = ClipboardEntry(
             text = "content://$DENYING_AUTHORITY/cache/photo.png",
-            type = "image/png"
+            type = "image/png",
+            uriEntry = true
         )
         assertEquals("", ClipboardAdapter.compactUriLabel(context, image))
         assertEquals(0, DenyingFileProvider.queryCount)
@@ -86,7 +88,7 @@ class ClipboardAdapterUriLabelTest {
             context.getString(R.string.clipboard_entry_file_named, "季度报告.pdf"),
             ClipboardAdapter.compactUriLabel(
                 context,
-                ClipboardEntry(text = uri.toString(), type = "application/pdf")
+                ClipboardEntry(text = uri.toString(), type = "application/pdf", uriEntry = true)
             )
         )
     }
@@ -96,7 +98,8 @@ class ClipboardAdapterUriLabelTest {
         register(DenyingFileProvider(), DENYING_AUTHORITY)
         val entry = ClipboardEntry(
             text = "content://$DENYING_AUTHORITY",
-            type = "application/octet-stream"
+            type = "application/octet-stream",
+            uriEntry = true
         )
         assertEquals(
             context.getString(R.string.clipboard_entry_file),

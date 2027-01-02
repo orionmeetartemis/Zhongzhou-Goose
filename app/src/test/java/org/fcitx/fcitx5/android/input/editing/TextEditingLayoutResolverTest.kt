@@ -134,6 +134,19 @@ class TextEditingLayoutResolverTest {
     }
 
     @Test
+    fun explicitNestedVariantSubmodeResolvesThroughItsChildLayout() {
+        val nested = json("""{"rime":{"倉頡五代":{"__variant__:split":[[{"click":"a"}]]}}}""")
+        assertEquals(
+            "rime:倉頡五代:__variant__:split",
+            TextEditingLayoutResolver.resolve(
+                nested,
+                "rime:倉頡五代:__variant__:split",
+                listOf("rime")
+            )
+        )
+    }
+
+    @Test
     fun autoDetectFromParsedProfileEntries() {
         val entries = listOf("rime", "rime:__layer__:editor", "text_editor", "custom")
         assertEquals(

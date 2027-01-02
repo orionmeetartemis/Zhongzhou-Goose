@@ -23,9 +23,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.RawConfig
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
-import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
 import org.fcitx.fcitx5.android.ui.main.settings.FcitxPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.assistant.rime.RimeAssistantActivity
@@ -121,7 +119,7 @@ class InputMethodConfigFragment : FcitxPreferenceFragment() {
             }
         }
         if (!args.dataOnly) {
-            screen.addRimeInputSwitches()
+            screen.addRimeInputPreferences()
             return
         }
         screen.title = getPageTitle()
@@ -184,19 +182,16 @@ class InputMethodConfigFragment : FcitxPreferenceFragment() {
     }
 }
 
-internal fun PreferenceScreen.addRimeInputSwitches() {
-    fun addSwitch(pref: ManagedPreference.PBool, title: Int, summary: Int) {
-        addPreference(MySwitchPreference(context).apply {
-            key = pref.key
-            setTitle(title)
-            setSummary(summary)
-            setDefaultValue(pref.defaultValue)
-            isIconSpaceReserved = false
-            isSingleLineTitle = false
-        })
-    }
+internal fun PreferenceScreen.addRimeInputPreferences() {
     val keyboard = AppPrefs.getInstance().keyboard
-    addSwitch(keyboard.useSingleRimeSession, R.string.use_single_rime_session, R.string.use_single_rime_session_summary)
-    addSwitch(keyboard.startInChineseMode, R.string.start_in_chinese_mode, R.string.start_in_chinese_mode_summary)
-    addSwitch(keyboard.allowImeInPasswordFields, R.string.allow_ime_in_password_fields, R.string.allow_ime_in_password_fields_summary)
+    val preferences = listOf(
+        keyboard.preeditCursorStyle,
+        keyboard.useSingleRimeSession,
+        keyboard.startInChineseMode,
+        keyboard.allowImeInPasswordFields
+    )
+    for (pref in preferences) {
+        val ui = keyboard.managedPreferencesUi.single { it.key == pref.key }
+        addPreference(ui.createUi(context))
+    }
 }

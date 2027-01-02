@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.Binder
 import android.os.Process
+import android.os.RemoteException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -47,11 +48,26 @@ class FcitxRemoteService : Service() {
         clipboardTransformers.toList()
             .sortedWith(compareByDescending<IClipboardEntryTransformer> { it.priority }.thenBy { it.desc })
 
-    private fun transformClipboard(source: String): String {
+    private fun transformClipboardEntry(
+        transformer: IClipboardEntryTransformer,
+        clipboardText: String,
+        uriEntry: Boolean
+    ): String {
+        val tagged = try {
+            transformer.transformWithUriTag(clipboardText, uriEntry)
+        } catch (_: RemoteException) {
+            null
+        } catch (_: AbstractMethodError) {
+            null
+        }
+        return tagged ?: transformer.transform(clipboardText)!!
+    }
+
+    private fun transformClipboard(source: String, uriEntry: Boolean): String {
         var result = source
         orderedClipboardTransformers().forEach {
             try {
-                result = it.transform(result)!!
+                result = transformClipboardEntry(it, result, uriEntry)
             } catch (e: Exception) {
                 Timber.w("Exception while calling clipboard transformer '${it.desc}'")
                 Timber.w(e)
@@ -70,6 +86,35 @@ class FcitxRemoteService : Service() {
             addAll(orderedClipboardTransformers().map { it.desc })
         }
         Timber.d("All clipboard transformers: ${transformers.joinToString()}")
+    }
+
+    private fun importRemoteClipboardEntry(
+        text: String,
+        originalText: String,
+        originalRootUri: String,
+        type: String,
+        timestamp: Long,
+        sensitive: Boolean,
+        uriEntry: Boolean
+    ) {
+        enforceTrustedCaller()
+        val filteredText = HostClipboardFilter.transform(text)
+        runBlocking {
+            ClipboardManager.importRemoteEntry(
+                text = filteredText,
+                originalText = when {
+                    originalText.isNotEmpty() -> originalText
+                    filteredText != text -> text
+                    else -> ""
+                },
+                originalRootUri = originalRootUri,
+                type = type,
+                timestamp = timestamp,
+                sensitive = sensitive,
+                notifyListeners = false,
+                uriEntry = uriEntry
+            )
+        }
     }
 
     private val binder = object : IFcitxRemoteService.Stub() {
@@ -131,23 +176,19 @@ class FcitxRemoteService : Service() {
             timestamp: Long,
             sensitive: Boolean
         ) {
-            enforceTrustedCaller()
-            val filteredText = HostClipboardFilter.transform(text)
-            runBlocking {
-                ClipboardManager.importRemoteEntry(
-                    text = filteredText,
-                    originalText = when {
-                        originalText.isNotEmpty() -> originalText
-                        filteredText != text -> text
-                        else -> ""
-                    },
-                    originalRootUri = originalRootUri,
-                    type = type,
-                    timestamp = timestamp,
-                    sensitive = sensitive,
-                    notifyListeners = false
-                )
-            }
+            importRemoteClipboardEntry(text, originalText, originalRootUri, type, timestamp, sensitive, false)
+        }
+
+        override fun importRemoteClipboardEntryWithUriTag(
+            text: String,
+            originalText: String,
+            originalRootUri: String,
+            type: String,
+            timestamp: Long,
+            sensitive: Boolean,
+            uriEntry: Boolean
+        ) {
+            importRemoteClipboardEntry(text, originalText, originalRootUri, type, timestamp, sensitive, uriEntry)
         }
     }
 

@@ -94,6 +94,10 @@ internal class JsTextProcessingController(private val service: FcitxInputMethodS
     private var chooser: Job? = null
     private var chooserDialog: android.app.Dialog? = null
     private var pendingCommands = 0
+        set(value) {
+            field = value
+            service.inputView?.refreshIdleDate(allow = value == 0)
+        }
     private var serial = 0L
     val isActive get() = model.phase != JsTextProcessingState.Phase.Idle
     val needsOrderedKeys get() = isActive || pendingCommands > 0 || consumedKeys.any { !it.third }
@@ -541,6 +545,7 @@ internal class JsTextProcessingController(private val service: FcitxInputMethodS
             if (consume || key(api, sym, states, up)) {
                 withContext(Dispatchers.Main.immediate) {
                     if (!up) consumedKeys += id
+                    if (!isActive) service.inputView?.refreshIdleDate()
                     service.discardTextProcessingKey(timestamp)
                 }
                 return
@@ -558,5 +563,8 @@ internal class JsTextProcessingController(private val service: FcitxInputMethodS
         }
     }
 
-    private fun changed() { JsTextProcessing.changed() }
+    private fun changed() {
+        JsTextProcessing.changed()
+        service.inputView?.refreshIdleDate(allow = !isActive)
+    }
 }

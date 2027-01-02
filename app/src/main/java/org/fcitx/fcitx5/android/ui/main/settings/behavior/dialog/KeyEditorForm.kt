@@ -120,6 +120,8 @@ class KeyEditorForm(
     private var hasMultiSubmodeSupport: Boolean = false
     private var lockTypeSelection: Boolean = false
     private var disableWeightEditing: Boolean = false
+    private var gridKeyEditing: Boolean = false
+    private var foxyObjectRow: Boolean = false
     private var composeOverrideEditorMode: Boolean = false
     private var hasInitialComposeOverride: Boolean = false
     private var layoutName: String? = null
@@ -331,6 +333,10 @@ class KeyEditorForm(
 
         val received = serializableExtraCompat<HashMap<String, Any?>>(intent, EXTRA_KEY_DATA)
         keyData = received?.toMutableMap() ?: mutableMapOf()
+        foxyObjectRow = intent.getBooleanExtra(EXTRA_FOXY_OBJECT_ROW, false) ||
+            (keyData[LayoutJsonUtils.ROW_METADATA_FIELD] as? Map<*, *>)?.get("objectForm") == true
+        gridKeyEditing = LayoutJsonUtils.hasGridDimensions(keyData)
+        if (gridKeyEditing) disableWeightEditing = true
         keyColorOverrides = extractColorOverrides(keyData)
         inheritedBaseKeyColorData = serializableExtraCompat<HashMap<String, Any?>>(intent, EXTRA_BASE_KEY_COLOR_DATA)
             ?.toMutableMap()
@@ -353,6 +359,13 @@ class KeyEditorForm(
         }
 
     }
+
+    private fun createWeightEditField(): Pair<LinearLayout, EditText> =
+        uiBuilder.createEditField(
+            getString(R.string.text_keyboard_layout_key_weight),
+            keyData["weight"]?.toString().orEmpty(),
+            foxyWeight = foxyObjectRow
+        )
 
     private fun buildForm() {
         contentContainer.removeAllViews()
@@ -479,10 +492,7 @@ class KeyEditorForm(
                 fieldsContainer.addView(mainEdit.first)
                 fieldsContainer.addView(altEdit.first)
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     fieldsContainer.addView(weightEdit.first)
                     alphabetWeightEdit = weightEdit.second
                 }
@@ -539,10 +549,7 @@ class KeyEditorForm(
                         override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                     }
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     fieldsContainer.addView(weightEdit.first)
                     layoutSwitchWeightEdit = weightEdit.second
                 }
@@ -595,10 +602,7 @@ class KeyEditorForm(
                 symbolLabelEdit = labelEdit.second
                 fieldsContainer.addView(labelEdit.first)
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     symbolWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -666,10 +670,7 @@ class KeyEditorForm(
                 nonMacroSwipeUpLabelEdit = upLabelEdit.second
                 nonMacroSwipeDownLabelEdit = downLabelEdit.second
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     fieldsContainer.addView(weightEdit.first)
                     macroWeightEdit = weightEdit.second
                 }
@@ -775,10 +776,7 @@ class KeyEditorForm(
 
             "CapsKey", "ReturnKey", "BackspaceKey" -> {
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     simpleWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -825,10 +823,7 @@ class KeyEditorForm(
 
             "CommaKey", "LanguageKey" -> {
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     simpleWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -836,10 +831,7 @@ class KeyEditorForm(
 
             "SpaceKey" -> {
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     simpleWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -936,10 +928,7 @@ class KeyEditorForm(
                         }
                     }
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     simpleWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -985,10 +974,7 @@ class KeyEditorForm(
                         }
                     }
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     stickyModifierWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -1047,10 +1033,7 @@ class KeyEditorForm(
 
             "MiniSpaceKey" -> {
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     simpleWeightEdit = weightEdit.second
                     fieldsContainer.addView(weightEdit.first)
                 }
@@ -1073,10 +1056,7 @@ class KeyEditorForm(
                 placeholderAltEdit = altEdit.second
 
                 if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
+                    val weightEdit = createWeightEditField()
                     fieldsContainer.addView(weightEdit.first)
                     placeholderWeightEdit = weightEdit.second
                 }
@@ -1094,7 +1074,7 @@ class KeyEditorForm(
             }
         }
 
-        if (!composeOverrideEditorMode) {
+        if (!composeOverrideEditorMode && !gridKeyEditing) {
             val appearanceStart = fieldsContainer.childCount
             splitAfterCheckBox = uiBuilder.createSplitBoundaryCheckbox(
                 fieldsContainer, keyData["splitAfter"] == true
@@ -1102,6 +1082,8 @@ class KeyEditorForm(
                 setOnCheckedChangeListener { _, _ -> updateActionButtonState() }
             }
             for (i in appearanceStart until fieldsContainer.childCount) fieldsContainer.getChildAt(i).tag = 2
+        }
+        if (!composeOverrideEditorMode) {
             // 空白占位键不显示「合成态按键」入口：它不可点击，永远进不了合成态，
             // 那个入口只会误导用户去配一个永远不会生效的东西。
             // 粘滞修饰键同理：合成态会整键换成另一套定义，粘滞状态与它互斥，
@@ -1116,7 +1098,7 @@ class KeyEditorForm(
             renderFollowBaseKeyColorsToggle()
             for (i in start until fieldsContainer.childCount) fieldsContainer.getChildAt(i).tag = 2
         }
-        if (selectedType != "PlaceholderKey" && !disableWeightEditing) {
+        if (selectedType != "PlaceholderKey" && (!disableWeightEditing || gridKeyEditing) && !composeOverrideEditorMode) {
             val current = popupReference()
             fieldsContainer.addView(EditorUi.button(this, R.string.popup_key_title, tonal = true) {
                 choosePopupReference()
@@ -1621,7 +1603,7 @@ class KeyEditorForm(
 
             "MacroKey" -> {
                 val baseLabel = macroLabelEdit?.text?.toString().orEmpty()
-                if (baseLabel.isNotEmpty()) draft["label"] = baseLabel
+                if (gridKeyEditing || baseLabel.isNotEmpty()) draft["label"] = baseLabel
                 sharedKeyMembers()?.takeIf { it.isNotEmpty() }?.let { draft["sharedLetters"] = it }
                 appendDirectionalSwipeLabels(draft)
                 val longPressLabel = macroLongPressLabelEdit?.text?.toString().orEmpty()
@@ -1742,7 +1724,7 @@ class KeyEditorForm(
         popupReference()?.let { draft["longPress"] = mapOf("popupKey" to it) }
         selectedIconSlot?.let { draft["iconSlot"] = it }
         if (!composeOverrideEditorMode) {
-            listOf("column", "columnSpan", "rowSpan").forEach { field ->
+            listOf("column", "row", "columnSpan", "rowSpan", "gridColumns", "gridRows", "gridRowHeights").forEach { field ->
                 keyData[field]?.let { draft[field] = it }
             }
             // Row height stays in row settings; the split boundary can also be edited on this key.
@@ -2180,7 +2162,9 @@ class KeyEditorForm(
                 }
                 return null
             }
-            if (label.isEmpty() && members.isEmpty()) {
+            // A narrow grid cell can extend a neighbour's touch area without repeating its label.
+            val unlabeledGridKey = gridKeyEditing && macroTapStepsData.isNotEmpty()
+            if (label.isEmpty() && members.isEmpty() && !unlabeledGridKey) {
                 if (showValidationErrors) Toast.makeText(this, R.string.text_keyboard_layout_macro_key_label_required, Toast.LENGTH_SHORT).show()
                 return null
             }
@@ -2197,7 +2181,8 @@ class KeyEditorForm(
         }
         if (invalidWidth != null) {
             if (showValidationErrors) {
-                invalidWidth.error = getString(R.string.layout_editor_width_invalid)
+                invalidWidth.error = getString(if (foxyObjectRow) R.string.layout_editor_foxy_weight_invalid
+                    else R.string.layout_editor_width_invalid)
                 invalidWidth.requestFocus()
             }
             return null
@@ -2383,7 +2368,7 @@ class KeyEditorForm(
         popupReference()?.let { newKey["longPress"] = mapOf("popupKey" to it) }
         selectedIconSlot?.let { newKey["iconSlot"] = it }
         if (!composeOverrideEditorMode) {
-            listOf("column", "columnSpan", "rowSpan").forEach { field ->
+            listOf("column", "row", "columnSpan", "rowSpan", "gridColumns", "gridRows", "gridRowHeights").forEach { field ->
                 keyData[field]?.let { newKey[field] = it }
             }
             // Row height stays in row settings; the split boundary can also be edited on this key.
@@ -2458,9 +2443,12 @@ class KeyEditorForm(
         }
     }
 
-    private fun parseWeight(text: String?): Float? {
-        val percent = text?.trim()?.toFloatOrNull()
-        return percent?.takeIf { it.isFinite() && it in 0f..100f }?.div(100f)
+    private fun parseWeight(text: String?): Any? {
+        val input = text?.trim() ?: return null
+        if (foxyObjectRow && input == "auto") return input
+        val value = input.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        if (foxyObjectRow) return value.takeIf { it > 0f }
+        return value.takeIf { it in 0f..100f }?.div(100f)
     }
 
     companion object {
@@ -2502,6 +2490,7 @@ class KeyEditorForm(
         const val EXTRA_AVAILABLE_LAYOUT_TARGETS = "available_layout_targets"
         const val EXTRA_LOCK_TYPE_SELECTION = "lock_type_selection"
         const val EXTRA_DISABLE_WEIGHT_EDITING = "disable_weight_editing"
+        const val EXTRA_FOXY_OBJECT_ROW = "foxy_object_row"
         const val EXTRA_COMPOSE_OVERRIDE_EDITOR_MODE = "compose_override_editor_mode"
         const val EXTRA_HAS_INITIAL_COMPOSE_OVERRIDE = "has_initial_compose_override"
         const val EXTRA_FIXED_TYPE = "fixed_type"

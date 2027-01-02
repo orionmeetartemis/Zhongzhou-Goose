@@ -171,6 +171,46 @@ class LayoutKeyOperationsTest {
         assertEquals("a", rows[0].single()["label"])
     }
 
+    @Test fun deletionKeepsGridHeightWhenOnlyTheRemovedKeySpecifiedIt() {
+        val settings = KeyboardGridSettings(3, 1)
+        val grid = MutableList(3) { settings.keyAt(it, 0) }
+        grid[1]["rowHeightPercent"] = 36f
+        LayoutKeyOperations.removeKey(grid, 2)
+        assertFalse("rowHeightPercent" in grid.first())
+        LayoutKeyOperations.removeKey(grid, 1)
+        assertEquals(36f, KeyboardGridSettings.fromRow(grid)?.heightPercent)
+        assertEquals(listOf(0, -1, -1), KeyboardGridOperations.owners(grid)?.toList())
+    }
+
+    @Test fun crossRowDragRejectsIncompatibleWeightUnitsBeforeChangingEitherRow() {
+        val foxy = row("a", "b").apply {
+            LayoutJsonUtils.setRowMetadata(this, mapOf("objectForm" to true, "totalWeight" to 3f))
+            this[0]["weight"] = "auto"
+            this[1]["weight"] = 2f
+        }
+        val legacy = row("c", "d").apply { this[0]["weight"] = 0f }
+        val rows = listOf(foxy, legacy)
+        val before = rows.map { keys -> keys.map { it.toMap() } }
+        var conflicts = 0
+        for (source in rows.indices) {
+            for (index in rows[source].indices) {
+                // auto and 2 cannot fit an array row. In the other direction, zero is not
+                // a relative weight and a missing weight counts as 1, exhausting auto.
+                val start = EditorKeyPosition(source, index)
+                val end = EditorKeyPosition(1 - source, 0)
+                assertNull(LayoutKeyOperations.move(rows, start, end) { conflicts++ })
+                assertEquals(before, rows)
+            }
+        }
+        assertEquals(4, conflicts)
+        legacy[0]["weight"] = 0.5f
+        val destination = EditorKeyPosition(0, 0)
+        assertEquals(destination, LayoutKeyOperations.move(rows, EditorKeyPosition(1, 0), destination))
+        assertEquals(listOf("c", "a", "b"), foxy.map { it["label"] })
+        assertEquals(listOf(0.5f, "auto", 2f), foxy.map { it["weight"] })
+        assertEquals(listOf(1f / 6, 1f / 6, 2f / 3), LayoutJsonUtils.foxyRowWidths(foxy))
+    }
+
     @Test fun manualBoundaryIsUniqueAndAutomaticClearsAllMarkers() {
         val row = row("a", "b", "c")
         row.forEach { it["splitAfter"] = true }
@@ -210,5 +250,19 @@ class LayoutKeyOperationsTest {
         assertEquals(listOf("b", "c", "a"), rows.single().map { it["label"] })
         assertEquals(true, rows.single().first()["splitRowDisabled"])
         assertTrue(rows.single().drop(1).all { !it.containsKey("splitRowDisabled") })
+    }
+
+    @Test fun foxyRowMetadataStaysWithItsRowWhenKeysChange() {
+        val rows = mutableListOf(
+            row("a", "b", "c").also { LayoutJsonUtils.setRowMetadata(it, mapOf("objectForm" to true, "width" to 0.9f)) },
+            row("x")
+        )
+        LayoutKeyOperations.replaceKey(rows[0], 0, row("replacement").single())
+        assertEquals(0.9f, LayoutJsonUtils.rowMetadata(rows[0])!!["width"])
+        LayoutKeyOperations.move(rows, EditorKeyPosition(0, 0), EditorKeyPosition(1, 1))
+        assertEquals(0.9f, LayoutJsonUtils.rowMetadata(rows[0])!!["width"])
+        assertNull(LayoutJsonUtils.rowMetadata(rows[1]))
+        LayoutKeyOperations.removeKey(rows[0], 0)
+        assertEquals(0.9f, LayoutJsonUtils.rowMetadata(rows[0])!!["width"])
     }
 }

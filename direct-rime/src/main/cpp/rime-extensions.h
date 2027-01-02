@@ -2,6 +2,7 @@
 #pragma once
 #include <rime_api.h>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <type_traits>
 
@@ -19,12 +20,6 @@ using Ptr = void (*)();
 
 constexpr size_t rimeApiExtensionBase() {
     return offsetof(RimeApi, free_candidate_preview) + sizeof(void*);
-}
-constexpr size_t kEvoSlotCount = 30;
-
-// Highest byte offset an engine may publish in its extension tail.
-constexpr size_t rimeApiExtensionBytes() {
-    return rimeApiExtensionBase() + kEvoSlotCount * sizeof(void*);
 }
 
 // Slot order of the EVO table, starting at rimeApiExtensionBase().
@@ -58,8 +53,19 @@ enum EvoSlot : size_t {
     kEvoReservedCodeChoiceLayer,
     kEvoGetCodeChoiceGraph,
     kEvoFreeCodeChoiceGraph,
-    kEvoSetInputWithCaret
+    kEvoSetInputWithCaret,
+    kEvoSetLogHandler,
+    kEvoSetEditorContext,
+    kEvoConfigurePanel,
+    kEvoGetPanelSnapshot,
+    kEvoFreePanelSnapshot,
+    kEvoPanelAction,
+    kEvoSlotCount
 };
+
+constexpr size_t rimeApiExtensionBytes() {
+    return rimeApiExtensionBase() + kEvoSlotCount * sizeof(void*);
+}
 
 // Bytes of the struct that the loaded engine actually populated.
 inline size_t rimeApiDataEnd(const RimeApi* api) {
@@ -142,6 +148,66 @@ typedef struct rime_deployment_result_t {
 } RimeDeploymentResult;
 #endif
 
+#ifndef RIME_EVO_PANEL
+// ABI of librime-evo eab6b401. External engines may be newer than the build SDK.
+#define RIME_PANEL_ENABLED 1
+#define RIME_PANEL_SHORTCUTS 2
+#define RIME_PANEL_EMOJI_SINGLE_ROW 4  // Single-strip hosts.
+#define RIME_PANEL_SELECTABLE 1
+#define RIME_PANEL_CAN_MOVE_UP 2
+#define RIME_PANEL_CAN_MOVE_DOWN 4
+#define RIME_PANEL_CAN_RESET 8
+
+typedef enum {
+  RIME_PANEL_SELECT_MAIN,
+  RIME_PANEL_SELECT_AUX,
+  RIME_PANEL_HIGHLIGHT,
+  RIME_PANEL_NEXT,
+  RIME_PANEL_PREVIOUS,
+  RIME_PANEL_EXPAND,
+  RIME_PANEL_COLLAPSE,
+  RIME_PANEL_FOCUS_AUX,
+  RIME_PANEL_FOCUS_MAIN,
+  RIME_PANEL_EMOJI,
+  RIME_PANEL_RESET,
+  RIME_PANEL_EMOJI_GROUP  // Zero-based group index in the open library.
+} RimePanelAction;
+
+typedef struct {
+  const char *id, *text, *level;
+  int priority;
+} RimePanelTip;
+
+typedef struct {
+  uint64_t id;
+  size_t index, start, end;  // absolute menu index and raw input span
+  const char *source, *type, *text, *comment, *label;
+  int capabilities;
+  RimePanelAction action;
+} RimePanelItem;
+
+typedef struct {
+  int data_size;
+  RimeSessionId session_id;
+  uint64_t revision, generation;
+  const char *input, *preedit;
+  size_t caret, sel_start, sel_end;
+  int expanded, auxiliary_focus, emoji_open, can_expand, has_next;
+  size_t columns, page_start, highlighted;
+  size_t num_tips, num_aux, num_candidates;
+  const RimePanelTip* tips;
+  const RimePanelItem* aux;
+  const RimePanelItem* candidates;
+  // Only while emoji_open. The visible page is in candidates, never in aux.
+  size_t num_emoji_groups, emoji_group;
+  const char* const* emoji_groups;
+} RimePanelSnapshot;
+#else
+static_assert(offsetof(RimeApi, configure_panel) == direct_rime::rimeApiExtensionBase() +
+              direct_rime::kEvoConfigurePanel * sizeof(void*));
+static_assert(offsetof(RimeApi, panel_action) + sizeof(void*) == direct_rime::rimeApiExtensionBytes());
+#endif
+
 namespace direct_rime {
 
 struct EvoApi {
@@ -177,6 +243,12 @@ struct EvoApi {
     Bool (*get_code_choice_graph)(RimeSessionId, size_t, RimeCodeChoiceGraph*);
     void (*free_code_choice_graph)(RimeCodeChoiceGraph*);
     Bool (*set_input_with_caret)(RimeSessionId, const char*, size_t);
+    Ptr set_log_handler;
+    Ptr set_editor_context;
+    Bool (*configure_panel)(RimeSessionId, int);
+    const RimePanelSnapshot* (*get_panel_snapshot)(RimeSessionId);
+    void (*free_panel_snapshot)(const RimePanelSnapshot*);
+    Bool (*panel_action)(RimeSessionId, uint64_t, RimePanelAction, size_t);
 };
 static_assert(sizeof(EvoApi) == kEvoSlotCount * sizeof(void*),
               "EvoApi must mirror the flat pointer table of the EVO RimeApi tail");

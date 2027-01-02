@@ -5,7 +5,7 @@
 <a id="structure"></a>
 ## 标准文法
 
-实现：根是对象，每个顶层键是布局名。布局值可直接为二维行数组，也可为对象；对象的 `default`（兼容空字符串键）保存普通行，其他条目保存方案、层或分体。新写的键位使用完整对象。手机导入时支持 [Foxy 回车键手势](<actions.md#js-gestures>) 的特定 `ref` 写法，其他键仍须提供实际键型。([P1](<sources.md#p1>)、[P2](<sources.md#p2>))
+根是对象，每个顶层键是布局名。布局值可直接为排列数组，也可为对象。对象的 `default`（兼容空字符串键）保存普通排列，其他条目保存方案、层或分体。主键盘和数字盘的每份排列可混用数组行、对象行与显式网格。新写的键位使用完整对象。([P1](<sources.md#p1>)、[P2](<sources.md#p2>))
 
 ```text
 Profile := { LayoutName: Entry, ... }
@@ -16,12 +16,52 @@ Entry   := Rows | {
   SchemaIdOrName: Rows | { "default": Rows, "__variant__:split": Rows?, "__meta__": Metadata? },
   "__layer__:名称": Rows | { "default": Rows, "__variant__:split": Rows?, "__meta__": Metadata? }
 }
-Rows    := [ [ Key, Key, ... ], ... ]
+Rows    := [ Section, ... ]
+Section := [ Key, ... ] | { "keys": [ Key, ... ], "totalWeight": Number? } | Grid
+Grid    := { "type": "grid", "columns": Int, "rows": Int, "rowHeights": [ Number, ... ]?, "keys": [ GridKey, ... ] }
+GridKey := Key 加 column、row 和可选的 columnSpan、rowSpan
 ```
 
 上面的问号和 SchemaIdOrName 是文法说明，不能粘进 JSON。实际范例见[层与分体文件](<../examples/02-layers-split.json>)。只有需要元数据、方案或 split 时才把数组提升成对象，并把原数组放入 `default`；不要丢原有内容。
 
-推荐：根至少一个有效布局，行和键都非空。新文件仅用 `default`，不新建空字符串回退键。顶层 `default` 是全局回退布局；`rime.default` 是 Rime 无专用条目时的普通排列，两者不是同一层。
+每个排列至少一个区段，每段至少一个键。新文件用 `default` 表示默认排列。顶层 `default` 是全局回退布局，`rime.default` 是 Rime 无专用条目时的普通排列。
+
+<a id="grid"></a>
+## 普通键盘网格与混排
+
+按数组顺序从上到下排区段。每个 `grid` 都有独立的坐标原点，`keys` 是一维数组，每个键只写一次。即使只有一个网格，也要用数组包住它，例如 `{"rime":[{"type":"grid","columns":1,"rows":1,"keys":[{"type":"ReturnKey","column":0,"row":0}]}]}`。基础、方案、层与 `__variant__:split` 排列都可以混排。分体模式保留网格整体，若需要中央留缝，可在分体副本里预留空列。[混排文件](<../examples/05-mixed-grid.json>) · [内置大网格](<configuration.md#cc-grid-4>) · [源码依据](<sources.md#p15>)
+
+| 位置 | 写法与校验 |
+| --- | --- |
+| 网格 | `"type":"grid"`，`columns` 为 1..128 的整数，`rows` 为 1..32 的整数，`keys` 含 1..512 个[支持的按键](<keys.md>) |
+| 键的左上角 | `column` 向右、`row` 向下，均为从 0 开始的整数。结构页的行列编号从 1 开始 |
+| 键的大小 | `columnSpan`、`rowSpan` 为正整数，分别是占用的列数和行数，缺省各为 1。兼容 `col`、`colSpan`，与长名并存时须相等。新文件使用长名 |
+| 网格内部行高 | 省略 `rowHeights` 时等高显示。指定时数组长度等于 `rows`，元素为有限正数，例如 `[1,2]` 使第二行高度为第一行的两倍。[区段高度与行权重](<keys.md#sizes>) |
+
+逐键检查 `column + columnSpan ≤ columns` 和 `row + rowSpan ≤ rows`。遍历每个键覆盖的矩形，任一格只能归一个键。要留空就省略该位置。要扩大点击区且动作完全相同，优先延长跨度。需要独立手势的无字键用 `MacroKey`、`"label":""` 与非空 `tap.macro`。静态占位用 `PlaceholderKey`。
+
+示例的中间区段有 4 列 2 行。右侧回车从 `(3,0)` 跨两行，退格从 `(0,1)` 跨两列。`(1,0)` 留白但能发送 `a`，`(2,1)` 是空槽。坐标顺序为列、行。`gridColumns`、`gridRows`、`gridRowHeights` 和 `__layoutRowMetadata` 是内部展开字段，输出文件时用上表的区段结构。
+
+### 从 Foxy 转换
+
+1. 保留目标套装的布局名、方案、层和分体归属。提取 Foxy 的排列，按中州鹅根结构组织。可按下例将 `sections` 放在布局或子布局对象上，代替同级的 `default` 或空字符串键。`type:"rows"` 中的 `rows` 是普通行列表，`type:"grid"` 中的 `rows` 是行数。
+2. 按键库逐项展开 `ref`、覆盖和条件分支，写成中州鹅的 `type`、显示字段和[动作槽](<actions.md#slots>)。缺 `type` 的引用仅有 [`rime.KP_Enter` 兼容写法](<actions.md#js-gestures>)。只按 `ascii_mode` 切换的布局，可在已确认英文模式标签为 `abc` 时把两份排列分别写入 `rime.default` 和 `rime.abc`。按方案实际匹配顺序核对两层，分别检查字母键事件和直接上屏文本。
+3. 编辑器保存时将 `sections` 展开为混排数组。核对顺序、坐标、跨度、行高、原始权重和动作。若方案 ID 恰好为 `sections`，将该子布局写作 `"sections":{"default":[…]}` 来明确其归属。校验配置时使用[原生编辑器](<configuration.md#structure-editor>)，旧版网页的普通行预览无法验证这份结构。
+
+```json
+{
+  "rime": {
+    "sections": [
+      {"type":"rows", "rows":[[{"type":"SpaceKey"}]]},
+      {"type":"grid", "columns":2, "rows":2, "keys":[
+        {"type":"AlphabetKey", "main":"a", "column":0, "row":0},
+        {"type":"BackspaceKey", "column":0, "row":1},
+        {"type":"ReturnKey", "column":1, "row":0, "rowSpan":2}
+      ]}
+    ]
+  }
+}
+```
 
 ## 编码、注释和重复定义
 
@@ -65,6 +105,7 @@ Rows    := [ [ Key, Key, ... ], ... ]
 
 当前运行形态仅 **Docked / Split**。横屏不另选 `landscape` 或 `split_landscape` 行集合；横屏高度使用元数据。分体 JSON 不负责开启全局自动分体设置。([P3](<sources.md#p3>))
 
+<a id="metadata"></a>
 ## 元数据
 
 元数据放在**布局或子布局对象本身**的 `__meta__`；不要放进行数组、单键或 split 变体对象中期待生效。普通和 split 共用所属子布局的设置。辅助栏解析还会考虑当前方案的元数据及回退来源，不能只凭选中的 Rows 推断配置。具体字段存在性见下文。([P2](<sources.md#p2>)、[P3](<sources.md#p3>)、[P13](<sources.md#p13>))
@@ -109,6 +150,8 @@ Rows    := [ [ Key, Key, ... ], ... ]
 
 `pin_last_key:true` 只在 left/right 启用 T9。T9 的符号列表和引擎音节共用上部滚动区，底部按 `t9.keys` 顺序显示独立功能键。普通 `aux_bar.keys` 继续独立保存，启用 T9 不会迁移它们；关闭 T9 后恢复普通辅助栏路径。top/bottom/above_preedit 继续使用普通辅助键，保留的 T9 字段在这些位置不启用。([P13](<sources.md#p13>))
 
+普通纵向辅助栏在没有指定高度时等分可用高度。若部分按键指定 `rowHeightPercent`，其余按键平分剩余高度，再整体归一。
+
 应用内布局助手可写同一 owner 的 `position`、`size_percent`、`tab_visible_count`、`pin_last_key`（`set_aux_bar`）与普通 `aux_bar.keys`（`set_aux_keys`、`insert_aux_key`、`delete_aux_key`），不能写 `t9` 的符号、颜色与功能键；它不会从普通 `auxKeys` 推断或迁移 T9 内容。没有配置的 owner 需先建配置再改键，否则键不会保存。详见[助手范围](<configuration.md#assistant-scope>)。
 
 | t9 内字段 | 规范值与行为 |
@@ -120,7 +163,7 @@ Rows    := [ [ Key, Key, ... ], ... ]
 
 `t9` 缺省或无效时使用默认内容，不从 `aux_bar.keys` 取替代值。默认符号依序为 `，`、`。`、`？`、`！`、`、`、`；`、`：`、`……`、`——`、`“”`、`（）`。T9 区域三种颜色作用于符号/音节列表，底部功能键继续使用各键的 camelCase 颜色及 Monet 字段。颜色引用可用值见[颜色规则](<keys.md#appearance>)。([P13](<sources.md#p13>))
 
-`tab_visible_count` 控制滚动区项目高度，原生滑块按 0.5 步进；6.5 表示六项加半项。T9 项目不足时保持原行高并靠上，多余项目继续滚动；五类笔画控件保持五槽。每个 T9 功能键的 `rowHeightPercent` 按整栏高度计算，未设置时取主键盘最后一行高度；功能键总高度超过半栏时按比例缩小。([P13](<sources.md#p13>))
+`tab_visible_count` 控制滚动区项目高度，原生滑块按 0.5 步进；6.5 表示六项加半项。T9 项目不足时保持原行高并靠上，多余项目继续滚动；五类笔画控件保持五槽。每个 T9 功能键的 `rowHeightPercent` 按整栏高度计算，未设置时取主键盘最后一个物理行的高度。末段为网格时取 `rowHeights` 分配后的最后一行。末行高度低于 1% 时按 `100% / 主键盘物理总行数` 回退。功能键总高度超过半栏时按比例缩小。([P13](<sources.md#p13>))
 
 下面是单个 owner 的元数据片段，仍须放入完整布局对象。
 

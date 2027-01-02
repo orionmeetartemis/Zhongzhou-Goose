@@ -704,25 +704,14 @@ class TextKeyboard private constructor(
             val base = layoutKey.substringBefore(':')
             val sub = layoutKey.substringAfter(':', "")
             val element = json[base] ?: return null
-            return if (sub.isEmpty()) {
-                when (element) {
-                    is JsonArray -> element
-                    is JsonObject -> parseLayoutArray(element["default"]) ?: parseLayoutArray(element[""])
-                    else -> null
-                }
-            } else {
-                parseLayoutArray((element as? JsonObject)?.get(sub))
-            }
+            return parseLayoutArray(if (sub.isEmpty()) element else (element as? JsonObject)?.get(sub))
         }
 
-        private fun parseLayoutArray(layoutElement: JsonElement?): JsonArray? {
-            return when (layoutElement) {
-                is JsonArray -> layoutElement
-                is JsonObject -> (layoutElement["default"] as? JsonArray) ?: (layoutElement[""] as? JsonArray)
-                else -> null
-            }
-        }
+        private fun parseLayoutArray(layoutElement: JsonElement?): JsonArray? =
+            LayoutVariantResolver.rowsArrayOf(layoutElement)?.takeUnless { it.firstOrNull() is JsonPrimitive }
 
+        private fun parseLayoutRow(rowElement: JsonElement): JsonArray =
+            LayoutJsonUtils.expandLayoutRow(rowElement)
         /**
          * 在 [layoutElement] 里按当前 [variant] 挑出该形态的行集合元素。
          *
@@ -1056,7 +1045,7 @@ class TextKeyboard private constructor(
                         return cachedKeyDefLayout(cacheKey, "forced") {
                             forcedRows.map { rowElement ->
                                 timeP4ConfigWork("layout.key_json.row", "forced") {
-                                    LayoutJsonUtils.parseKeyJsonArray(rowElement.jsonArray)
+                                    LayoutJsonUtils.parseKeyJsonArray(parseLayoutRow(rowElement))
                                 }
                                     .mapNotNull {
                                         timeP4ConfigWork("layout.keydef.create", "forced") {
@@ -1095,7 +1084,7 @@ class TextKeyboard private constructor(
                             val keys = cachedKeyDefLayout(cacheKey, "password") {
                                 rows.map { rowElement ->
                                     timeP4ConfigWork("layout.key_json.row", "password") {
-                                        LayoutJsonUtils.parseKeyJsonArray(rowElement.jsonArray)
+                                        LayoutJsonUtils.parseKeyJsonArray(parseLayoutRow(rowElement))
                                     }
                                         .mapNotNull {
                                             timeP4ConfigWork("layout.keydef.create", "password") {
@@ -1162,7 +1151,7 @@ class TextKeyboard private constructor(
                             return cachedKeyDefLayout(cacheKey, "ime") {
                                 layoutArray.map { rowElement ->
                                     timeP4ConfigWork("layout.key_json.row", "ime") {
-                                        LayoutJsonUtils.parseKeyJsonArray(rowElement.jsonArray)
+                                        LayoutJsonUtils.parseKeyJsonArray(parseLayoutRow(rowElement))
                                     }
                                         .mapNotNull {
                                             timeP4ConfigWork("layout.keydef.create", "ime") {
@@ -1208,7 +1197,7 @@ class TextKeyboard private constructor(
                             return cachedKeyDefLayout(cacheKey, "default") {
                                 layoutArray.map { rowElement ->
                                     timeP4ConfigWork("layout.key_json.row", "default") {
-                                        LayoutJsonUtils.parseKeyJsonArray(rowElement.jsonArray)
+                                        LayoutJsonUtils.parseKeyJsonArray(parseLayoutRow(rowElement))
                                     }
                                         .mapNotNull {
                                             timeP4ConfigWork("layout.keydef.create", "default") {
@@ -1487,7 +1476,7 @@ class TextKeyboard private constructor(
 
     private fun layoutArrayUsesSubMode(rows: JsonArray): Boolean {
         for (rowElement in rows) {
-            val row = rowElement as? JsonArray ?: return true
+            val row = runCatching { LayoutJsonUtils.expandLayoutRow(rowElement) }.getOrNull() ?: return true
             for (keyElement in row) {
                 val key = keyElement as? JsonObject ?: return true
                 if (key["displayText"] is JsonObject) return true

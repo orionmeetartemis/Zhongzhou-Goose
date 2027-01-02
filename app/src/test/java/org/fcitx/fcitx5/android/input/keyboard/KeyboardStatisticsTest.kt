@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.stats.StatsLayout
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
@@ -103,6 +104,39 @@ class KeyboardStatisticsTest {
         } finally { controller.get().finish(); controller.pause().stop().destroy() }
     }
 
+    @Test fun oversizedGridSwitchesToFrequencyModeInsteadOfDroppingTrailingKeys() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            val definitions = List(129) { index ->
+                AlphabetKey("a", "").apply {
+                    gridColumns = 13
+                    gridRows = 10
+                    column = index % 13
+                    row = index / 13
+                }
+            }
+            val grid = GridRowLayout(activity, definitions)
+            root.addView(grid, FrameLayout.LayoutParams(390, 300))
+            val keys = definitions.indices.map { index ->
+                TextKeyView(activity, ThemePreset.PixelLight, KeyDef.Appearance.Text("a", 20f, margin = false)).apply {
+                    statisticsKeyLabel = "key$index"
+                    grid.addView(this)
+                }
+            }
+            activity.setContentView(root)
+            measure(root, 390, 300)
+            assertEquals(StatsLayout(), KeyboardStatisticsLayout.capture(root, keys, listOf(grid)))
+            keys.first().isEnabled = false
+            val captured = KeyboardStatisticsLayout.capture(root, keys, listOf(grid))
+            assertEquals(128, captured.geometry.size)
+            assertTrue("key128" in captured.rows.single())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun sideBarKeysJoinTheirNearestRowInsteadOfBecomingExtraRows() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         try {
@@ -149,7 +183,51 @@ class KeyboardStatisticsTest {
             val last = captured.geometry.single { it.label == "粘贴" }
             assertEquals("Side bar keys snap to the row they join", 140f, last.y, 0.001f)
             assertEquals(6, captured.geometry.size)
+
+            val grid = GridRowLayout(activity, listOf(AlphabetKey("a", "", weight = 1f).apply {
+                gridColumns = 1
+                gridRows = 3
+            }))
+            root.addView(grid, FrameLayout.LayoutParams(300, rowHeight * 3))
+            measure(root, rowWidth, rowHeight * 3)
+            val besideGrid = KeyboardStatisticsLayout.capture(root, auxiliary, listOf(grid))
+            assertEquals(listOf(0), besideGrid.geometry.map { it.row }.distinct())
+            assertEquals(listOf(0f, 70f, 141f), besideGrid.geometry.map { it.y }.sorted())
         } finally { controller.get().finish(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun sharedGridKeyUsesItsGeneratedCaptionAndFullRowSpan() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            fun shared(caption: String? = null) = MacroKey(
+                label = "", displayText = caption, sharedLetters = listOf("w", "e"),
+                tap = MacroAction(listOf(MacroStep.Text("private payload")))
+            )
+            assertEquals("自定义", KeyboardStatisticsLayout.label(shared("自定义")))
+            val definition = shared().apply {
+                gridColumns = 1
+                gridRows = 2
+                rowSpan = 2
+                row = 0
+                column = 0
+            }
+            val grid = GridRowLayout(activity, listOf(definition))
+            val key = TextKeyView(activity, ThemePreset.PixelLight,
+                KeyDef.Appearance.Text("we", 20f, margin = false)).apply {
+                statisticsKeyLabel = KeyboardStatisticsLayout.label(definition)
+            }
+            grid.addView(key)
+            val root = FrameLayout(activity)
+            root.addView(grid, FrameLayout.LayoutParams(100, 120))
+            activity.setContentView(root)
+            measure(root, 100, 120)
+            val snapshot = KeyboardStatisticsLayout.capture(root, listOf(key), listOf(grid))
+            assertEquals(listOf("we"), snapshot.rows.single())
+            assertEquals(120f, snapshot.geometry.single().height)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun labelsUseKeyNamesAndNeverExpandMacroContentsOrDecorations() {

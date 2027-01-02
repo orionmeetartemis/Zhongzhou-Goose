@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input.preedit
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.text.Spanned
@@ -15,10 +16,15 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.test.platform.app.InstrumentationRegistry
+import org.fcitx.fcitx5.android.core.AuxiliaryCandidate
+import org.fcitx.fcitx5.android.core.AuxiliaryPanel
+import org.fcitx.fcitx5.android.core.AuxiliaryTarget
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.PanelTip
 import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.core.TextFormatFlag
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -32,6 +38,130 @@ import kotlin.math.max
 /** Exercises Android measurement, text wrapping and the actual drawable, without starting the IME. */
 class PreeditLayoutTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test
+    fun auxiliaryStripKeepsTheCursorAndCanShowJustAReadOnlyTip() = onMain {
+        for (theme in listOf(ThemePreset.MaterialLight, ThemePreset.MaterialDark)) {
+            val ui = PreeditUi(instrumentation.targetContext, theme,
+                cursorStyleProvider = { PreeditCursorStyle.Caret },
+                alignmentProvider = { AuxiliaryAlignment.Follow })
+            val choices = List(24) { AuxiliaryCandidate("emoji", "😀", "", AuxiliaryTarget(4, 2, it)) }
+            val panel = FcitxEvent.InputPanelEvent.Data().copy(
+                preedit = FormattedText(arrayOf(LONG_TEXT), intArrayOf(0), 3),
+                auxiliary = AuxiliaryPanel(emptyList(), choices)
+            )
+            ui.update(panel)
+            layout(ui, 600)
+            val coding = textViews(ui).first()
+            assertEquals(LONG_TEXT.take(3) + "‸" + LONG_TEXT.drop(3), coding.text.toString())
+            assertTrue(coding.lineCount > 1)
+            val strip = wrapper(ui).getChildAt(1) as ViewGroup
+            assertEquals(content(ui).right, strip.left)
+            assertTrue(strip.right <= 600)
+            val scroller = strip.getChildAt(1) as HorizontalScrollView
+            assertTrue(scroller.width > 0 && scroller.canScrollHorizontally(1))
+            scroller.scrollTo(100, 0)
+            assertTrue(scroller.scrollX > 0)
+
+            ui.update(FcitxEvent.InputPanelEvent.Data().copy(
+                auxiliary = AuxiliaryPanel(listOf(PanelTip("error", "无效日期")), emptyList())
+            ))
+            layout(ui, 600)
+            assertTrue(ui.visible && textViews(ui).all { it.visibility == View.GONE })
+            val tip = (scroller.getChildAt(0) as ViewGroup).getChildAt(0) as TextView
+            assertEquals("无效日期", tip.text.toString())
+            assertTrue(!tip.isClickable && scroller.scrollX == 0)
+            ui.update(FcitxEvent.InputPanelEvent.Data())
+            assertTrue(!ui.visible)
+        }
+    }
+
+    @Test
+    fun singleLineFollowsHiddenCursorAndKeepsTheStripIndependent() = onMain {
+        val ui = PreeditUi(instrumentation.targetContext, ThemePreset.PixelLight,
+            singleLine = true, gradient = true, cursorStyleProvider = { PreeditCursorStyle.Hidden })
+        val words = List(12) { AuxiliaryCandidate("emoji", "😀", "", AuxiliaryTarget(4, 2, it)) }
+        fun render(code: String, cursor: Int) {
+            ui.update(FcitxEvent.InputPanelEvent.Data().copy(
+                preedit = FormattedText(arrayOf(code), intArrayOf(0), cursor),
+                auxiliary = AuxiliaryPanel(emptyList(), words)
+            ))
+            layout(ui, 480)
+        }
+        val code = "nihao".repeat(50)
+        render(code, code.length)
+        val scroll = content(ui).getChildAt(0) as HorizontalScrollView
+        val text = scroll.getChildAt(0) as TextView
+        val strip = wrapper(ui).getChildAt(1) as ViewGroup
+        val choices = strip.getChildAt(1) as HorizontalScrollView
+        assertEquals(1, text.lineCount)
+        assertTrue(scroll.scrollX > 0)
+        choices.scrollTo(60, 0)
+        render(code + "z", code.length + 1)
+        assertEquals(text.width, scroll.scrollX + scroll.width)
+        assertEquals(60, choices.scrollX)
+        assertEquals(content(ui).height, strip.height)
+        render(code + "z", 0)
+        assertEquals(0, scroll.scrollX)
+        assertEquals(60, choices.scrollX)
+        render("ni", 2)
+        assertEquals(0, scroll.scrollX)
+        ui.update(FcitxEvent.InputPanelEvent.Data().copy(auxUp = FormattedText(arrayOf(code), intArrayOf(0), -1)))
+        layout(ui, 480)
+        assertTrue(textViews(ui).first().lineCount > 1)
+    }
+
+    @Test
+    fun auxiliaryChoicesFollowEncodingHeightAndTrailingCorners() = onMain {
+        val ui = createUi()
+        update(ui, "ni")
+        layout(ui, 600)
+        val baseHeight = ui.root.height
+        val baseContentHeight = content(ui).height
+
+        val choices = List(3) { index ->
+            AuxiliaryCandidate("emoji", "😀$index", "", AuxiliaryTarget(4, 2, index))
+        }
+        ui.update(FcitxEvent.InputPanelEvent.Data().copy(
+            preedit = FormattedText(arrayOf("ni"), intArrayOf(0), -1),
+            auxiliary = AuxiliaryPanel(emptyList(), choices)
+        ))
+        layout(ui, 600)
+
+        val strip = wrapper(ui).getChildAt(1) as ViewGroup
+        val scroller = strip.getChildAt(1) as HorizontalScrollView
+        val row = scroller.getChildAt(0) as ViewGroup
+        val candidate = row.getChildAt(row.childCount - 1) as TextView
+        assertEquals("auxiliary strip must use the encoding row height", baseContentHeight, strip.height)
+        assertEquals(baseContentHeight, scroller.height)
+        assertEquals(baseContentHeight, row.height)
+        assertEquals(baseContentHeight, candidate.height)
+        assertEquals("auxiliary choices must not change the capsule height", baseHeight, ui.root.height)
+
+        val last = candidate
+        val lastBounds = Rect(0, 0, last.width, last.height)
+        wrapper(ui).offsetDescendantRectToMyCoords(last, lastBounds)
+        val bitmap = wrapperBitmap(ui)
+        try {
+            val centerAlpha = Color.alpha(bitmap.getPixel(
+                lastBounds.centerX(), lastBounds.centerY()
+            ))
+            val cornerAlpha = Color.alpha(bitmap.getPixel(
+                strip.right - 1, strip.top + 1
+            ))
+            val seamAlpha = Color.alpha(bitmap.getPixel(strip.left + 1, strip.top + 1))
+            assertTrue("the trailing corner must be clipped by the preedit path", cornerAlpha <= 8)
+            assertTrue("the trailing candidate body must remain visible", centerAlpha > 0)
+            assertTrue("the encoding-side seam must remain square", seamAlpha > 0)
+        } finally {
+            bitmap.recycle()
+        }
+
+        update(ui, "ni")
+        layout(ui, 600)
+        assertEquals(View.GONE, strip.visibility)
+        assertEquals(baseHeight, ui.root.height)
+    }
 
     @Test
     fun longPreeditAndAuxTextStayInsideSymmetricCorners() = onMain {
@@ -271,6 +401,7 @@ class PreeditLayoutTest {
         theme,
         setupTextView = { setPadding(12, 0, 12, 0) },
         cardTopRadiusProvider = { toolbarRadius },
+        cursorStyleProvider = { PreeditCursorStyle.Underline },
         preeditRadiusProvider = { preeditRadius }
     ).apply { configureDecoration(theme.backgroundColor) }
 
@@ -322,6 +453,12 @@ class PreeditLayoutTest {
             translate(wrapper.left.toFloat(), wrapper.top.toFloat())
             wrapper.background.draw(this)
         }
+        return bitmap
+    }
+
+    private fun wrapperBitmap(ui: PreeditUi): Bitmap {
+        val bitmap = Bitmap.createBitmap(wrapper(ui).width, wrapper(ui).height, Bitmap.Config.ARGB_8888)
+        wrapper(ui).draw(Canvas(bitmap))
         return bitmap
     }
 

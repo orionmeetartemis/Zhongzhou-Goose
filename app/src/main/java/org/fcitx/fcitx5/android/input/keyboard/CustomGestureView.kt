@@ -359,10 +359,14 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x
         val y = event.y
+        // 指针分发也可能用带取消标记的 UP 结束手势，不应补划动、触发点击或提交滑删。
+        val action = if (event.actionMasked == MotionEvent.ACTION_UP && event.flags and MotionEvent.FLAG_CANCELED != 0) {
+            MotionEvent.ACTION_CANCEL
+        } else event.actionMasked
         // 候选词尚未进入长按手势时，滑出实际触摸范围就取消本次选择。
         // 快速划出可能没有 MOVE，UP 也要检查；滑回范围内不重新激活。
         if (holdSwipeEnabled && !holdSwipeArmed &&
-            (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP) &&
+            (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) &&
             (x < 0f || y < 0f || x >= width || y >= height)
         ) {
             touchMovedOutside = true
@@ -370,7 +374,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             holdSwipeJob?.cancel()
             holdSwipeJob = null
         }
-        when (event.actionMasked) {
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
                 val longPressDelayMillis = longPressDelay.toLong()

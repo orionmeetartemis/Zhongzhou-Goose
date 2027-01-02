@@ -9,6 +9,7 @@ import android.content.Context
 import android.view.View
 import androidx.constraintlayout.widget.ConstraintLayout
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.BackspaceBoundaryGuard
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -38,6 +39,7 @@ class PickerLayout(
     policy: PickerPolicy,
     keyActionListener: KeyActionListener,
     popupActionListener: PopupActionListener,
+    backspaceBoundaryGuard: BackspaceBoundaryGuard,
     onSearchRequested: (SymbolPanelUi) -> Unit = {}
 ) : ConstraintLayout(context) {
 
@@ -50,6 +52,7 @@ class PickerLayout(
         policy = policy,
         keyActionListener = keyActionListener,
         popupActionListener = popupActionListener,
+        backspaceBoundaryGuard = backspaceBoundaryGuard,
         onSearchRequested = onSearchRequested
     )
 

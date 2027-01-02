@@ -9,6 +9,7 @@ internal object StatsLimits {
     const val MAX_SCHEMAS = 256
     const val MAX_WORDS = 512
     const val MAX_KEYS = 128
+    const val MAX_LAYOUT_ROWS = 32
     const val MAX_CODE_LENGTH = 256
     const val MAX_COMMIT_UNITS = 4096
     const val MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
@@ -176,12 +177,12 @@ internal data class StatsArchive(val format: String = "zhongzhou-input-statistic
             return json.decodeFromString<StatsArchive>(text).also { it.validate() }
         }
         fun validateLayout(layout: StatsLayout) {
-            require(layout.rows.size <= 32 && layout.rows.sumOf { it.size } <= StatsLimits.MAX_KEYS)
+            require(layout.rows.size <= StatsLimits.MAX_LAYOUT_ROWS && layout.rows.sumOf { it.size } <= StatsLimits.MAX_KEYS)
             require(layout.rows.flatten().all(StatsLimits::label))
             require(layout.geometry.size <= StatsLimits.MAX_KEYS)
             layout.geometry.forEach {
                 require(StatsLimits.label(it.label) && listOf(it.x, it.y, it.width, it.height).all { number -> number.isFinite() && number >= 0 && number <= 100_000 })
-                require(it.row in -1 until 32) { "Input statistics key row is out of range" }
+                require(it.row in -1 until StatsLimits.MAX_LAYOUT_ROWS) { "Input statistics key row is out of range" }
             }
         }
     }

@@ -163,6 +163,8 @@ class BackspaceBoundaryGuard(
      * 隔得更久的按压是用户有意操作，不受影响。
      */
     fun onBackspacePressStarted() {
+        // 点按在抬手后才送出退格，删空回报可能晚于抬手；下一次按压不继承该边界。
+        clearedAtMs = -1L
         val now = uptimeMillis()
         if (liftedAtMs >= 0L && now - liftedAtMs <= bounceWindowMs) {
             bounceAbsorbUntilMs = now + bounceAbsorbTtlMs

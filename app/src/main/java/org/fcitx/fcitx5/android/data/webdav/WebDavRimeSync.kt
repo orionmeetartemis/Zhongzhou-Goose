@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.fcitx.fcitx5.android.core.RimeUserDataSyncDeferred
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import timber.log.Timber
 
 /**
@@ -31,7 +32,7 @@ object WebDavRimeSync {
         val (connection, lease) = FcitxDaemon.connectForControlPlane(clientName)
         return lease.use {
             val directory = try {
-                syncUserData(connection, whenIdle)
+                synchronizeTarget(connection, whenIdle)?.root
             } finally {
                 runCatching { FcitxDaemon.disconnect(clientName) }
             }
@@ -39,18 +40,20 @@ object WebDavRimeSync {
         }
     }
 
+    data class Target(val root: File, val syncId: String)
+
     /** Keep one control-plane lease and engine connection through mirroring and the post-download merge. */
     suspend fun <T> withSyncSession(
         whenIdle: Boolean,
-        mirror: suspend (File?, synchronizeAgain: suspend (Boolean) -> File?) -> T
+        mirror: suspend (Target?, synchronizeAgain: suspend (Boolean) -> Target?) -> T
     ): T {
         val clientName = "$CLIENT_PREFIX-${UUID.randomUUID()}"
         val (connection, lease) = FcitxDaemon.connectForControlPlane(clientName)
         return lease.use {
             try {
-                val directory = syncUserData(connection, whenIdle)
-                mirror(directory) { waitForInputToFinish ->
-                    syncUserData(connection, waitForInputToFinish)
+                val target = synchronizeTarget(connection, whenIdle)
+                mirror(target) { waitForInputToFinish ->
+                    synchronizeTarget(connection, waitForInputToFinish)
                 }
             } finally {
                 runCatching { FcitxDaemon.disconnect(clientName) }
@@ -62,20 +65,23 @@ object WebDavRimeSync {
         val clientName = "$CLIENT_PREFIX-${UUID.randomUUID()}"
         val (connection, lease) = FcitxDaemon.connectForControlPlane(clientName)
         return lease.use {
-            try { syncUserData(connection, whenIdle) }
+            try { synchronizeTarget(connection, whenIdle)?.root }
             finally { runCatching { FcitxDaemon.disconnect(clientName) } }
         }
     }
 
-    private suspend fun syncUserData(connection: FcitxConnection, whenIdle: Boolean): File? {
+    private suspend fun synchronizeTarget(connection: FcitxConnection, whenIdle: Boolean): Target? {
         return try {
-            val directory = withTimeoutOrNull(TIMEOUT_MS) {
-                connection.runOnReady { synchronizeUserDataAndGetDirectory(whenIdle) }
+            withTimeoutOrNull(TIMEOUT_MS) {
+                connection.runOnReady {
+                    val directory = synchronizeUserDataAndGetDirectory(whenIdle)
+                    if (directory.isNullOrBlank()) return@runOnReady null
+                    val state = userDictionaryState() ?: return@runOnReady null
+                    check(state.syncRoot == File(directory).canonicalFile &&
+                        RimeUserDictionaryFiles.validSyncId(state.syncId)) { "Invalid Rime sync identity" }
+                    Target(state.syncRoot, state.syncId)
+                }
             }
-            if (directory.isNullOrBlank()) {
-                Timber.w("Rime user dictionary sync timed out")
-            }
-            directory?.takeIf { it.isNotBlank() }?.let { File(it).absoluteFile }
         } catch (e: CancellationException) {
             throw e
         } catch (e: RimeUserDataSyncDeferred) {

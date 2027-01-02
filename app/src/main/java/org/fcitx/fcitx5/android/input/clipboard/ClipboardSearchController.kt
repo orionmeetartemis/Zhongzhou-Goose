@@ -176,7 +176,7 @@ internal object ClipboardSearchController {
                 // A file can suspend while staging. The service rechecks this connection after IO.
                 if (token?.isCurrent() != true || service.applicationInputConnection !== connection ||
                     service.jsAppInputConnection != null) return@launch
-                if (service.commitClipboardEntry(entry.text)) ClipboardManager.markUsed(entry.id)
+                if (service.commitClipboardEntry(entry.text, entry.uriEntry)) ClipboardManager.markUsed(entry.id)
             }
         }
 

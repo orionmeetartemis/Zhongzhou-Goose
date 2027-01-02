@@ -67,6 +67,63 @@ class KeyEditorFormTest {
         }
     }
 
+    @Test fun gridKeyRetainsPositionAndCompositionAfterEditingAndRecreation() = page { activity ->
+        val key = KeyboardGridSettings(3, 2, listOf(1f, 2f), 40f).keyAt(1, 0).apply {
+            put("type", "AlphabetKey")
+            put("main", "q")
+            put("rowSpan", 2)
+            put("composeOverride", mapOf("type" to "AlphabetKey", "main" to "s"))
+        }
+        val args = options(key)
+        val form = KeyEditorForm(activity, args)
+        val recreated = KeyEditorForm(activity, args, Bundle().also(form::saveState))
+        val saved = requireNotNull(recreated.validatedDraft(false))
+        for (name in listOf("column", "row", "columnSpan", "rowSpan", "gridColumns", "gridRows", "gridRowHeights", "rowHeightPercent")) {
+            assertEquals(name, key[name], saved[name])
+        }
+        assertEquals("s", (saved["composeOverride"] as Map<*, *>)["main"])
+    }
+
+    @Test fun unlabeledGridMacroKeepsTouchAreaAndActionsAfterRecreation() = page { activity ->
+        val tap = mapOf("macro" to listOf(mapOf("type" to "tap", "keys" to listOf(mapOf("fcitx" to "q")))))
+        val macro = mapOf("type" to "MacroKey", "label" to "", "tap" to tap,
+            "swipeUp" to mapOf("macro" to listOf(mapOf("type" to "text", "text" to "Q"))))
+        val key = KeyboardGridSettings(48, 15).keyAt(3, 4) + macro
+        val args = options(key)
+        val form = KeyEditorForm(activity, args)
+        val label = field(form, activity.getString(R.string.text_keyboard_layout_key_label))
+        label.setText("q")
+        label.setText("")
+        val restored = KeyEditorForm(activity, args, parcel(Bundle().also(form::saveState)))
+        val saved = requireNotNull(restored.validatedDraft(false))
+        for ((name, value) in key) assertEquals(name, value, saved[name])
+        assertNull(KeyEditorForm(activity, options(macro)).validatedDraft(false))
+        assertNull(KeyEditorForm(activity, options(key - "tap")).validatedDraft(false))
+    }
+
+    @Test fun foxyRowWeightSurvivesRecreationAndEditsInSourceUnits() = page { activity ->
+        val args = options(mapOf("type" to "AlphabetKey", "main" to "q", "weight" to "auto"))
+            .putExtra(KeyEditorForm.EXTRA_FOXY_OBJECT_ROW, true)
+        val label = activity.getString(R.string.layout_editor_foxy_weight)
+        val form = KeyEditorForm(activity, args)
+        val weight = field(form, label)
+        assertEquals("auto", weight.text.toString())
+        assertEquals("auto", form.validatedDraft(false)!!["weight"])
+        weight.setText("2.5")
+        val recreated = KeyEditorForm(activity, args, parcel(Bundle().also(form::saveState)))
+        val restored = field(recreated, label)
+        assertEquals("2.5", restored.text.toString())
+        assertEquals(2.5f, recreated.validatedDraft(false)!!["weight"])
+        for (invalid in listOf("0", "-1", "NaN", "bad")) {
+            restored.setText(invalid)
+            assertNull(invalid, recreated.validatedDraft(false))
+        }
+        restored.setText("auto")
+        assertEquals("auto", recreated.validatedDraft(false)!!["weight"])
+        restored.setText("")
+        assertFalse(recreated.validatedDraft(false)!!.containsKey("weight"))
+    }
+
     @Test fun mainLetterAloneCanBeSavedFromTheKeyEditor() = page { activity ->
         val form = KeyEditorForm(activity, options(mapOf("type" to "AlphabetKey", "main" to "q")))
         val saved = requireNotNull(form.validatedDraft(false))
@@ -251,10 +308,10 @@ class KeyEditorFormTest {
         assertEquals(listOf("menu:1", "settings:1", "settings:1"), callbacks)
     }
 
-    @Test fun structureCellsKeepEqualWidthsForLettersAndLongLabelsAfterRebinding() = page { activity ->
+    @Test fun structureRowsUseKeyWeightsWithoutWrappingLongLabelsAfterRebinding() = page { activity ->
         val row = mutableListOf(
-            mutableMapOf<String, Any?>("type" to "AlphabetKey", "main" to "a"),
-            mutableMapOf<String, Any?>("type" to "MacroKey", "label" to "A long action name"),
+            mutableMapOf<String, Any?>("type" to "AlphabetKey", "main" to "a", "weight" to 0.1f),
+            mutableMapOf<String, Any?>("type" to "MacroKey", "label" to "A long action name", "weight" to 0.1f),
             mutableMapOf<String, Any?>("type" to "SpaceKey", "weight" to 0.6f))
         val adapter = KeyboardLayoutAdapter(activity, listOf(row), NoOpListener)
         val parent = android.widget.FrameLayout(activity)
@@ -267,14 +324,18 @@ class KeyEditorFormTest {
                 View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.AT_MOST))
             parent.layout(0, 0, parent.measuredWidth, parent.measuredHeight)
             val cells = (0 until holder.keysFlow.childCount).map(holder.keysFlow::getChildAt)
-            assertEquals(1, cells.map { it.width }.distinct().size)
             assertEquals(1, cells.map { it.height }.distinct().size)
             assertTrue(cells.first().width > 0)
+            val space = cells[row.indexOfFirst { it["type"] == "SpaceKey" }]
+            val others = cells.filter { it !== space }
+            assertEquals(1, others.map { it.width }.distinct().size)
+            assertTrue(space.width > others.first().width * 3)
+            assertEquals(1, cells.map { it.top }.distinct().size)
         }
         checkCells()
         row.removeAt(0)
         checkCells()
-        row.add(mutableMapOf("type" to "ReturnKey"))
+        row.add(mutableMapOf("type" to "ReturnKey", "weight" to 0.1f))
         checkCells()
     }
 

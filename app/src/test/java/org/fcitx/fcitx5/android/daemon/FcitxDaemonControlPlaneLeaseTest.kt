@@ -21,6 +21,7 @@ import org.fcitx.fcitx5.android.core.FcitxLifecycleRegistry
 import org.fcitx.fcitx5.android.core.DirectRimeBackend
 import org.fcitx.fcitx5.android.core.FcitxLifecycle
 import org.fcitx.fcitx5.android.core.RimeUserDataSyncDeferred
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 import org.fcitx.fcitx5.android.data.webdav.WebDavConfig
 import org.fcitx.fcitx5.android.data.webdav.WebDavRimeSync
 import org.fcitx.fcitx5.android.data.webdav.WebDavSyncPreferences
@@ -84,6 +85,10 @@ internal class ControlPlaneEngineShadow {
     @Implementation fun start() = current().start()
     @Implementation fun stop() = current().stop()
     @Implementation fun requestStop() = Unit
+    @Implementation suspend fun userDictionaryState(): RimeUserDictionaryState {
+        val workspace = RuntimeEnvironment.getApplication().cacheDir.canonicalFile
+        return RimeUserDictionaryState(workspace, File(workspace, "rime-sync"), "Local", emptyList())
+    }
     @Implementation suspend fun synchronizeUserDataAndGetDirectory(): String =
         File(RuntimeEnvironment.getApplication().cacheDir, "rime-sync").absolutePath
     @Implementation suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean): String {
@@ -240,12 +245,13 @@ class FcitxDaemonControlPlaneLeaseTest {
     @Test fun webDavSyncSessionKeepsOneConnectionAndLeaseThroughPostDownloadMerge() = runBlocking {
         lifecycle.postEvent(FcitxLifecycle.Event.ON_START)
         lifecycle.postEvent(FcitxLifecycle.Event.ON_READY)
-        WebDavRimeSync.withSyncSession(whenIdle = false) { directory, synchronizeAgain ->
-            assertEquals(File(RuntimeEnvironment.getApplication().cacheDir, "rime-sync"), directory)
+        WebDavRimeSync.withSyncSession(whenIdle = false) { target, synchronizeAgain ->
+            assertEquals(File(RuntimeEnvironment.getApplication().cacheDir, "rime-sync").canonicalFile, target?.root)
+            assertEquals("Local", target?.syncId)
             val connection = FcitxDaemon.getFirstConnectionOrNull()
             assertNotNull(connection)
             assertEquals(1, lock.withLock { leaseCount() })
-            assertEquals(directory, synchronizeAgain(true))
+            assertEquals(target, synchronizeAgain(true))
             assertSame(connection, FcitxDaemon.getFirstConnectionOrNull())
             assertEquals(1, lock.withLock { leaseCount() })
         }
@@ -328,9 +334,11 @@ class FcitxDaemonControlPlaneLeaseTest {
                 enabled = true, intervalMinutes = 60
             )
         )
-        val stateFile = WebDavSyncStateStore.fileForTarget(context.filesDir, config)
-        val stateStore = WebDavSyncStateStore(stateFile)
         val syncDirectory = File(context.cacheDir, "rime-sync")
+        val stateFile = WebDavSyncStateStore.fileForTarget(
+            context.filesDir, config, WebDavRimeSync.Target(syncDirectory, "Local")
+        )
+        val stateStore = WebDavSyncStateStore(stateFile)
         syncDirectory.deleteRecursively()
         fun worker() = TestListenableWorkerBuilder.from(context, WebDavSyncWorker::class.java)
             .setProgressUpdater { _, _, _ -> SettableFuture.create<Void>().apply { set(null) } }

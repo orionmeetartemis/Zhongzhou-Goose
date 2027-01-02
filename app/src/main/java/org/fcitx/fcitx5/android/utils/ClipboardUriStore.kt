@@ -278,10 +278,6 @@ object ClipboardUriStore {
         .replaceFirst(Regex("^\\d{10,}-"), "")
         .lowercase(Locale.ROOT)
 
-    fun originalClipboardTextOrEmpty(raw: String, normalized: String): String {
-        return if (raw != normalized && raw.toClipboardUriOrNull() != null) raw else ""
-    }
-
     /**
      * 删除与剪贴板条目关联的源文件。
      *

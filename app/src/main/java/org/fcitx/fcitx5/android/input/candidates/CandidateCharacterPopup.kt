@@ -52,9 +52,10 @@ internal class CandidateCharacterPopup(
         cornerRadius = dp(8f).toFloat()
         setColor(theme.backgroundColor)
     }
+    private val accent = CandidateAccent.current()
     private val focusedBackground = GradientDrawable().apply {
         cornerRadius = dp(6f).toFloat()
-        setColor(theme.genericActiveBackgroundColor)
+        setColor(accent.background(theme))
     }
 
     private val characterViews = arrayOfNulls<AutoScaleTextView>(characters.size)
@@ -160,7 +161,7 @@ internal class CandidateCharacterPopup(
     private fun markFocused(index: Int) {
         characterViews.getOrNull(index)?.apply {
             background = focusedBackground
-            setTextColor(theme.genericActiveForegroundColor)
+            setTextColor(accent.foreground(theme))
         }
     }
 

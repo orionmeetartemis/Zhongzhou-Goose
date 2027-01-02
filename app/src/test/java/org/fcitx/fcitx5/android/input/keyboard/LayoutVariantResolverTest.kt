@@ -61,6 +61,27 @@ class LayoutVariantResolverTest {
     )
 
     @Test
+    fun splitSelectionRejectsMalformedOrEmptyGridsAndKeepsMixedSections() {
+        val grid = """{"type":"grid","columns":2,"rows":2,"keys":[{"type":"ReturnKey","row":0,"column":0,"rowSpan":2}]}"""
+        val ordinary = """{"type":"rows","rows":[{"keys":[{"type":"SpaceKey"}]}]}"""
+        val body = obj("""{"sections":[$ordinary,$grid],"__variant__:split":[$grid]}""")
+        fun rows(owner: JsonObject, variant: LayoutVariant) = LayoutVariantResolver.rowsArrayOf(
+            LayoutVariantResolver.resolveRowsElement(owner, variant, emptyList())
+        )
+        assertEquals(2, rows(body, LayoutVariant.Docked)?.size)
+        assertEquals(obj(grid), rows(body, LayoutVariant.Split)?.single())
+        for (broken in listOf(
+            "[]", "[[]]", """{"sections":[]}""", """[{"type":"grid","keys":[]}]""",
+            """[{"keys":[]}]""", """[$grid,{"keys":[]}]"""
+        )) {
+            val layout = obj("""{"sections":[$ordinary,$grid],"__variant__:split":$broken}""")
+            assertEquals(rows(body, LayoutVariant.Docked), rows(layout, LayoutVariant.Split))
+        }
+        val draft = obj("""{"default":[$grid,[]]}""")
+        assertEquals(draft["default"], rows(draft, LayoutVariant.Docked))
+    }
+
+    @Test
     fun dockedLayoutUsesTheLayoutBody() {
         assertEquals(listOf("base"), resolve(fullLayout, LayoutVariant.Docked))
     }

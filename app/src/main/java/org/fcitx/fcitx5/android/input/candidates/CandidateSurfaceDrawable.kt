@@ -16,7 +16,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeSurfaceImage
 import org.fcitx.fcitx5.android.data.theme.surfaceDrawable
 import splitties.dimensions.dp
 
-internal class CandidateSurfaceDrawable : StateListDrawable()
+internal class CandidateSurfaceDrawable(val hasHighlightImage: Boolean) : StateListDrawable()
 
 internal fun Theme.floatingWindowNinePatch(): Drawable? {
     val custom = this as? Theme.Custom ?: return null
@@ -81,17 +81,21 @@ internal fun applyFloatingCandidateWindowStyle(
     }
 }
 
-internal fun Theme.candidateSurface(radius: Float, useNinePatch: Boolean): Drawable? {
+internal fun Theme.candidateSurface(
+    radius: Float,
+    useNinePatch: Boolean,
+    accent: CandidateAccent = CandidateAccent.ThemeColor
+): CandidateSurfaceDrawable? {
     val normal = surfaceDrawable(ThemeSurface.CANDIDATE, useNinePatch)
     val active = surfaceDrawable(ThemeSurface.CANDIDATE_HIGHLIGHT, useNinePatch)
     val pressed = surfaceDrawable(ThemeSurface.CANDIDATE_PRESSED, useNinePatch)
     if (normal == null && active == null && pressed == null) return null
     fun selected() = surfaceDrawable(ThemeSurface.CANDIDATE_HIGHLIGHT, useNinePatch) ?: GradientDrawable().apply {
-        setColor(genericActiveBackgroundColor)
+        setColor(accent.background(this@candidateSurface))
         cornerRadius = radius
     }
     fun overlay(base: Drawable) = LayerDrawable(arrayOf(base, ColorDrawable(keyPressHighlightColor)))
-    return CandidateSurfaceDrawable().apply {
+    return CandidateSurfaceDrawable(active != null).apply {
         if (pressed != null) {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
         } else {

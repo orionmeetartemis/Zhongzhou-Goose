@@ -87,14 +87,17 @@ class CandidateItemUi(
         applyConfiguredTypeface()
     }
 
+    private val accent = CandidateAccent.current()
     private val surface = theme.candidateSurface(
         ctx.dp(ThemeManager.prefs.candidateBarHighlightRadius.getValue().toFloat()),
-        !barStyle || (theme as? Theme.Custom)?.candidateBarUsesNinePatch != false
+        !barStyle || (theme as? Theme.Custom)?.candidateBarUsesNinePatch != false,
+        accent
     )
+    private val activeForeground = accent.foreground(theme, surface?.hasHighlightImage == true)
     private val normalBackground = surface ?: pressHighlightDrawable(theme.keyPressHighlightColor)
 
     private val activeBackground: Drawable = GradientDrawable().apply {
-        setColor(theme.genericActiveBackgroundColor)
+        setColor(accent.background(theme))
         // 高亮圆角由主题配置项「候选栏高亮圆角半径」控制（dp）。读构造时的值即可：候选项
         // 每次编码更新都会重建，改设置后下一次输入即生效。独立候选窗口不走这里。
         cornerRadius = ThemeManager.prefs.candidateBarHighlightRadius.getValue() *
@@ -219,7 +222,7 @@ class CandidateItemUi(
     private fun refreshIndexBadgeColor() {
         indexBadge.setTextColor(
             if (active) {
-                ColorUtils.setAlphaComponent(theme.genericActiveForegroundColor, 190)
+                ColorUtils.setAlphaComponent(activeForeground, 190)
             } else {
                 theme.candidateLabelColor
             }
@@ -288,8 +291,8 @@ class CandidateItemUi(
     fun setActive(active: Boolean) {
         if (this.active == active) return
         this.active = active
-        bodyColor.color = if (active) theme.genericActiveForegroundColor else theme.candidateTextColor
-        commentColor.color = if (active) theme.genericActiveForegroundColor else theme.candidateCommentColor
+        bodyColor.color = if (active) activeForeground else theme.candidateTextColor
+        commentColor.color = if (active) activeForeground else theme.candidateCommentColor
         text.setTextColor(bodyColor.color)
         refreshCommentFont()
         text.invalidate()

@@ -27,6 +27,10 @@ class DirectRimePresentationTest {
         tabsRevision: Long = 30,
         selStartBytes: Int = 0,
         selEndBytes: Int = 0,
+        panelRevision: Long = 0,
+        tips: Array<String>? = null,
+        aux: Array<String>? = null,
+        stroke: String = "",
     ) = Snapshot(
         generation,
         11,
@@ -50,7 +54,48 @@ class DirectRimePresentationTest {
         tabsRevision = tabsRevision,
         selStartBytes = selStartBytes,
         selEndBytes = selEndBytes,
+        panelRevision = panelRevision,
+        panelTips = tips,
+        auxiliaryCandidates = aux,
+        strokeSequence = stroke,
     )
+
+    @Test fun auxiliaryTargetsDoNotChangeEditorTextAndUseTheOriginalIndices() {
+        val source = snapshot(panelRevision = 42, tips = arrayOf("error", "日期错误"),
+            aux = arrayOf("", "", "", "emoji", "😀", "笑脸", "lookup", "扫描", ""))
+        fun panel(s: Snapshot, mode: String = "No", direct: Boolean = false) =
+            DirectRimePresentation.inputPanel(s, mode, direct, true, "状态", "", 9)
+        val displayed = panel(source)
+        assertEquals("a😀b", displayed.preedit.toString())
+        assertEquals(3, displayed.preedit.cursor)
+        assertEquals("状态", displayed.auxUp.toString())
+        val row = requireNotNull(displayed.auxiliary)
+        assertEquals(listOf(PanelTip("error", "日期错误")), row.tips)
+        assertEquals(listOf("😀", "扫描"), row.candidates.map { it.text })
+        assertEquals(AuxiliaryTarget(7, 42, 1), row.candidates.first().target)
+        assertEquals(AuxiliaryTarget(7, 42, 2), row.candidates.last().target)
+        val inline = panel(Snapshot.reusePresentation(source, 12), "ComposingText")
+        assertTrue(inline.preedit.isEmpty())
+        assertEquals(row, inline.auxiliary)
+        val target = row.candidates.last().target
+        assertTrue(target.matches(source))
+        assertFalse(target.copy(index = 0).matches(source))
+        assertFalse(target.copy(index = -1).matches(source))
+        assertFalse(target.copy(index = Int.MAX_VALUE).matches(source))
+        assertFalse(target.copy(revision = 43).matches(source))
+        assertFalse(target.copy(inputSession = 8).matches(source))
+        assertNull(panel(source, direct = true).auxiliary)
+        assertNull(DirectRimePresentation.inputPanel(source, "No", false, false, "", "", 0).auxiliary)
+        val filtered = snapshot(panelRevision = 42, tips = source.panelTips, aux = source.auxiliaryCandidates, stroke = "h")
+        assertFalse(target.matches(filtered))
+        assertEquals(AuxiliaryPanel(row.tips, emptyList()), panel(filtered).auxiliary)
+        assertFalse(snapshot(panelRevision = 42, tips = source.panelTips).isUnchangedRelease(source))
+        assertFalse(snapshot(panelRevision = 42, aux = source.auxiliaryCandidates).isUnchangedRelease(source))
+        assertFalse(displayed == displayed.copy(auxiliary = null))
+        assertNull(panel(snapshot(gate = 1, tips = source.panelTips)).auxiliary)
+        assertFalse(snapshot(panelRevision = 43, tips = source.panelTips,
+            aux = source.auxiliaryCandidates).isUnchangedRelease(source))
+    }
 
     @Test fun wanxiangSymbolModeSurvivesReuseAndInvalidatesIdenticalDisplay() {
         val value = snapshot()
@@ -207,6 +252,12 @@ class DirectRimePresentationTest {
             snapshot(tabs = emptyArray()), "No", false, true, "", "", 0
         )
         assertSame(first.tabs, second.tabs)
+    }
+
+    @Test fun emptyMenuDoesNotAdvertisePaginationWhenLastPageIsUnset() {
+        val value = snapshot(candidates = emptyArray(), page = 0, lastPage = false, highlighted = 0)
+        val event = DirectRimePresentation.candidateEvent(value, 1, DirectRimePresentation.candidates(value))
+        assertEquals(FcitxEvent.PagedCandidateEvent.Data.Empty, (event as FcitxEvent.PagedCandidateEvent).data)
     }
 
     @Test fun mapsCandidateMetadataWithoutBindingSelectionVersions() {

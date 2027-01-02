@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDataManager
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutDocument
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.data.LayoutObjects
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridOperations
 import org.fcitx.fcitx5.android.utils.appContext
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,6 +33,7 @@ class BundledLayoutSuiteTest {
         "Z-新万象9键+26键" to "数字",
         "水彩" to "rime:__layer__:数字",
         "普蓝" to "rime:__layer__:数字",
+        "cc_grid_4" to "numpad",
     )
     private fun read(name: String) = layouts.resolve("TextKeyboardLayout.$name.json").readText()
     private fun load(text: String) = LayoutDataManager(appContext).apply { assertTrue(loadSharedLayout(text)) }
@@ -68,7 +70,7 @@ class BundledLayoutSuiteTest {
                 assertEquals(name, numeric, NumericLayoutResolver.resolve(root, "", bases))
                 val editor = if (name == "普蓝" || name == "水彩") "editor" else null
                 assertEquals(name, editor, TextEditingLayoutLoader.resolveKey(root, "", bases))
-                val hasBar = editor != null || name == "万象IME" || name == "Sandy-数字行26+万象九键"
+                val hasBar = editor != null || name in setOf("万象IME", "Sandy-数字行26+万象九键", "cc_grid_4")
                 assertEquals(name, hasBar, "text_editor" in root)
                 if (hasBar) assertEquals(name, 1, TextEditingLayoutLoader.fromJson(root, "text_editor", bases)?.rows?.size)
             }
@@ -90,6 +92,30 @@ class BundledLayoutSuiteTest {
             assertEquals(name, explicitSlots[name] ?: 0, slots.size)
             assertTrue(name, slots.all { it in IconTheme.ALL_SLOTS && !it.startsWith("keys.letter.") })
         }
+    }
+
+    @Test fun ccGridHasTwoCompleteKeyboardsAndASpanningNumpadReturn() {
+        val manager = load(read("cc_grid_4"))
+        assertEquals(emptyList<String>(), manager.validateEntries())
+        for (entry in listOf("rime", "rime:abc")) {
+            val keys = manager.entries.getValue(entry).single()
+            val grid = requireNotNull(KeyboardGridOperations.grid(keys))
+            assertEquals(48, grid.settings.columns)
+            assertEquals(15, grid.settings.rows)
+            assertEquals(194, keys.size)
+            assertTrue(grid.owners.all { it in keys.indices })
+            val smallKeys = grid.cells.indices.filter { grid.cells[it].columnSpan == 1 }
+            assertEquals(141, smallKeys.size)
+            assertTrue(smallKeys.all { keys[it]["tap"] != null })
+        }
+        val numbers = manager.entries.getValue("numpad").single()
+        val pad = requireNotNull(KeyboardGridOperations.grid(numbers))
+        assertEquals(5, pad.settings.columns)
+        assertEquals(4, pad.settings.rows)
+        assertEquals(19, numbers.size)
+        assertEquals(pad.owner(4, 2), pad.owner(4, 3))
+        assertEquals("ReturnKey", numbers[pad.owner(4, 2)]["type"])
+        assertEquals(7, manager.entries.getValue("text_editor").single().size)
     }
 
     @Test fun upstreamWanxiangProfileUpgradePreservesEditedFilesAndSelection() {

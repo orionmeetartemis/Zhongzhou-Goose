@@ -8,6 +8,8 @@ import android.content.Intent
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import org.fcitx.fcitx5.android.R
@@ -43,7 +45,9 @@ class KeyboardLayoutAdapterViewTest {
                     assertTrue(key.isEnabled)
                     assertEquals(1f, key.alpha, 0f)
                     assertNull(key.tag)
-                    assertEquals(row[i]["main"], key.text.toString())
+                    assertEquals(row[i]["main"], key.text.lines().first())
+                    assertEquals(context.getString(R.string.text_keyboard_layout_key_type_alphabet), key.text.lines()[1])
+                    assertEquals(context.getString(R.string.structure_key_weight, 0.1f), key.text.lines().last())
                     assertFalse(key === holder.addKeyButton || key === holder.moveUpButton || key === holder.moveDownButton)
                 }
             }
@@ -84,7 +88,73 @@ class KeyboardLayoutAdapterViewTest {
         }
     }
 
-    @Test fun attachedCrossRowDropCanReachTheLastKeyAndWrappedRowEnd() = withWindow { host ->
+    @Test fun strictGridRowsRenderSpansAndEmptySlotsWithOriginalKeyIndexes() = withWindow { host ->
+        val context = ContextThemeWrapper(host.context, R.style.Theme_FcitxSettings_System_Light)
+        val callbacks = mutableListOf<String>()
+        val listener = object : KeyboardLayoutAdapter.Listener by NoOpListener {
+            override fun onKeyClick(rowIndex: Int, keyIndex: Int) { callbacks += "key:$rowIndex:$keyIndex" }
+            override fun onGridSlotClick(rowIndex: Int, column: Int, row: Int) { callbacks += "slot:$rowIndex:$column:$row" }
+        }
+        val row = mutableListOf(
+            mutableMapOf<String, Any?>(
+                "type" to "AlphabetKey", "main" to "a",
+                "gridColumns" to 3, "gridRows" to 2, "column" to 0, "row" to 0,
+                "columnSpan" to 2
+            ),
+            mutableMapOf<String, Any?>(
+                "type" to "AlphabetKey", "main" to "b",
+                "gridColumns" to 3, "gridRows" to 2, "column" to 2, "row" to 1
+            )
+        )
+        val adapter = KeyboardLayoutAdapter(context, listOf(row), listener)
+        val recycler = androidx.recyclerview.widget.RecyclerView(context).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
+            this.adapter = adapter
+        }
+        host.addView(recycler)
+        recycler.measure(View.MeasureSpec.makeMeasureSpec(context.dp(360), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(context.dp(800), View.MeasureSpec.EXACTLY))
+        recycler.layout(0, 0, recycler.measuredWidth, recycler.measuredHeight)
+        val holder = recycler.findViewHolderForAdapterPosition(0) as KeyboardLayoutAdapter.RowViewHolder
+
+        assertEquals(View.GONE, holder.keysFlow.visibility)
+        assertEquals(View.VISIBLE, holder.gridScroll.visibility)
+        assertTrue(holder.gridHost.isShown)
+        assertEquals(5, holder.gridHost.childCount) // 2 keys + 3 uncovered cells
+        val firstKey = holder.gridHost.getChildAt(0) as TextView
+        firstKey.performClick()
+        val empty = (0 until holder.gridHost.childCount)
+            .map(holder.gridHost::getChildAt)
+            .filterIsInstance<TextView>()
+            .first { it.text == "+" }
+        empty.performClick()
+        assertEquals(listOf("key:0:0", "slot:0:2:0"), callbacks)
+        val keyParams = firstKey.layoutParams as GridLayout.LayoutParams
+        val slotParams = empty.layoutParams as GridLayout.LayoutParams
+        assertTrue(slotParams.width >= context.dp(48))
+        assertEquals(firstKey.top, empty.top)
+        assertEquals(firstKey.bottom, empty.bottom)
+        assertEquals(2 * slotParams.width + keyParams.rightMargin, keyParams.width)
+    }
+
+    @Test fun legacyColumnFieldsRemainOrdinaryRows() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = ContextThemeWrapper(instrumentation.targetContext, R.style.Theme_FcitxSettings_System_Light)
+            val row = mutableListOf(
+                mutableMapOf<String, Any?>("type" to "AlphabetKey", "main" to "a", "column" to 0),
+                mutableMapOf<String, Any?>("type" to "AlphabetKey", "main" to "b", "column" to 1)
+            )
+            val adapter = KeyboardLayoutAdapter(context, listOf(row), NoOpListener)
+            val holder = adapter.onCreateViewHolder(FrameLayout(context), 0) as KeyboardLayoutAdapter.RowViewHolder
+            adapter.onBindViewHolder(holder, 0)
+            assertEquals(View.VISIBLE, holder.keysFlow.visibility)
+            assertEquals(View.GONE, holder.gridScroll.visibility)
+            assertEquals(row.size, holder.keysFlow.childCount)
+        }
+    }
+
+    @Test fun attachedCrossRowDropCanReachTheLastKeyAfterHorizontalScrolling() = withWindow { host ->
         val context = ContextThemeWrapper(host.context, R.style.Theme_FcitxSettings_System_Light)
         val method = KeyboardLayoutAdapter::class.java.getDeclaredMethod("computeInsertIndexForRow",
             Int::class.javaPrimitiveType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
@@ -116,8 +186,12 @@ class KeyboardLayoutAdapterViewTest {
                 val last = flow.getChildAt(count - 1)
                 assertTrue(last.isAttachedToWindow)
                 assertTrue(last.width > 0 && last.height > 0)
-                if (count == 3) assertEquals("The wide fixture must stay on one visual line", first.top, last.top)
-                else assertTrue("The narrow fixture must wrap", last.top > first.top)
+                assertEquals(first.top, last.top)
+                assertTrue(first.width >= context.dp(48))
+                assertTrue(first.height >= context.dp(48))
+                assertEquals(count == 8, holder.rowScroll.canScrollHorizontally(1))
+                holder.rowScroll.scrollTo(flow.width, 0)
+                assertTrue(last.right <= holder.rowScroll.scrollX + holder.rowScroll.width)
 
                 val flowLocation = IntArray(2).also(flow::getLocationOnScreen)
                 val lastLocation = IntArray(2).also(last::getLocationOnScreen)
@@ -128,13 +202,6 @@ class KeyboardLayoutAdapterViewTest {
 
                 assertEquals(count - 1, indexAt(last.x + last.width / 2f - 1f, last.y + last.height / 2f))
                 assertEquals(count, indexAt(last.x + last.width + 1f, last.y + last.height / 2f))
-                if (count == 8) {
-                    val firstLineEndIndex = (0 until count).last { flow.getChildAt(it).top == first.top }
-                    assertTrue(firstLineEndIndex < count - 1)
-                    val firstLineEnd = flow.getChildAt(firstLineEndIndex)
-                    assertEquals(firstLineEndIndex + 1, indexAt(firstLineEnd.x + firstLineEnd.width + 1f,
-                        firstLineEnd.y + firstLineEnd.height / 2f))
-                }
                 assertEquals("Drop targeting must not mutate the in-memory layout", originalRows, rows)
             } finally {
                 host.removeView(recycler)

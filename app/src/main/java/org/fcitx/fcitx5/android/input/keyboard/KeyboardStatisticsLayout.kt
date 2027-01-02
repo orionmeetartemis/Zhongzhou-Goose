@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import org.fcitx.fcitx5.android.data.stats.StatsKeyGeometry
 import org.fcitx.fcitx5.android.data.stats.StatsLayout
+import org.fcitx.fcitx5.android.data.stats.StatsLimits
 import java.util.Locale
 
 /** Converts already laid-out keycaps into an immutable snapshot, never on the per-key input path. */
@@ -22,7 +23,10 @@ internal object KeyboardStatisticsLayout {
             is LayoutSwitchKey, is ImageLayoutSwitchKey -> "Layout"
             is CommaKey -> ","
             is SymbolKey -> "."
-            is MacroKey -> definition.displayText?.takeIf(String::isNotBlank) ?: definition.label
+            // Shared keys can have an empty label. Their keycap already resolved the
+            // explicit caption, label and shared letters without reading the macro.
+            is MacroKey -> (definition.appearance as? KeyDef.Appearance.Text)?.displayText
+                ?.takeIf(String::isNotBlank) ?: definition.label
             else -> (definition.appearance as? KeyDef.Appearance.Text)?.displayText
                 ?: definition.iconSlot ?: "Key"
         }
@@ -58,6 +62,7 @@ internal object KeyboardStatisticsLayout {
         // below, and rows that keep no keys are dropped instead of leaving blank lines.
         val buckets = LinkedHashMap<Int, MutableList<StatsKeyGeometry>>()
         val parentTops = HashMap<View, Int>()
+        var count = 0
         keys.filter { it.statisticsKeyLabel != null && it.isShown && it.isEnabled && belongsTo(it, root) }
             .forEach { key ->
                 key.updateBounds()
@@ -67,27 +72,32 @@ internal object KeyboardStatisticsLayout {
                     inset(key.hMargin, key.vMargin)
                 }
                 if (!bounds.intersect(0, 0, root.width, root.height) || bounds.isEmpty) return@forEach
+                // Never publish part of a grid. An empty snapshot makes the chart show all
+                // recorded frequencies and supersedes any previous layout for this schema.
+                if (++count > StatsLimits.MAX_KEYS) return StatsLayout()
                 val parent = key.parent as? View
                 var index = if (rowViews.isEmpty()) -1 else rowViews.indexOfFirst { it === parent }
                 if (index < 0 && rowViews.isNotEmpty()) index = nearestRow(rawTop, key.bounds.bottom - location[1], rowTops, rowBottoms)
+                if (index >= StatsLimits.MAX_LAYOUT_ROWS) return StatsLayout()
                 // Non-row parents keep their own band: with no row containers that is the old
                 // parent grouping, and in mixed layouts it sorts after the known rows by position.
                 val bucket = if (index >= 0) index else {
                     val top = parentTops.getOrPut(parent ?: root) { parentOrRootTop(parent, root, location, rowLocation) }
                     10_000 + top.coerceAtLeast(0)
                 }
-                val y = if (index >= 0) (rowTops[index] / density).coerceAtLeast(0f) else
-                    (parentTops[parent ?: root] ?: rawTop).coerceAtLeast(0) / density
+                // Several side keys can join one grid. Keep their vertical offsets too.
+                val y = when {
+                    rowViews.getOrNull(index) is GridRowLayout || parent is GridRowLayout -> bounds.top
+                    index >= 0 -> rowTops[index]
+                    else -> parentTops[parent ?: root] ?: rawTop
+                }.coerceAtLeast(0) / density
                 buckets.getOrPut(bucket) { mutableListOf() } += StatsKeyGeometry(key.statisticsKeyLabel!!,
                     bounds.left.toFloat() / root.width, y, bounds.width().toFloat() / root.width,
                     bounds.height() / density, if (index >= 0) index else -1)
             }
-        var remaining = 128
-        val bounded = buckets.entries.sortedBy { it.key }.take(32).mapNotNull { (_, row) ->
-            row.sortedBy { it.x }.take(remaining).also { remaining -= it.size }
-                .takeIf(List<StatsKeyGeometry>::isNotEmpty)
-        }
-        return StatsLayout(bounded.map { row -> row.map { it.label } }, bounded.flatten())
+        if (buckets.size > StatsLimits.MAX_LAYOUT_ROWS) return StatsLayout()
+        val rows = buckets.toSortedMap().values.map { row -> row.sortedBy { it.x } }
+        return StatsLayout(rows.map { row -> row.map { it.label } }, rows.flatten())
     }
 
     private fun parentOrRootTop(parent: View?, root: ViewGroup, rootLocation: IntArray, scratch: IntArray): Int {

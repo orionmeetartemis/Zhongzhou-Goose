@@ -35,7 +35,8 @@
 
 ## 运行时 API 的边界
 
-- 输入编码与选择。编码图用 `get_code_choice_graph` 与 `free_code_choice_graph`。偏移是原始 UTF-8 字节。前端每次点选直接提交该音节的最终原码和光标，使用 `set_input_with_caret`，随后读取下一段编码。候选提交预览用 `get_candidate_preview` 与 `free_candidate_preview`。
+- [输入面板](panel.md)。按会话启用 `configure_panel`，配对使用 `get_panel_snapshot` 和 `free_panel_snapshot`。操作调用 `panel_action`，不得跨会话复用索引。
+- 输入编码与选择。`get_code_choice_graph` 返回从指定原码偏移开始或其后第一个可选位置的最终选项。配对调用 `free_code_choice_graph`，跳过已退役的 `reserved_code_choice_layer`。偏移是原始 UTF-8 字节。前端维护二次筛选交互，提交最终原码和光标用 `set_input_with_caret`。候选提交预览用 `get_candidate_preview` 与 `free_candidate_preview`。
 - 候选编辑和设置。使用 `edit_candidate` 查询可用动作和执行动作，输入变化、翻页或会话切换后丢弃旧索引。方案选项走 `select_switch`，普通临时状态走 `set_option`，运行时变量走 `get_settings`、`get_setting` 和 `select_setting`。
 - 光标前文。使用 `set_editor_context` 提供组合区外的前文和选区状态。应用编辑、移动光标和切换窗口使旧快照失效。密码等编辑区按宿主策略跳过前文读取。未适配的宿主仍可使用内核的会话内回退。
 - 扩展 ABI。以目标 `src/rime_api.h` 的特性宏编译，以 `RIME_API_AVAILABLE` 探测运行库。新增函数追加在 `RimeApi` 尾部，结果用匹配的释放接口处理。C 接口版本、内部 C++ 插件 ABI 和二进制词库格式分别检查。

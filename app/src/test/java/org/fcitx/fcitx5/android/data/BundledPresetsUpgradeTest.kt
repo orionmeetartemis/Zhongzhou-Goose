@@ -158,6 +158,33 @@ class BundledPresetsUpgradeTest {
         }
     }
 
+    @Test fun ccGridIsInstalledAsAnOptionAndSameNameEditsSurviveReinstall() {
+        val name = "cc_grid_4"
+        val preset = requireNotNull(UserConfigFiles.textKeyboardLayoutJson(name))
+        val bundled = File("src/main/assets/bundled/keyboard_layouts", preset.name).readBytes()
+        val selection = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile
+        val previous = selection.getValue()
+        try {
+            selection.setValue(UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE)
+            assertFalse(preset.exists())
+            ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+            assertArrayEquals(bundled, preset.readBytes())
+            assertTrue(name in UserConfigFiles.listTextKeyboardLayoutProfiles())
+            assertEquals(UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE, selection.getValue())
+
+            val edited = bundled.decodeToString().replaceFirst("ㄅ", "測").encodeToByteArray()
+            assertFalse(bundled.contentEquals(edited))
+            assertEquals(bundled.size, edited.size)
+            preset.writeBytes(edited)
+            selection.setValue(name)
+            ReflectionHelpers.callInstanceMethod<Unit>(BundledPresets, "install")
+            assertArrayEquals(edited, preset.readBytes())
+            assertEquals(name, selection.getValue())
+        } finally {
+            selection.setValue(previous)
+        }
+    }
+
     @Test fun discontinuedLayoutOriginalsAndUserEditsSurviveTwoInstalls() {
         val configDir = requireNotNull(UserConfigFiles.configDir())
         val profile = AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile

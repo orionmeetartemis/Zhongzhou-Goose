@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 
 /**
@@ -47,13 +48,31 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
  */
 object LayoutVariantResolver {
 
-    /** 取出「就是行集合」的那层数组：直接是数组，或对象里的 `default` / `""`。 */
-    fun rowsArrayOf(element: JsonElement?): JsonArray? = when (element) {
-        is JsonArray -> element
-        is JsonObject -> (element["default"] as? JsonArray) ?: (element[""] as? JsonArray)
-        else -> null
+    private fun validatedRows(element: JsonElement?): JsonArray? {
+        val normalized = LayoutJsonUtils.normalizeLayoutRows(element)
+        if (normalized != null) {
+            return normalized.takeIf { rows ->
+                // The editor previews a newly inserted empty array alongside existing rows.
+                rows.any { it !is JsonArray || it.isNotEmpty() } &&
+                    rows.all { row -> runCatching { LayoutJsonUtils.expandLayoutRow(row) }.isSuccess }
+            }
+        }
+
+        // A few callers use the historical string-array form only as a presence probe. Keep
+        // accepting that form while rejecting empty arrays and arbitrary objects.
+        return (element as? JsonArray)?.takeIf { rows ->
+            rows.isNotEmpty() && rows.all { it is JsonPrimitive && it.isString }
+        }
     }
 
+    /** 取出布局行集合，兼容混排网格和 sections 包装。 */
+    fun rowsArrayOf(element: JsonElement?): JsonArray? {
+        val direct = validatedRows(element)
+        if (direct != null) return direct
+        val obj = element as? JsonObject ?: return null
+        return validatedRows(obj["default"])
+            ?: validatedRows(obj[""])
+    }
     /**
      * [container] 里直接配了 [variant]（或其回退链上更接近的形态）的变体条目时返回它，
      * 否则返回 null。

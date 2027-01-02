@@ -147,6 +147,7 @@ interface FcitxAPI : FcitxImmediateState {
     suspend fun sendKey(sym: KeySym, states: KeyStates, code: Int = 0, up: Boolean = false, timestamp: Int = -1)
 
     suspend fun select(idx: Int): Boolean
+    suspend fun selectAuxiliaryIfCurrent(target: AuxiliaryTarget): Boolean = false
     suspend fun selectGlobal(idx: Int): Boolean = select(idx)
     suspend fun selectCandidateIfCurrent(idx: Int, global: Boolean, expected: CandidateActionContext): Boolean {
         if (idx < 0 || candidateActionContext != expected) return false

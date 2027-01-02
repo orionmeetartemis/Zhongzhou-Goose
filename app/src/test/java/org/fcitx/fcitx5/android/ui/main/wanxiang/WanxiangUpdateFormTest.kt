@@ -102,6 +102,7 @@ class WanxiangUpdateFormTest {
             preferences.edit().remove("selection").commit()
             val initial = WanxiangUpdates.selection(context)
             assertEquals(WanxiangSelection.Scheme.EVO, initial.scheme)
+            assertEquals("", initial.githubProxyPrefix)
             assertEquals(listOf(WanxiangPackage.Kind.SCHEME, WanxiangPackage.Kind.DICTIONARY),
                 initial.packages().map { it.kind })
             assertEquals(true, initial.autoMountExtras)
@@ -111,6 +112,7 @@ class WanxiangUpdateFormTest {
             assertEquals(WanxiangSelection.Scheme.BASE, WanxiangUpdates.selection(context).scheme)
             val queued = WanxiangUpdates.jobSelection(context, UUID.randomUUID(), "{}")
             assertEquals(WanxiangSelection.Scheme.BASE, queued.scheme)
+            assertEquals("", queued.githubProxyPrefix)
             assertNull(queued.autoMountExtras)
             assertEquals("rime-wanxiang-base.zip", queued.packages().first().name)
             for (edition in WanxiangSelection.Scheme.entries) {
@@ -271,7 +273,7 @@ class WanxiangUpdateFormTest {
         views(form).filterIsInstance<MaterialSpinner>().forEach { assertFalse(it.contentDescription.toString(), it.isEnabled) }
         views(form).filterIsInstance<MaterialCheckBox>().forEach { assertFalse(it.text.toString(), it.isEnabled) }
         views(form).filterIsInstance<MaterialSwitch>().forEach { assertFalse(it.text.toString(), it.isEnabled) }
-        for (label in listOf(R.string.wanxiang_protection_edit, R.string.wanxiang_token, R.string.wanxiang_github_check,
+        for (label in listOf(R.string.wanxiang_protection_edit, R.string.wanxiang_github_proxy, R.string.wanxiang_token, R.string.wanxiang_github_check,
                 R.string.wanxiang_extra_choose)) {
             assertFalse(form.context.getString(label), button(form, label).isEnabled)
         }

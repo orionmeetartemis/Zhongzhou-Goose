@@ -193,9 +193,9 @@ class ClipboardNotificationTest {
             lateinit var copy: Deferred<ClipboardEntry?>
             val gatedDao = object : ClipboardDao by sourceDao {
                 override suspend fun find(
-                    text: String, sensitive: Boolean, source: String
+                    text: String, sensitive: Boolean, source: String, uriEntry: Boolean
                 ): ClipboardEntry? {
-                    val result = sourceDao.find(text, sensitive, source)
+                    val result = sourceDao.find(text, sensitive, source, uriEntry)
                     readReady.complete(result)
                     releaseRead.await()
                     return result

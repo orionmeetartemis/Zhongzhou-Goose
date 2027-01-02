@@ -70,6 +70,50 @@ class WanxiangPayloadTest {
         assertEquals("reverse", File(payload, "wanxiang_reverse.dict.yaml").readText())
     }
 
+    @Test fun evoSchemeRequiresOnlyItsDeclaredLookupAndSymbolResources() {
+        val prefix = "rime-wanxiang-evo/"
+        val schema = """
+            runtime_settings:
+              input_types: {}
+            build:
+              tips: {files: ['data/tips.txt']}
+            punctuator:
+              __patch: [wanxiang_symbols:/symbols]
+        """.trimIndent()
+        val files = mapOf(
+            "wanxiang.schema.yaml" to schema,
+            "wanxiang_symbols.yaml" to "symbol_table: {emoji: {__include: 'wanxiang_emoji:/emoji'}}",
+            "wanxiang_emoji.yaml" to "emoji: {}",
+            "data/tips.txt" to "example",
+            "wanxiang.dict.yaml" to "dictionary"
+        )
+        fun archive(contents: Map<String, String>) = zip(*contents.map { (path, body) -> prefix + path to body }.toTypedArray())
+        val payload = temp.newFolder()
+        WanxiangPayload.extractEvo(archive(files), payload, dictionary = false)
+        for (path in listOf("data/tips.txt", "wanxiang_symbols.yaml", "wanxiang_emoji.yaml")) {
+            // Previous staged files are still present. This package must supply its own dependencies.
+            val incomplete = archive(files - path)
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                WanxiangPayload.extractEvo(incomplete, payload, dictionary = false)
+            }
+            assertTrue(error.message.orEmpty().contains(path))
+            WanxiangPayload.extractEvo(incomplete, payload, dictionary = true)
+            assertEquals("dictionary", File(payload, "wanxiang.dict.yaml").readText())
+        }
+    }
+
+    @Test fun oldEvoArchivesCanUseEmbeddedSymbolsWithoutLookupTables() {
+        val archive = zip(
+            "rime-wanxiang-evo/wanxiang.schema.yaml" to """
+                input_types:
+                  # files: [data/tips.txt]
+                punctuator: {__include: 'wanxiang_symbols:/symbol_table'}
+            """.trimIndent(),
+            "rime-wanxiang-evo/wanxiang_symbols.yaml" to "symbol_table: {} # __include: wanxiang_emoji:/emoji"
+        )
+        WanxiangPayload.extractEvo(archive, temp.newFolder(), dictionary = false)
+    }
+
     @Test fun modelHeaderIsCheckedBeforeStaging() {
         val payload = temp.newFolder()
         val html = temp.newFile().apply { writeText("<html>not a grammar model</html>") }

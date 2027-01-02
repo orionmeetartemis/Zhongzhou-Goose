@@ -4,6 +4,7 @@ package org.fcitx.fcitx5.android.input.config
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.input.action.ButtonAction
 import org.fcitx.fcitx5.android.input.action.EmojiAction
+import org.fcitx.fcitx5.android.input.action.HideKeyboardAction
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,6 +40,12 @@ class ButtonsLayoutConfigTest {
             ConfigurableButton("input_method_options"), button, button))
         assertEquals(listOf(button), listOf(folder).visibleButtons().single().members)
         assertTrue(listOf(folder.copy(members = listOf(inner))).visibleButtons().isEmpty())
+    }
+
+    @Test fun hideKeyboardIsAvailableToMacrosButStaysAFixedToolbarControl() {
+        assertSame(HideKeyboardAction, ButtonAction.fromId("hide_keyboard"))
+        assertFalse(HideKeyboardAction in ButtonAction.allConfigurableActions)
+        assertTrue(listOf(ConfigurableButton("hide_keyboard")).visibleButtons().isEmpty())
     }
 
     @Test fun emojiIsAnOptionalPanelActionAndSurvivesSavingTheToolbar() {

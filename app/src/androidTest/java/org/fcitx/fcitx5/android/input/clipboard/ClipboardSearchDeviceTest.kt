@@ -127,7 +127,13 @@ class ClipboardSearchDeviceTest {
                     .let(Uri::fromFile).toString())
             media.forEachIndexed { index, uri ->
                 val id = index + 72
-                dao.insert(ClipboardEntry(id = id, text = uri, type = if (index == 4) "text/plain" else "image/png", timestamp = id.toLong()))
+                dao.insert(ClipboardEntry(
+                    id = id,
+                    text = uri,
+                    type = if (index == 4) "text/plain" else "image/png",
+                    timestamp = id.toLong(),
+                    uriEntry = true
+                ))
             }
             connection.runOnReady {
                 previousProfile = getAddonSubConfig("rime", "profile-manager")["Current"].value

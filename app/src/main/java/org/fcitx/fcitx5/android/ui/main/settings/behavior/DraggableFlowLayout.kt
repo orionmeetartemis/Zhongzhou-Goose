@@ -44,7 +44,7 @@ open class DraggableFlowLayout @JvmOverloads constructor(
         fun onDragStarted(view: View, position: Int)
         fun onDragPositionChanged(from: Int, to: Int)
         fun onDragMoved(view: View, rawX: Float, rawY: Float) {}
-        fun onDragEnded(view: View, position: Int)
+        fun onDragEnded(view: View, position: Int, cancelled: Boolean)
     }
 
     var onDragListener: OnDragListener? = null
@@ -60,6 +60,7 @@ open class DraggableFlowLayout @JvmOverloads constructor(
     private var dragOffsetY = 0f
     private var downX = 0f
     private var downY = 0f
+    private var hasTouchDown = false
     private var lastSwapTime = 0L
     private val SWAP_DEBOUNCE_TIME = 100L
     private val REVERSE_SWAP_BLOCK_TIME = 300L
@@ -100,14 +101,30 @@ open class DraggableFlowLayout @JvmOverloads constructor(
         if (position != -1 && !isDragging) {
             dragPosition = position
             dragView = view
-            val viewLocation = IntArray(2)
-            view.getLocationOnScreen(viewLocation)
-            val parentLocation = IntArray(2)
-            getLocationOnScreen(parentLocation)
-            dragOffsetX = viewLocation[0] - parentLocation[0].toFloat()
-            dragOffsetY = viewLocation[1] - parentLocation[1].toFloat()
+            // Long-click listeners run on the child after the DOWN event has already
+            // established these coordinates in the flow's local space. Preserve the
+            // finger-to-child offset so the first intercepted MOVE does not jump the chip.
+            // A direct programmatic call has no meaningful DOWN point, so use the center.
+            dragOffsetX = (downX - view.left).takeIf { hasTouchDown }
+                ?: view.width / 2f
+            dragOffsetY = (downY - view.top).takeIf { hasTouchDown }
+                ?: view.height / 2f
             startDrag(view)
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            hasTouchDown = false
+            // A long press can start a drag before any MOVE. The first intercepted event
+            // then only cancels the child, so onTouchEvent never receives the release.
+            if (isDraggingInternal) {
+                finishDrag(ev)
+                return true
+            }
+        }
+        return handled
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -117,11 +134,10 @@ open class DraggableFlowLayout @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
+                hasTouchDown = true
                 dragView = findChildViewUnder(downX, downY)
-                if (dragView != null) {
-                    parent.requestDisallowInterceptTouchEvent(true)
-                    return false
-                }
+                // Before the long press, the enclosing strip and list can still scroll.
+                return false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (dragView != null && !isDraggingInternal) {
@@ -185,6 +201,7 @@ open class DraggableFlowLayout @JvmOverloads constructor(
         if (isDraggingInternal) return
 
         isDraggingInternal = true
+        parent.requestDisallowInterceptTouchEvent(true)
         dragView = view
         originalDragPosition = indexOfChild(view)
         dragPosition = originalDragPosition
@@ -270,13 +287,7 @@ open class DraggableFlowLayout @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (isDraggingInternal) {
-                    lastTouchRawX = ev.rawX
-                    lastTouchRawY = ev.rawY
-                    finishDrag()
-                    parent.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
+                if (isDraggingInternal) finishDrag(ev)
             }
         }
 
@@ -498,7 +509,9 @@ open class DraggableFlowLayout @JvmOverloads constructor(
         }
     }
 
-    private fun finishDrag() {
+    private fun finishDrag(event: MotionEvent) {
+        lastTouchRawX = event.rawX
+        lastTouchRawY = event.rawY
         isDraggingInternal = false
         val view = dragView
 
@@ -526,7 +539,7 @@ open class DraggableFlowLayout @JvmOverloads constructor(
             ?: if (dragPosition >= 0 && dragPosition < childCount) dragPosition else originalDragPosition
 
         if (view != null) {
-            onDragListener?.onDragEnded(view, finalPosition)
+            onDragListener?.onDragEnded(view, finalPosition, event.actionMasked == MotionEvent.ACTION_CANCEL)
         }
 
         dragView = null

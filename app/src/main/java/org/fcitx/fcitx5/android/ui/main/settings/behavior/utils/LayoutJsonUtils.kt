@@ -32,6 +32,7 @@ import org.fcitx.fcitx5.android.input.keyboard.normalizeSharedKeyLetters
 object LayoutJsonUtils {
 
     private const val TAG = "LayoutJsonUtils"
+    internal const val ROW_METADATA_FIELD = "__layoutRowMetadata"
     const val LAYER_SUBMODE_PREFIX = "__layer__:"
     const val CANDIDATE_FILTER_MODE_KEY = "candidate_filter_mode"
 
@@ -270,6 +271,13 @@ object LayoutJsonUtils {
         "sym",
         "weight",
         "rowHeightPercent",
+        "column",
+        "row",
+        "columnSpan",
+        "rowSpan",
+        "gridColumns",
+        "gridRows",
+        "gridRowHeights",
         "splitAfter",
         "splitRowDisabled",
         // 空白占位键是否完全不画键底。放在颜色字段之前，读起来是一句"这个键透明吗，
@@ -498,6 +506,26 @@ object LayoutJsonUtils {
         return parseKeyJsonInternal(normalizeGestureKey(obj), allowComposeOverride = true)
     }
 
+    /** Parse an integer field without accepting fractional, non-finite, or out-of-range values. */
+    private fun parseOptionalLayoutInt(element: JsonElement?): Int? {
+        val primitive = element as? JsonPrimitive ?: return null
+        if (primitive is JsonNull) return null
+        val raw = primitive.contentOrNull ?: return null
+        val value = raw.trim().toLongOrNull() ?: return null
+        if (value < Int.MIN_VALUE || value > Int.MAX_VALUE) return null
+        return value.toInt()
+    }
+
+    private fun parseGridRowHeights(element: JsonElement?): List<Float> {
+        val array = element as? JsonArray ?: return emptyList()
+        // The runtime key parser is intentionally tolerant for malformed legacy rows.
+        // Explicit grid sections are validated strictly by expandLayoutRow before keys are
+        // parsed, so an invalid per-key metadata array can simply be treated as absent here.
+        return array.mapNotNull { value ->
+            parseOptionalFloat(value)?.takeIf { it.isFinite() && it > 0f }
+        }.takeIf { it.size == array.size }.orEmpty()
+    }
+
     private val gestureSlots = listOf("tap", "longPress", "swipe", "swipeUp", "swipeDown")
 
     // Import the gesture portion of a Foxy key into the same slots the layout editor saves.
@@ -587,6 +615,13 @@ object LayoutJsonUtils {
             sym = obj["sym"]?.jsonPrimitive?.contentOrNull?.let { resolveKeysym(it) },
             weight = parseOptionalFloat(obj["weight"]),
             rowHeightPercent = parseOptionalFloat(obj["rowHeightPercent"]),
+            column = parseOptionalLayoutInt(obj["column"]),
+            row = parseOptionalLayoutInt(obj["row"]),
+            columnSpan = parseOptionalLayoutInt(obj["columnSpan"]),
+            rowSpan = parseOptionalLayoutInt(obj["rowSpan"]),
+            gridColumns = parseOptionalLayoutInt(obj["gridColumns"]),
+            gridRows = parseOptionalLayoutInt(obj["gridRows"]),
+            gridRowHeights = parseGridRowHeights(obj["gridRowHeights"]),
             splitAfter = obj["splitAfter"]?.jsonPrimitive?.booleanOrNull,
             splitRowDisabled = obj["splitRowDisabled"]?.jsonPrimitive?.booleanOrNull,
             transparent = obj["transparent"]?.jsonPrimitive?.booleanOrNull,
@@ -741,17 +776,32 @@ object LayoutJsonUtils {
      * @return 解析后的 KeyJson 列表
      */
     fun parseKeyJsonArray(rowArray: JsonArray): List<KeyJson> {
-        val splitRowDisabled = (rowArray.firstOrNull() as? JsonObject)
-            ?.get("splitRowDisabled")?.jsonPrimitive?.booleanOrNull == true
-        val keys = rowArray.mapNotNull { element ->
+        // Foxy object rows use relative weights and may contain the literal string auto. Resolve
+        // those weights only for the runtime view. The source JSON remains untouched so editor
+        // and save paths can preserve the author's fields.
+        val widths = try {
+            foxyRowWidths(rowArray)
+        } catch (error: IllegalArgumentException) {
+            timber.log.Timber.w(error, "Invalid object row weights, using equal widths")
+            val count = rowArray.count { it is JsonObject }.coerceAtLeast(1)
+            List(rowArray.size) { 1f / count }
+        }
+        val first = rowArray.firstOrNull() as? JsonObject
+        val splitRowDisabled = (first?.get("splitRowDisabled") as? JsonPrimitive)?.booleanOrNull == true
+        val keys = rowArray.mapIndexedNotNull { index, element ->
             // A malformed layout row may contain non-object elements (hand-edited or
             // imported files). Skip them instead of throwing, otherwise every attempt to
             // show the keyboard crashes. Mirrors parseLayoutRows' editor-side behavior.
             val obj = element as? JsonObject ?: run {
                 Log.w(TAG, "Skipping non-object key element: " + element::class.simpleName)
-                return@mapNotNull null
+                return@mapIndexedNotNull null
             }
-            parseKeyJson(obj)
+            val parsed = runCatching { parseKeyJson(obj) }
+                .onFailure { error ->
+                    Log.w(TAG, "Skipping invalid key element: " + (error.message ?: error::class.simpleName))
+                }
+                .getOrNull()
+            if (widths == null) parsed else parsed?.copy(weight = widths[index])
         }
         // A malformed first serialized key can be skipped. Promote its row marker to the first
         // parsed key so dropping that entry does not re-enable splitting for the row.
@@ -762,6 +812,407 @@ object LayoutJsonUtils {
         }
     }
 
+    /** Resolve one normalized Foxy object row to the fractions consumed by regular-row layout. */
+    internal fun foxyRowWidths(rowArray: JsonArray): List<Float>? {
+        val first = rowArray.firstOrNull { it is JsonObject } as? JsonObject ?: return null
+        val metadata = first[ROW_METADATA_FIELD] as? JsonObject ?: return null
+        if ((metadata["objectForm"] as? JsonPrimitive)?.booleanOrNull != true) return null
+        return resolveFoxyWeights(
+            rowArray.map { (it as? JsonObject)?.get("weight")?.let(::toAny) },
+            metadata["totalWeight"]?.let(::toAny)
+        )
+    }
+
+    /** Return normalized widths for editor rows, or null for legacy arrays and grid rows. */
+    internal fun foxyRowWidths(row: List<Map<String, Any?>>): List<Float>? {
+        val metadata = rowMetadata(row)?.takeIf { it["objectForm"] == true } ?: return null
+        return resolveFoxyWeights(row.map { it["weight"] }, metadata["totalWeight"])
+    }
+
+    /** Validate a proposed total before changing the row, including any existing auto keys. */
+    internal fun updateRowTotalWeight(row: List<MutableMap<String, Any?>>, input: String): Boolean {
+        val metadata = rowMetadata(row)?.takeIf { it["objectForm"] == true } ?: return false
+        val total = input.trim().toFloatOrNull()
+        if (input.isNotBlank() && (total == null || !total.isFinite() || total <= 0f)) return false
+        if (runCatching { resolveFoxyWeights(row.map { it["weight"] }, total) }.isFailure) return false
+        if ((metadata["totalWeight"] as? Number)?.toFloat() == total) return true
+        val next = if (total == null) metadata - "totalWeight" else metadata + ("totalWeight" to total)
+        setRowMetadata(row, next)
+        return true
+    }
+
+    private fun resolveFoxyWeights(rawWeights: List<Any?>, rawTotalWeight: Any?): List<Float> {
+        data class Weight(val value: Float? = null, val auto: Boolean = false)
+        val weights = rawWeights.mapIndexed { index, raw ->
+            if (raw == null) {
+                Weight(value = 1f)
+            } else if (raw is String && raw.trim() == "auto") {
+                Weight(auto = true)
+            } else {
+                val value = when (raw) {
+                    is Number -> raw.toFloat()
+                    is String -> raw.trim().toFloatOrNull()
+                    else -> null
+                }
+                require(value != null && value.isFinite() && value > 0f) {
+                    "object row key ${index + 1} weight must be a positive finite number or auto"
+                }
+                Weight(value = value)
+            }
+        }
+        val autoCount = weights.count { it.auto }
+        val fixedSum = weights.sumOf { it.value?.toDouble() ?: 0.0 }
+        val totalWeight = when (rawTotalWeight) {
+            is Number -> rawTotalWeight.toDouble()
+            is String -> rawTotalWeight.trim().toDoubleOrNull()
+            else -> null
+        }
+        if (autoCount > 0) {
+            require(totalWeight != null && totalWeight.isFinite() && totalWeight > 0.0) {
+                "object row weight auto requires a positive totalWeight"
+            }
+            require(totalWeight > fixedSum + 1e-9) {
+                "object row totalWeight(${totalWeight}) must exceed fixed weight sum(${fixedSum})"
+            }
+        }
+        val autoValue = if (autoCount == 0) 0.0 else (totalWeight!! - fixedSum) / autoCount
+        require(autoCount == 0 || autoValue.isFinite() && autoValue > 0.0) {
+            "object row auto weight must be positive"
+        }
+        val resolved = weights.map { if (it.auto) autoValue else it.value!!.toDouble() }
+        val sum = resolved.sum()
+        require(sum.isFinite() && sum > 0.0) { "object row weights must have a positive sum" }
+        return resolved.map { (it / sum).toFloat() }
+    }
+
+    /** Normalize ordinary rows, mixed row/grid arrays, or Foxy sections into one mixed array. */
+    fun normalizeLayoutRows(element: JsonElement?): JsonArray? {
+        if (element is JsonArray) {
+            return element.takeIf { rows ->
+                rows.all { it is JsonArray ||
+                    (it is JsonObject && ((it["type"] as? JsonPrimitive)?.contentOrNull == "grid" ||
+                        it["keys"] is JsonArray)) }
+            }
+        }
+        val sections = (element as? JsonObject)?.get("sections") as? JsonArray ?: return null
+        val rows = mutableListOf<JsonElement>()
+        for (section in sections) {
+            val obj = section as? JsonObject ?: return null
+            when ((obj["type"] as? JsonPrimitive)?.contentOrNull ?: "rows") {
+                "rows" -> {
+                    val values = (obj["rows"] ?: obj["keys"]) as? JsonArray ?: return null
+                    for (value in values) {
+                        val rowObject = value as? JsonObject
+                        val row = value as? JsonArray ?: rowObject?.let(::ordinaryRowKeys) ?: return null
+                        rows.add(rowObject?.let { normalizeFoxyRowMetadata(it, row) } ?: row)
+                    }
+                }
+                "grid" -> rows.add(obj)
+                else -> return null
+            }
+        }
+        return JsonArray(rows)
+    }
+
+    // A misplaced or mistyped grid must not become a regular row and lose its tracks on save.
+    private fun ordinaryRowKeys(row: JsonObject): JsonArray? {
+        if (row.stringValue("type") == "grid" || "columns" in row || "rows" in row || "rowHeights" in row) {
+            return null
+        }
+        // Object metadata lives on the first key after expansion. An empty object row
+        // cannot be saved or previewed as such and must not shadow a valid fallback.
+        return (row["keys"] as? JsonArray)?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun normalizeFoxyRowMetadata(row: JsonObject, keys: JsonArray): JsonArray {
+        val first = keys.indexOfFirst { it is JsonObject }
+        if (first < 0) return keys
+        val metadata = linkedMapOf<String, JsonElement>("objectForm" to JsonPrimitive(true))
+        fun read(name: String, valid: (Float) -> Boolean) {
+            val value = parseOptionalFloat(row[name]) ?: return
+            if (value.isFinite() && valid(value)) metadata[name] = JsonPrimitive(value)
+        }
+        read("width") { it in 0f..1f }
+        read("height") { it > 0f }
+        read("totalWeight") { it > 0f }
+        val head = keys[first].jsonObject
+        return JsonArray(keys.toMutableList().apply {
+            this[first] = JsonObject(head + (ROW_METADATA_FIELD to JsonObject(metadata)))
+        })
+    }
+
+    internal fun rowMetadata(row: List<Map<String, Any?>>): Map<String, Any?>? =
+        (row.firstOrNull()?.get(ROW_METADATA_FIELD) as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (key, value) -> (key as? String)?.let { it to value } }
+            ?.toMap()
+            ?.takeIf { it.isNotEmpty() }
+
+    internal fun setRowMetadata(row: List<MutableMap<String, Any?>>, metadata: Map<String, Any?>?) {
+        row.forEach { it.remove(ROW_METADATA_FIELD) }
+        if (metadata != null) row.firstOrNull()?.set(ROW_METADATA_FIELD, metadata.toMutableMap())
+    }
+
+    /** Sections supply this owner's ordinary arrangement alongside its metadata and variants. */
+    internal fun normalizeLayoutOwner(owner: JsonObject): JsonObject {
+        val rows = normalizeLayoutRows(owner) ?: return owner
+        require("default" !in owner && "" !in owner) { "sections 与默认排列重复" }
+        return JsonObject(owner - "sections" + ("default" to rows))
+    }
+
+    private fun requiredGridInt(obj: JsonObject, name: String): Int =
+        parseOptionalLayoutInt(obj[name])
+            ?: throw IllegalArgumentException("grid $name must be an integer")
+
+    private val gridKeyTypes = setOf(
+        "AlphabetKey", "CapsKey", "LayoutSwitchKey", "CommaKey", "LanguageKey", "SpaceKey",
+        "SymbolKey", "ReturnKey", "BackspaceKey", "NumPadKey", "MiniSpaceKey", "PlaceholderKey",
+        "StickyModifierKey", "MacroKey"
+    )
+
+    private fun gridKey(raw: JsonObject): JsonObject {
+        val key = if ("type" in raw) raw else normalizeGestureKey(raw)
+        val type = key.stringValue("type")
+        require(type != null && type in gridKeyTypes) { "unsupported or missing grid key type" }
+        return key
+    }
+
+    /** Expand one ordinary row or one explicit grid section to its logical key row. */
+    fun expandLayoutRow(element: JsonElement): JsonArray {
+        if (element is JsonArray) {
+            rejectEmbeddedGridGeometry(element)
+            return element
+        }
+        val grid = element as? JsonObject
+            ?: throw IllegalArgumentException("layout row must be an array or grid section")
+        if ((grid["type"] as? JsonPrimitive)?.contentOrNull != "grid") {
+            val keys = ordinaryRowKeys(grid)
+                ?: throw IllegalArgumentException("layout object must be a grid section or Foxy row")
+            rejectEmbeddedGridGeometry(keys)
+            return normalizeFoxyRowMetadata(grid, keys)
+        }
+        val columns = requiredGridInt(grid, "columns").also {
+            require(it in 1..128) { "grid columns out of range" }
+        }
+        val rows = requiredGridInt(grid, "rows").also {
+            require(it in 1..32) { "grid rows out of range" }
+        }
+        val rowHeights = if ("rowHeights" in grid) {
+            val values = grid["rowHeights"] as? JsonArray
+                ?: throw IllegalArgumentException("grid rowHeights must be an array")
+            require(values.size == rows) { "grid rowHeights length must equal rows" }
+            JsonArray(values.map { value ->
+                val height = parseOptionalFloat(value)
+                require(height != null && height.isFinite() && height > 0f) {
+                    "grid rowHeights must be positive"
+                }
+                JsonPrimitive(height)
+            })
+        } else {
+            JsonArray(emptyList())
+        }
+        val keys = grid["keys"] as? JsonArray
+            ?: throw IllegalArgumentException("grid keys must be an array")
+        require(keys.isNotEmpty() && keys.size <= 512) { "grid must contain 1..512 keys" }
+        val occupied = HashSet<Pair<Int, Int>>()
+        return JsonArray(keys.map { raw ->
+            require(raw is JsonObject) { "grid key must be an object" }
+            val key = gridKey(raw)
+            fun keyInt(name: String, alias: String? = null, default: Int? = null): Int {
+                if (alias != null && name in key && alias in key) {
+                    val canonical = parseOptionalLayoutInt(key[name])
+                    val legacy = parseOptionalLayoutInt(key[alias])
+                    require(canonical != null && legacy != null && canonical == legacy) {
+                        "grid key $name and $alias disagree"
+                    }
+                }
+                val value = when {
+                    name in key -> key[name]
+                    alias != null && alias in key -> key[alias]
+                    else -> return default ?: throw IllegalArgumentException("grid key $name is required")
+                }
+                return parseOptionalLayoutInt(value)
+                    ?: throw IllegalArgumentException("grid key $name must be an integer")
+            }
+            val column = keyInt("column", "col")
+            val row = keyInt("row")
+            val columnSpan = keyInt("columnSpan", "colSpan", 1)
+            val rowSpan = keyInt("rowSpan", default = 1)
+            require(column >= 0 && row >= 0 && columnSpan >= 1 && rowSpan >= 1) {
+                "invalid grid key geometry"
+            }
+            require(column <= columns && columnSpan <= columns - column &&
+                row <= rows && rowSpan <= rows - row) {
+                "grid key is out of bounds"
+            }
+            for (r in row until row + rowSpan) {
+                for (c in column until column + columnSpan) {
+                    require(occupied.add(c to r)) { "grid keys overlap" }
+                }
+            }
+            JsonObject(key.toMutableMap().apply {
+                remove("col")
+                remove("colSpan")
+                put("column", JsonPrimitive(column))
+                put("row", JsonPrimitive(row))
+                put("columnSpan", JsonPrimitive(columnSpan))
+                put("rowSpan", JsonPrimitive(rowSpan))
+                put("gridColumns", JsonPrimitive(columns))
+                put("gridRows", JsonPrimitive(rows))
+                put("gridRowHeights", rowHeights)
+            })
+        })
+    }
+
+    /** Expanded grid dimensions are internal and only valid on an explicit grid section. */
+    private fun rejectEmbeddedGridGeometry(keys: JsonArray) {
+        for (value in keys) {
+            val raw = value as? JsonObject ?: continue
+            val key = if ("type" !in raw && "ref" in raw) normalizeGestureKey(raw) else raw
+            require("gridColumns" !in key || "gridRows" !in key) {
+                "grid dimensions require an explicit grid section"
+            }
+        }
+    }
+
+    /** A legacy column or one stray dimension alone does not identify a grid. */
+    internal fun hasGridDimensions(key: Map<String, Any?>): Boolean =
+        "gridColumns" in key && "gridRows" in key
+
+    internal fun hasGridMetadata(row: List<Map<String, Any?>>): Boolean =
+        row.any(::hasGridDimensions)
+
+    /** Only a complete, consistent set of section metadata makes a parsed row a grid row. */
+    fun isGridRow(row: List<Map<String, Any?>>): Boolean {
+        if (row.isEmpty()) return false
+        val columns = gridInt(row.first(), "gridColumns") ?: return false
+        val rows = gridInt(row.first(), "gridRows") ?: return false
+        if (columns !in 1..128 || rows !in 1..32) return false
+        return row.all { key ->
+            gridInt(key, "gridColumns") == columns &&
+                gridInt(key, "gridRows") == rows &&
+                gridInt(key, "column") != null &&
+                gridInt(key, "row") != null &&
+                ("columnSpan" !in key || gridInt(key, "columnSpan") != null) &&
+                ("rowSpan" !in key || gridInt(key, "rowSpan") != null) &&
+                (!key.containsKey("gridRowHeights") || key["gridRowHeights"] is List<*>)
+        }
+    }
+
+    internal fun gridInt(key: Map<String, Any?>, name: String): Int? {
+        val value = key[name] ?: return null
+        val number = when (value) {
+            is Int -> return value
+            is Long -> value
+            is Number -> {
+                val decimal = value.toDouble()
+                if (!decimal.isFinite() || decimal < Int.MIN_VALUE || decimal > Int.MAX_VALUE ||
+                    decimal != decimal.toInt().toDouble()) return null
+                decimal.toLong()
+            }
+            is String -> value.trim().toLongOrNull() ?: return null
+            else -> return null
+        }
+        if (number < Int.MIN_VALUE || number > Int.MAX_VALUE) return null
+        return number.toInt()
+    }
+
+    /** Serialize one logical row, preserving explicit grid sections and legacy row arrays. */
+    fun layoutRowToJson(row: List<Map<String, Any?>>): JsonElement {
+        fun normalKey(key: Map<String, Any?>): JsonObject =
+            JsonObject(orderKeyFieldsForSave(key).filterKeys { it != ROW_METADATA_FIELD }.filterValues { it != null }
+                .mapValues { (_, value) -> convertToJsonProperty(value) })
+
+        val metadata = rowMetadata(row)
+        if (!hasGridMetadata(row)) {
+            if (metadata == null || metadata["objectForm"] != true) return JsonArray(row.map(::normalKey))
+            val keys = JsonArray(row.map(::normalKey))
+            val section = linkedMapOf<String, JsonElement>("keys" to keys)
+            for (name in listOf("width", "height", "totalWeight")) {
+                val value = metadata[name] ?: continue
+                section[name] = convertToJsonProperty(value)
+            }
+            return JsonObject(section)
+        }
+        require(isGridRow(row)) { "invalid or inconsistent grid metadata" }
+        require(row.size in 1..512) { "grid must contain 1..512 keys" }
+        val first = row.first()
+        val columns = gridInt(first, "gridColumns")
+            ?: throw IllegalArgumentException("grid columns missing")
+        val gridRows = gridInt(first, "gridRows")
+            ?: throw IllegalArgumentException("grid rows missing")
+        require(columns in 1..128 && gridRows in 1..32) { "grid dimensions out of range" }
+        fun heights(key: Map<String, Any?>): List<Float> {
+            val raw = key["gridRowHeights"] ?: return emptyList()
+            val values = raw as? List<*> ?: throw IllegalArgumentException("invalid grid row heights")
+            return values.map { value ->
+                val height = when (value) {
+                    is Number -> value.toFloat()
+                    is String -> value.trim().toFloatOrNull()
+                    else -> null
+                }
+                require(height != null && height.isFinite() && height > 0f) {
+                    "invalid grid row heights"
+                }
+                height
+            }
+        }
+        val rowHeights = heights(first)
+        require(rowHeights.isEmpty() ||
+            rowHeights.size == gridRows && rowHeights.all { it.isFinite() && it > 0f }) {
+            "invalid grid row heights"
+        }
+        require(row.all { key ->
+            gridInt(key, "gridColumns") == columns &&
+                gridInt(key, "gridRows") == gridRows && heights(key) == rowHeights
+        }) { "inconsistent grid metadata" }
+        val occupied = HashSet<Pair<Int, Int>>()
+        val keys = row.map { key ->
+            val column = gridInt(key, "column")
+                ?: throw IllegalArgumentException("grid key column is missing")
+            val rowIndex = gridInt(key, "row")
+                ?: throw IllegalArgumentException("grid key row is missing")
+            val columnSpan = if ("columnSpan" in key) {
+                gridInt(key, "columnSpan")
+                    ?: throw IllegalArgumentException("grid key columnSpan must be an integer")
+            } else 1
+            val rowSpan = if ("rowSpan" in key) {
+                gridInt(key, "rowSpan")
+                    ?: throw IllegalArgumentException("grid key rowSpan must be an integer")
+            } else 1
+            require(column >= 0 && rowIndex >= 0 && columnSpan >= 1 && rowSpan >= 1 &&
+                column <= columns && columnSpan <= columns - column &&
+                rowIndex <= gridRows && rowSpan <= gridRows - rowIndex) {
+                "grid key is out of bounds"
+            }
+            for (r in rowIndex until rowIndex + rowSpan) {
+                for (c in column until column + columnSpan) {
+                    require(occupied.add(c to r)) { "grid keys overlap" }
+                }
+            }
+            val serialized = key.toMutableMap()
+            listOf("gridColumns", "gridRows", "gridRowHeights", "col", "colSpan").forEach(serialized::remove)
+            serialized["column"] = column
+            serialized["row"] = rowIndex
+            serialized["columnSpan"] = columnSpan
+            serialized["rowSpan"] = rowSpan
+            gridKey(normalKey(serialized))
+        }
+        val section = linkedMapOf<String, JsonElement>(
+            "type" to JsonPrimitive("grid"),
+            "columns" to JsonPrimitive(columns),
+            "rows" to JsonPrimitive(gridRows),
+            "keys" to JsonArray(keys)
+        )
+        if (rowHeights.isNotEmpty()) {
+            section["rowHeights"] = JsonArray(rowHeights.map(::JsonPrimitive))
+        }
+        return JsonObject(section)
+    }
+
+    fun layoutRowsToJson(rows: List<List<Map<String, Any?>>>): JsonArray =
+        JsonArray(rows.map(::layoutRowToJson))
+
     /**
      * 从 JsonArray 解析布局行数据为 Map 表示。
      *
@@ -771,8 +1222,8 @@ object LayoutJsonUtils {
     fun parseLayoutRows(rowsArray: JsonArray): List<List<Map<String, Any?>>> {
         val rows = mutableListOf<List<Map<String, Any?>>>()
         for (i in rowsArray.indices) {
-            val rowArray = rowsArray[i].jsonArray
-            val row = mutableListOf<Map<String, Any?>>()
+            val rowArray = expandLayoutRow(rowsArray[i])
+            val row = mutableListOf<MutableMap<String, Any?>>()
             for (j in rowArray.indices) {
                 val rowElement = rowArray[j]
                 if (rowElement is JsonNull) continue
@@ -914,6 +1365,7 @@ object LayoutJsonUtils {
      * @return 规范化后的值
      */
     private fun normalizeKeyValue(key: String, value: Any?): Any? {
+        if (key == "gridRowHeights" && value is List<*>) return value.mapNotNull { (it as? Number)?.toFloat() }
         if (key != "weight" &&
             key != "rowHeightPercent" &&
             key != "sym" &&
@@ -929,7 +1381,12 @@ object LayoutJsonUtils {
                 value.trim()
                     .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
                     ?.let {
-                        if (key == "weight" || key == "rowHeightPercent") {
+                        if (key == "weight") {
+                            // Foxy object rows use weight:"auto". Keep auto and malformed
+                            // strings in the editor model so validation can report them and save
+                            // round-trips do not silently erase the author's field.
+                            it.toFloatOrNull() ?: it
+                        } else if (key == "rowHeightPercent") {
                             it.toFloatOrNull()
                         } else if (key == "sym") {
                             resolveKeysym(it)
@@ -1125,6 +1582,18 @@ object LayoutJsonUtils {
         val popupKey: String? = null,
         val independentColor: Boolean? = null,
         val rowHeightPercent: Float? = null,
+        /** Zero-based column in an explicit Foxy grid section. */
+        val column: Int? = null,
+        /** Zero-based row in an explicit Foxy grid section. */
+        val row: Int? = null,
+        /** Number of columns occupied by this key. */
+        val columnSpan: Int? = null,
+        /** Number of rows occupied by this key. */
+        val rowSpan: Int? = null,
+        /** Declared dimensions of the explicit grid containing this key. */
+        val gridColumns: Int? = null,
+        val gridRows: Int? = null,
+        val gridRowHeights: List<Float> = emptyList(),
         /** 分体键盘的手动分界：本键之后把这一行断开（见 `KeyDef.splitAfter`）。 */
         val splitAfter: Boolean? = null,
         /** 行首按键为 true 时，分体排列中整行保持连在一起。 */
@@ -1332,6 +1801,13 @@ object LayoutJsonUtils {
             val overrideJson = keyDefToJson(overrideDef).toMutableMap()
             overrideJson.remove("weight")
             overrideJson.remove("rowHeightPercent")
+            overrideJson.remove("column")
+            overrideJson.remove("row")
+            overrideJson.remove("columnSpan")
+            overrideJson.remove("rowSpan")
+            overrideJson.remove("gridColumns")
+            overrideJson.remove("gridRows")
+            overrideJson.remove("gridRowHeights")
             if ((overrideJson["type"] as? String).isNullOrBlank()) {
                 overrideJson["type"] = type
             }
@@ -1343,6 +1819,13 @@ object LayoutJsonUtils {
         keyDef.rowHeightPercent?.let { rowHeight ->
             json["rowHeightPercent"] = rowHeight
         }
+        keyDef.column?.let { json["column"] = it }
+        keyDef.row?.let { json["row"] = it }
+        keyDef.columnSpan?.let { json["columnSpan"] = it }
+        keyDef.rowSpan?.let { json["rowSpan"] = it }
+        keyDef.gridColumns?.let { json["gridColumns"] = it }
+        keyDef.gridRows?.let { json["gridRows"] = it }
+        if (keyDef.gridRowHeights.isNotEmpty()) json["gridRowHeights"] = keyDef.gridRowHeights
         // 只有置位的键才写出该字段；见 createKeyDef 的说明。
         if (keyDef.splitAfter) {
             json["splitAfter"] = true
@@ -1714,6 +2197,13 @@ object LayoutJsonUtils {
             else -> SpaceKey() // Fallback
         }
         keyDef.rowHeightPercent = key.rowHeightPercent?.takeIf { it in 1f..100f }
+        keyDef.column = key.column?.takeIf { it >= 0 }
+        keyDef.row = key.row?.takeIf { it >= 0 }
+        keyDef.columnSpan = key.columnSpan?.takeIf { it >= 1 }
+        keyDef.rowSpan = key.rowSpan?.takeIf { it >= 1 }
+        keyDef.gridColumns = key.gridColumns
+        keyDef.gridRows = key.gridRows
+        keyDef.gridRowHeights = key.gridRowHeights
         keyDef.popupKey = key.popupKey
         keyDef.appearance.activeBackgroundColor = key.activeBackgroundColor
         keyDef.appearance.activeBackgroundColorMonet = key.activeBackgroundColorMonet
@@ -1726,7 +2216,18 @@ object LayoutJsonUtils {
         key.iconSlot?.let { keyDef.iconSlotOverride = it }
         key.composeOverride?.let { override ->
             val overrideDef = createKeyDef(
-                override.copy(composeOverride = null, weight = null, rowHeightPercent = null),
+                override.copy(
+                    composeOverride = null,
+                    weight = null,
+                    rowHeightPercent = null,
+                    column = null,
+                    row = null,
+                    columnSpan = null,
+                    rowSpan = null,
+                    gridColumns = null,
+                    gridRows = null,
+                    gridRowHeights = emptyList()
+                ),
                 subModeLabel,
                 schemaId,
                 subModeName,
@@ -1813,18 +2314,7 @@ object LayoutJsonUtils {
             return JsonObject(meta)
         }
 
-        fun rowsOf(entryKey: String): JsonArray? = entries[entryKey]?.let { rows ->
-            JsonArray(rows.map { row ->
-                JsonArray(row.map { keyMap ->
-                    val ordered = orderKeyFieldsForSave(keyMap)
-                    JsonObject(
-                        ordered
-                            .filterValues { it != null }
-                            .mapValues { (_, v) -> convertToJsonProperty(v) }
-                    )
-                })
-            })
-        }
+        fun rowsOf(entryKey: String): JsonArray? = entries[entryKey]?.let(::layoutRowsToJson)
 
         /**
          * 一个子布局（或布局本体）的 JSON 元素：普通排列 + 它自己的分体排列。
@@ -1923,7 +2413,12 @@ object LayoutJsonUtils {
                     docked = bucket.docked[child],
                     split = bucket.split[child],
                     meta = childMeta
-                )?.let { layoutObject[child] = it }
+                )?.let { value ->
+                    // 名为 sections 的纯网格子布局需要显式包装，否则重载时会被识别为父布局自身的区段。
+                    val needsWrapper = child == "sections" && value is JsonArray &&
+                        value.all { it is JsonObject }
+                    layoutObject[child] = if (needsWrapper) JsonObject(mapOf("default" to value)) else value
+                }
             }
             layoutMap[layoutName] = JsonObject(layoutObject.toSortedMap())
         }

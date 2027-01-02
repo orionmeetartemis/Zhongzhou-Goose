@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
+import android.content.DialogInterface
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.children
+import androidx.core.view.descendants
 import androidx.work.Configuration
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -15,13 +19,16 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.testing.FcitxDaemonTestShadow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
+import org.fcitx.fcitx5.android.ui.main.update.UpdatePrefs
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -33,6 +40,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -60,6 +68,72 @@ class WanxiangUpdateActivityTest {
             WorkManager.getInstance(RuntimeEnvironment.getApplication()).cancelAllWork().result.get(5, TimeUnit.SECONDS)
             WorkManagerTestInitHelper.closeWorkDatabase()
         } finally { FcitxDaemonTestShadow.reset() }
+    }
+
+    @Test fun proxyEditImportsCompatibleMirrorsAndSavesOnlyTheConfirmedPrefix() {
+        val context = RuntimeEnvironment.getApplication()
+        val previousMirrors = UpdatePrefs.loadMirrorRules(context)
+        val previousMirrorId = UpdatePrefs.loadSelectedMirrorId(context)
+        val preferences = WanxiangUpdates.preferences(context)
+        val previous = preferences.getString("selection", null)
+        val prefix = "https://proxy.example/gh/"
+        val proxy = UpdatePrefs.newMirrorRule("代理", "(^.*$)", prefix + "\$1")
+        val rewrite = UpdatePrefs.newMirrorRule("替换域名", "github[.]com", "other.example")
+        try {
+            preferences.edit().remove("selection").commit()
+            UpdatePrefs.saveMirrorRules(context, listOf(rewrite, proxy))
+            UpdatePrefs.saveSelectedMirrorId(context, rewrite.id)
+            withReadyActivity { _, form ->
+                assertEquals("", form.selection().githubProxyPrefix)
+                val editor = openProxyEditor(form)
+                val input = editor.window!!.decorView.findViewById<ViewGroup>(android.R.id.content)
+                    .descendants.filterIsInstance<TextInputLayout>().single()
+                input.editText!!.setText("https://user:password@invalid.example/")
+                editor.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                assertTrue(editor.isShowing)
+                assertNotNull(input.error)
+                assertEquals("", form.selection().githubProxyPrefix)
+                editor.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+                val picker = ShadowDialog.getLatestDialog() as AlertDialog
+                val list = picker.listView
+                assertEquals(1, list.adapter.count)
+                assertTrue(list.adapter.getItem(0).toString().contains("代理"))
+                list.performItemClick(list.adapter.getView(0, null, list), 0, 0L)
+                assertEquals(prefix, input.editText!!.text.toString())
+                assertEquals("", form.selection().githubProxyPrefix)
+                editor.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                assertEquals(prefix, WanxiangUpdates.selection(context).githubProxyPrefix)
+                assertEquals(rewrite.id, UpdatePrefs.loadSelectedMirrorId(context))
+            }
+            UpdatePrefs.saveMirrorRules(context, emptyList())
+            withReadyActivity { _, form ->
+                assertEquals(prefix, form.selection().githubProxyPrefix)
+                val editor = openProxyEditor(form)
+                val input = editor.window!!.decorView.findViewById<ViewGroup>(android.R.id.content)
+                    .descendants.filterIsInstance<EditText>().single()
+                assertEquals(prefix, input.text.toString())
+                input.setText("")
+                editor.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                assertEquals("", WanxiangUpdates.selection(context).githubProxyPrefix)
+            }
+        } finally {
+            UpdatePrefs.saveMirrorRules(context, previousMirrors)
+            UpdatePrefs.saveSelectedMirrorId(context, previousMirrorId)
+            preferences.edit().putString("selection", previous).commit()
+        }
+    }
+
+    private fun openProxyEditor(form: WanxiangUpdateForm): AlertDialog {
+        fun button(label: Int) = form.descendants.filterIsInstance<MaterialButton>().single {
+            it.text.toString() == form.context.getString(label)
+        }
+        button(R.string.wanxiang_network_options).performClick()
+        val previous = ShadowDialog.getLatestDialog()
+        val proxy = button(R.string.wanxiang_github_proxy)
+        assertTrue(proxy.isShown && proxy.isEnabled)
+        proxy.performClick()
+        await { ShadowDialog.getLatestDialog()?.let { it !== previous && it.isShowing } == true }
+        return ShadowDialog.getLatestDialog() as AlertDialog
     }
 
     @Test fun anUnavailableDirectoryClearsThePreviousTargetAndRetryRecoversWithoutTheOldError() {

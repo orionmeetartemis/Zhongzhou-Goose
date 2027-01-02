@@ -71,7 +71,7 @@ class RimeAssistantKnowledgeTest {
         fun asset(path: String) = context.assets.open("${RimeAssistantKnowledge.EVO_ROOT}/$path").use { it.readBytes() }
         val manifest = Json.parseToJsonElement(asset("source-manifest.json").toString(Charsets.UTF_8)).jsonObject
         assertEquals(
-            "amzxyz/librime-evo@b73b55774d7fb79d3cdf8cfbd28fe093e51a7b2e:.agents/skills/rime-evo",
+            "amzxyz/librime-evo@2073e667bdcdccf6cf7aaffb95aee791e42cd9ac:.agents/skills/rime-evo",
             manifest.getValue("source").jsonPrimitive.content
         )
         assertEquals("BSD-3-Clause", manifest.getValue("license").jsonPrimitive.content)
@@ -80,18 +80,20 @@ class RimeAssistantKnowledgeTest {
         val indexed = files.keys.filter {
             it == "SKILL.md" || it.startsWith("references/") || it.startsWith("assets/")
         }
-        assertEquals(24, files.size)
-        assertEquals(22, indexed.size)
+        assertEquals(26, files.size)
+        assertEquals(24, indexed.size)
         assertTrue(indexed.all { it in index })
 
         val knowledge = RimeAssistantKnowledge(context, RimeAssistantKnowledge.EVO_ROOT)
+        val pageSize = JsonPrimitive(RimeAssistantKnowledge.DEFAULT_PAGE_CHARACTERS)
         files.forEach { (path, hash) ->
             val original = asset(path)
             val expected = original.toString(Charsets.UTF_8)
             val assembled = StringBuilder()
             var offset = 0
+            var pages = 0
             do {
-                val page = knowledge.read(request(path, JsonPrimitive(offset)))
+                val page = knowledge.read(request(path, JsonPrimitive(offset), pageSize))
                 val text = page.getValue("content").jsonPrimitive.content
                 assertEquals(hash, page.getValue("sha256"))
                 assertEquals(original.size, page.getValue("bytes").jsonPrimitive.int)
@@ -99,8 +101,13 @@ class RimeAssistantKnowledgeTest {
                 assertEquals(offset, page.getValue("offset").jsonPrimitive.int)
                 assembled.append(text)
                 offset = page.getValue("nextOffset").jsonPrimitive.int
+                pages++
                 assertEquals(offset == expected.length, page.getValue("complete").jsonPrimitive.boolean)
             } while (offset < expected.length)
+            if (path in indexed && path != "SKILL.md") {
+                val entry = "`$path` | ${original.size} | ${expected.length} | $pages / "
+                assertTrue("Stale EVO index entry: $path", entry in index)
+            }
             assertArrayEquals("EVO source changed or skipped: $path", original, assembled.toString().toByteArray(Charsets.UTF_8))
         }
     }

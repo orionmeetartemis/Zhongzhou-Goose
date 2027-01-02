@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
 import android.content.Context
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.fcitx.fcitx5.android.data.WanxiangPayload
 import org.fcitx.fcitx5.android.utils.FileUtil
@@ -41,9 +42,10 @@ internal object WanxiangExtraDictionaries {
     fun cached(context: Context): List<Entry> = runCatching {
         val file = cache(context); require(file.length() <= 256 * 1024); parse(file.readText())
     }.getOrDefault(emptyList())
-    fun refresh(context: Context): List<Entry> {
+    fun refresh(context: Context, githubProxyPrefix: String, client: OkHttpClient = WanxiangGithub.client(context)): List<Entry> {
         val url = "https://raw.githubusercontent.com/amzxyz/rime-wanxiang-data/wanxiang/extra-dicts.json"
-        val text = WanxiangGithub.client(context).newCall(Request.Builder().url(url).build()).execute().use {
+        val request = Request.Builder().url(WanxiangGithub.applyProxy(url, githubProxyPrefix)).build()
+        val text = client.newCall(request).execute().use {
             check(it.isSuccessful) { "附加词库目录 HTTP ${it.code}" }
             WanxiangGithub.bounded(it.body!!.byteStream(), 256 * 1024)
         }

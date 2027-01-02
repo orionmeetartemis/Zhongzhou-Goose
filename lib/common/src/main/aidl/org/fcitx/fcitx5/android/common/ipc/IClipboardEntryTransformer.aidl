@@ -7,4 +7,5 @@ interface IClipboardEntryTransformer {
    String transform(String clipboardText);
    /** Unique description of this transformer */
    String getDescription();
+   String transformWithUriTag(String clipboardText, boolean uriEntry);
 }

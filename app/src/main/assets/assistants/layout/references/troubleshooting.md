@@ -15,11 +15,16 @@
 | 拼错键型却出现空格 | 普通 createKeyDef 未知 type 回退 SpaceKey，逐字核对[14 键型](<keys.md>) |
 | 键面显示问号但点击仍句点 | SymbolKey.label 仅外观；若要发送 question，用 MacroKey 的 Fcitx tap 或字面 text，明确两者语义 |
 | displayText 不随 Shift | 显式非空覆盖按原样显示；删除覆盖恢复固有大小写 |
-| displayText 映射写了空值但没有空白键面 | 空串命中后构造阶段回 main/label；真正空白可用静态 PlaceholderKey，而非误改输入 |
+| displayText 映射写了空值但键面仍有字 | 空串可能回退到 main/label。静态占位用 PlaceholderKey，显式网格中可点击的无字键用 MacroKey、`"label":""` 和非空 tap.macro |
 | 给 AlphabetKey 写 swipeUp 没动作 | 键型不消费该槽；转 MacroKey 且保留原 tap/标点 |
 | 合成态仍执行外层键 | 覆盖可能缺必需字段而构造失败；写齐 composeOverride 的 type/动作/显示，不能当 patch |
-| 空格挤没了 | 固定 weight 已用满或超 1；减少固定比例，给弹性键留余量 |
-| 行高与单个键设置不同 | 同行取最大有效提示，再全行归一；总高是 __meta__ 而非 rowHeightPercent |
+| 数组行的空格挤没了 | 固定 weight 已用满或超 1，减少固定比例，给弹性键留余量 |
+| 对象行宽度错误或导入提示行权重无效 | 固定份数为正数，缺省算 1。用 auto 时 totalWeight 必须比所有固定份数之和大。[计算示例](<keys.md#sizes>) |
+| 行高与单个键设置不同 | 区段取最大有效 rowHeightPercent。显式高度耗尽会让其余区段高度为零。网格内部的比例由 rowHeights 决定 |
+| 普通键盘跨行失效或导入提示网格无效 | 确认外层是 `type:"grid"`，keys 为一维数组。核对 0 起点、坐标与别名、跨度、重叠和越界。按键引用要展开。[网格检查](<format.md#grid>) |
+| 助手无法调整坐标或大网格 | 操作行列是上下文下标，每个显式网格只计一个逻辑行。几何只读，单行上限 64 键。用[键盘结构页](<configuration.md#structure-editor>)改位置和跨度 |
+| 拖完出现红框，无法保存 | 横向越界后仍能点选越界键。在原网格内找到能容纳该键跨度的空槽，长按移回或撤销。大键之间的「无字」小键也占格。[网格重排](<configuration.md#structure-editor>) |
+| `cc_grid_4` 与原版不同或显示注音却无法组字 | 检查全局选择、方案绑定和手机同名文件。新装或升级保留现有同名文件。注音是键面，组字取决于实际 Rime 方案。[内置套装](<configuration.md#cc-grid-4>) |
 | 滑动方向反了/标签空 | 动作与标签独立；检查旧 swipe 原方向，别将网页预览方向当手机偏好 |
 | 下载丢刚写的 JSON | JSON 面板草稿未应用；核对导出守卫选择和导出内容 |
 | QR 导入后重进丢失 | 原生编辑器导入只更新草稿，仍需保存 |
@@ -42,7 +47,7 @@
 | 原生保存 | 布局 "X" 第 1 行第 1 个键 (AlphabetKey) 缺少 main 字段 | main 不得空白；alt 可省略或为空 |
 | 原生保存 | 布局 "X" 第 1 行第 1 个键 (AlphabetKey) 的 main 字段必须是单个字符 | UTF-16 长度不为 1；文本用宏 |
 | 原生保存 | 布局 "X" 第 1 行第 1 个键 (MacroKey) 缺少 tap 动作 | 缺 tap 且无有效 sharedLetters 时跳过键 |
-| 原生保存 | weight 字段必须在 0.0 到 1.0 之间 | 该片段前有布局/行列/键型；不要写百分整数 |
+| 原生保存 | weight 字段必须在 0.0 到 1.0 之间 | 数组行写比例小数，对象行按份数校验，网格键改跨度 |
 | 手机宏日志 | Skipping invalid macro step: Missing step type | 坏步骤被丢弃，不表示整宏成功 |
 | 手机宏日志 | Unknown step type: X | 手写解析器没有该步骤名 |
 | 手机宏日志 | Invalid KeyRef: {...} | 缺有效引用字段/结构错误 |
@@ -61,8 +66,9 @@
 | --- | --- |
 | displayText / iconSlot / 颜色 | 外观、Shift 显示、主题适配；不自动改输入 |
 | main / alt / MacroKey 各动作 | 输入/标点/手势；不要只检查键面 |
-| weight | 同行弹性键宽度和分体几何 |
-| rowHeightPercent | 整行最大值及所有行归一化 |
+| weight | 数组行检查剩余比例，对象行检查总份数和自动键分配 |
+| rowHeightPercent | 各区段最大值、剩余空间分配和网格内部行高 |
+| column / row / columnSpan / rowSpan | 核对全部占格、空槽与跨格命中，保留原键的输入动作和手势 |
 | splitAfter / 行首 splitRowDisabled | 断点、整行分体、中键复制；拖动键要再看整行 |
 | rime.default / base split | 多个没有专用条目的方案 |
 | rename schema / layer | 匹配优先级、切层目标、数字/编辑自动选择 |

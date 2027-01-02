@@ -65,7 +65,7 @@ jmethodID rawInputConstructor = nullptr;
 jclass errorClass = nullptr;
 jmethodID errorConstructor = nullptr;
 constexpr auto snapshotSignature =
-    "(JJJZILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ZIZI[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;[Ljava/lang/String;JJLjava/lang/String;ZZJII)V";
+    "(JJJZILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ZIZI[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;[Ljava/lang/String;JJLjava/lang/String;ZZJIIJ[Ljava/lang/String;[Ljava/lang/String;)V";
 jobjectArray snapshotStrings(JNIEnv* env, const std::vector<std::string>& values,
                             const std::vector<std::string>* previous, jfieldID field,
                             std::u16string& decoded) {
@@ -118,6 +118,11 @@ jobject newSnapshot(JNIEnv* env, const direct_rime::Snapshot& s) {
     if (!labels) return nullptr;
     LocalRef<jstring> strokeSequence(env, string(env, s.strokeSequence, decoded));
     if (!strokeSequence) return nullptr;
+    LocalRef<jobjectArray> tips(env, s.panelTips.empty() ? nullptr : strings(env, s.panelTips, decoded));
+    if (!s.panelTips.empty() && !tips) return nullptr;
+    LocalRef<jobjectArray> auxiliary(env, s.auxiliaryCandidates.empty() ? nullptr :
+        strings(env, s.auxiliaryCandidates, decoded));
+    if (!s.auxiliaryCandidates.empty() && !auxiliary) return nullptr;
     auto result = env->NewObject(snapshotClass, snapshotConstructor, static_cast<jlong>(s.generation), static_cast<jlong>(s.revision), static_cast<jlong>(s.optionsRevision),
         static_cast<jboolean>(s.handled), static_cast<jint>(s.gate), commit.get(), preedit.get(),
         schema.get(), static_cast<jboolean>(s.ascii), static_cast<jint>(s.page),
@@ -125,7 +130,8 @@ jobject newSnapshot(JNIEnv* env, const direct_rime::Snapshot& s) {
         comments.get(), tabs.get(), schemaName.get(), static_cast<jint>(s.highlighted), preview.get(), labels.get(),
         static_cast<jlong>(s.inputStatistics), static_cast<jlong>(s.tabsRevision), strokeSequence.get(),
         static_cast<jboolean>(s.strokeAvailable), static_cast<jboolean>(s.strokeTruncated), static_cast<jlong>(s.strokeEpoch),
-        static_cast<jint>(s.selStart), static_cast<jint>(s.selEnd));
+        static_cast<jint>(s.selStart), static_cast<jint>(s.selEnd),
+        static_cast<jlong>(s.panelRevision), tips.get(), auxiliary.get());
 #if INPUT_DIAGNOSTICS
     trace.finish();
 #endif

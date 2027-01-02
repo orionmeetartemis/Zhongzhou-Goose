@@ -26,6 +26,7 @@ engine:
     - script_translator
   filters:
     - rewriter@word_note
+    - rewriter@shortcuts
     - uniquifier
 
 speller:
@@ -50,6 +51,19 @@ build:
   $example_note:
     type: rewrite
     files: [notes.txt]
+  $example_shortcuts:
+    type: rewrite
+    files: [shortcuts.txt]
+
+shortcuts:
+  data: $example_shortcuts
+  mode: lookup
+  tags: [abc]
+  option: true
+  match_source: input
+  output: aux_menu
+  fallback_to_main: false
+  candidate_type: shortcut
 
 runtime_settings:
   input_method:

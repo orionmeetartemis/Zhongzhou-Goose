@@ -47,11 +47,15 @@ internal object LayoutTransferValidation {
         }
         require("default" !in value || "" !in value) { "$path 有两个默认排列" }
         var content = !split && meta != null
-        value.forEach { (label, child) ->
+        LayoutJsonUtils.normalizeLayoutOwner(value).forEach { (label, child) ->
             val childPath = "$path:$label"
             when (label) {
                 "__meta__" -> return@forEach
-                "default", "" -> rows(child, childPath)
+                "default", "" -> {
+                    if (child is JsonObject && "sections" in child) {
+                        owner(child, childPath, baseEntry = false, split = split)
+                    } else rows(child, childPath)
+                }
                 SPLIT -> {
                     require(!split) { "$childPath 的排列不能嵌套" }
                     owner(child, childPath, baseEntry = false, split = true)
@@ -68,10 +72,16 @@ internal object LayoutTransferValidation {
     }
 
     private fun rows(value: JsonElement, path: String) {
-        require(value is JsonArray && value.isNotEmpty()) { "$path 应为非空行数组" }
-        value.forEachIndexed { r, row ->
-            require(row is JsonArray && row.isNotEmpty()) { "$path 第 ${r + 1} 行无效" }
-            row.forEachIndexed { i, key -> checkKey(key, "$path 第 ${r + 1} 行第 ${i + 1} 键") }
+        val normalized = LayoutJsonUtils.normalizeLayoutRows(value)
+            ?: throw IllegalArgumentException("$path 应为行数组或 sections 布局")
+        require(normalized.isNotEmpty()) { "$path 应为非空行数组" }
+        normalized.forEachIndexed { r, row ->
+            val expanded = runCatching { LayoutJsonUtils.expandLayoutRow(row) }
+                .getOrElse { throw IllegalArgumentException("$path 第 ${r + 1} 行网格无效", it) }
+            require(expanded.isNotEmpty()) { "$path 第 ${r + 1} 行无效" }
+            runCatching { LayoutJsonUtils.foxyRowWidths(expanded) }
+                .getOrElse { throw IllegalArgumentException("$path 第 ${r + 1} 行权重无效：${it.message}", it) }
+            expanded.forEachIndexed { i, key -> checkKey(key, "$path 第 ${r + 1} 行第 ${i + 1} 键") }
         }
     }
 

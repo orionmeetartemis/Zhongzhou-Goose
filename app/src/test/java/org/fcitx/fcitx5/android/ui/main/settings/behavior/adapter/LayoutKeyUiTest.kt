@@ -5,10 +5,33 @@
 package org.fcitx.fcitx5.android.ui.main.settings.behavior.adapter
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LayoutKeyUiTest {
+    @Test fun rowWidthsNormalizeExplicitPositiveWeightsLikeKeyboardRenderer() {
+        val widths = LayoutKeyUi.rowWidths(listOf(
+            mapOf("type" to "AlphabetKey", "weight" to 0.1f),
+            mapOf("type" to "AlphabetKey", "weight" to 0.1f)
+        ))
+
+        assertEquals(0.5f, widths[0], 0.0001f)
+        assertEquals(0.5f, widths[1], 0.0001f)
+    }
+
+    @Test fun rowWidthsDistributeFlexibleKeysBeforeNormalization() {
+        val widths = LayoutKeyUi.rowWidths(listOf(
+            mapOf("type" to "AlphabetKey", "weight" to 0.2f),
+            mapOf("type" to "SpaceKey", "weight" to 0f),
+            mapOf("type" to "AlphabetKey", "weight" to 0.2f)
+        ))
+
+        assertEquals(0.2f, widths[0], 0.0001f)
+        assertEquals(0.6f, widths[1], 0.0001f)
+        assertEquals(0.2f, widths[2], 0.0001f)
+    }
+
     @Test fun `identity and serializer defaults do not mark an alphabet key`() {
         assertFalse(LayoutKeyUi.hasCustomizedProperties(mapOf(
             "type" to "AlphabetKey", "main" to "a", "alt" to "!", "weight" to 0.1,

@@ -30,6 +30,20 @@ open class KeyDef(
     var rowHeightPercent: Float? = null
 
     /**
+     * Optional geometry for a key in an explicit Foxy grid section.
+     *
+     * Ordinary row layouts leave these fields null. A missing span occupies one cell.
+     */
+    var column: Int? = null
+    var row: Int? = null
+    var columnSpan: Int? = null
+    var rowSpan: Int? = null
+    var gridColumns: Int? = null
+    var gridRows: Int? = null
+    var gridRowHeights: List<Float> = emptyList()
+    internal val isGridKey: Boolean get() = gridColumns != null && gridRows != null
+
+    /**
      * 分体键盘的手动分界标记：为 true 时表示「本键之后把这一行断开成左右两半」。
      *
      * 仅在该键所属行**没有任何**手动标记时才走自动分界（按宽度取几何中点，见

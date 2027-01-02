@@ -272,7 +272,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
 
     private fun addRow(row: WanxiangAdvancedViewModel.Row, state: WanxiangAdvancedViewModel.State) {
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); minimumHeight = dp(64) }
-        val readOnly = row.path == "schema/schema_id"
+        val readOnly = row.readOnly
         if (row.type == WanxiangYaml.Type.BOOLEAN) {
             container.addView(MaterialSwitch(this).apply {
                 text = title(row); minHeight = dp(48)
@@ -305,7 +305,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
                 val value = android.util.TypedValue(); theme.resolveAttribute(attribute, value, true); value.resourceId
             })
             container.isEnabled = !state.busy && !state.stale && !readOnly
-            container.setOnClickListener { open(row) }
+            if (!readOnly) container.setOnClickListener { open(row) }
         }
         if (row.common == null) container.addView(text(if (readOnly) getString(R.string.wanxiang_advanced_readonly)
             else row.path + if (row.reset) "\n" + getString(R.string.wanxiang_advanced_pending_reset) else "").apply {
@@ -379,8 +379,14 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
         val original = (node as SequenceNode).value
         fun id(item: Node): String = if (schemas) (yaml.member(item as MappingNode, "schema") as ScalarNode).value else (item as ScalarNode).value
         val selected = original.map(::id).toMutableSet()
-        val options = ((if (schemas) model.state.value.files.filter { it.endsWith(".schema.yaml") } else model.session!!.mainFiles)
-            .map { it.removeSuffix(".schema.yaml") } + selected).distinct()
+        val files = if (schemas) {
+            model.state.value.files.filter { it.endsWith(".schema.yaml") }
+        } else {
+            WanxiangCommonSettings(model.session!!).applicableFiles(requireNotNull(row.common))
+        }
+        val choices = files.map { it.removeSuffix(".schema.yaml") }
+        val options = if (schemas) (choices + selected).distinct() else choices
+        selected.retainAll(options)
         fun result() = yaml.sequence(selected.map { name ->
             original.firstOrNull { id(it) == name }?.let(yaml::clone) ?: if (schemas) yaml.mapping().also { yaml.put(it, "schema", yaml.string(name)) } else yaml.string(name)
         })

@@ -69,9 +69,7 @@ object TextEditingLayoutLoader {
 
     private fun parseEntry(root: JsonObject, key: String?): TextEditingLayout? {
         key ?: return null
-        val base = key.substringBefore(':')
-        val sub = key.substringAfter(':', "")
-        val element = if (sub.isEmpty()) root[base] else (root[base] as? JsonObject)?.get(sub)
+        val element = TextEditingLayoutResolver.elementForLayoutKey(root, key)
         val rows = layoutRowsElement(element) ?: return null
         return runCatching { fromRows(LayoutJsonUtils.parseLayoutRows(rows)) }.getOrNull()
     }

@@ -10,7 +10,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.fcitx.fcitx5.android.clipboardsync.network.HashUtils
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import org.fcitx.fcitx5.android.utils.FileUtil
 
@@ -57,6 +60,10 @@ class WebDavClient(
         )
         client.newCall(request).execute().use { response ->
             if (response.code !in 200..299) throw failure("PROPFIND", url, response.code, response.message)
+            val entries = parseMultiStatus(response.body?.string().orEmpty())
+            check(entries.singleOrNull { it.path.isEmpty() }?.isDirectory == true) {
+                "未找到指定的 WebDAV 目录"
+            }
         }
     }
 
@@ -69,7 +76,14 @@ class WebDavClient(
         client.newCall(request).execute().use { response ->
             if (response.code == 404) return emptyList()
             if (response.code !in 200..299) throw failure("PROPFIND", url, response.code, response.message)
-            return parseMultiStatus(response.body?.string().orEmpty())
+            val entries = parseMultiStatus(response.body?.string().orEmpty())
+            val prefix = if (relativeDir.isEmpty()) "" else "$relativeDir/"
+            val children = entries.filter { it.path != relativeDir && it.path.startsWith(prefix) }
+            // Some servers omit the collection itself in Depth: 1 responses.
+            check(children.isNotEmpty() || entries.any { it.path == relativeDir && it.isDirectory }) {
+                "未找到指定的 WebDAV 目录"
+            }
+            return children
         }
     }
 
@@ -94,7 +108,9 @@ class WebDavClient(
         client.newCall(request).execute().use { response ->
             if (response.code == 404) return null
             if (response.code !in 200..299) throw failure("PROPFIND", url, response.code, response.message)
-            return parseMultiStatus(response.body?.string().orEmpty()).firstOrNull()
+            return parseMultiStatus(response.body?.string().orEmpty()).singleOrNull {
+                it.path == relativePath && !it.isDirectory
+            } ?: throw WebDavException(0, "WebDAV 返回的文件路径不匹配")
         }
     }
 
@@ -108,53 +124,117 @@ class WebDavClient(
         }
     }
 
-    fun upload(local: File, relativePath: String, precondition: UploadPrecondition) {
+    /** A layout backup uses a single guarded PUT; sync history additionally requires verification. */
+    fun upload(local: File, relativePath: String, precondition: UploadPrecondition): String? {
         val url = config.fileUrl(relativePath)
         val builder = Request.Builder().url(url)
-        when {
-            precondition.requireMissing -> builder.header("If-None-Match", "*")
-            !precondition.expectedEtag.isNullOrBlank() ->
-                builder.header("If-Match", precondition.expectedEtag)
-            precondition.expectedLastModified > 0L -> builder.header(
-                "If-Unmodified-Since",
-                formatHttpDate(precondition.expectedLastModified)
-            )
-            else -> throw WebDavException(0, "Cannot safely update a remote file without a version")
+        if (precondition.requireMissing) {
+            builder.header("If-None-Match", "*")
+        } else if (!builder.applyVersion(precondition.expectedEtag, precondition.expectedLastModified)) {
+            throw WebDavException(0, "Cannot safely update a remote file without a version")
         }
         val request = authorized(builder.put(local.asRequestBody(OCTET_STREAM)))
         client.newCall(request).execute().use { response ->
-            if (response.code !in 200..299) throw failure("PUT", url, response.code, response.message)
+            if (response.code !in setOf(200, 201, 204)) throw failure("PUT", url, response.code, response.message)
+            return response.header("ETag")?.trim()
         }
     }
 
-    fun download(relativePath: String, target: File, trustedRoot: File, maxBytes: Long = Long.MAX_VALUE) {
-        val url = config.fileUrl(relativePath)
-        val request = authorized(Request.Builder().url(url).get())
-        client.newCall(request).execute().use { response ->
-            if (response.code !in 200..299) throw failure("GET", url, response.code, response.message)
-            val body = response.body ?: throw WebDavException(response.code, "GET $url returned no body")
-            // Keep the previous snapshot intact until the whole response has arrived and its
-            // atomic replacement succeeds. The root is also checked by the engine before this
-            // call, then used here to reject redirected paths and unsafe temporary files.
-            FileUtil.writeAtomically(target, trustedRoot) { output ->
-                val snapshot = if (RimeUserDictionaryFiles.isSyncSnapshotPath(relativePath)) {
-                    UserDictionarySnapshotValidator(relativePath.substringAfter('/'))
-                } else null
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var remaining = maxBytes
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count == -1) break
-                        if (count > remaining) throw IOException("文件超过下载上限")
-                        snapshot?.accept(buffer, count)
-                        output.write(buffer, 0, count)
-                        remaining -= count
-                    }
-                    snapshot?.finish()
-                }
-            }
+    internal fun uploadSnapshot(
+        local: File,
+        relativePath: String,
+        observed: RemoteSnapshot?,
+        expectedHash: String
+    ): RemoteSnapshot {
+        val condition = if (observed == null) UploadPrecondition(requireMissing = true)
+            else UploadPrecondition(observed.etag, observed.lastModified)
+        val uploadedTag = upload(local, relativePath, condition)
+        val current = checkNotNull(stat(relativePath)) { "上传后未找到远端快照，请重新同步" }
+        check(current.size < 0 || current.size == local.length()) { "上传后远端快照长度不符，请重新同步" }
+        val version = RemoteSnapshot(current.size, current.lastModified, current.etag)
+        // A different device may have written the same URL between PUT and PROPFIND.
+        if (isStrongEtag(uploadedTag) && isStrongEtag(current.etag)) {
+            check(uploadedTag == current.etag) { "上传后远端快照版本已变化，请重新同步" }
+        } else {
+            check(snapshotHash(relativePath, version) == expectedHash) { "上传后远端快照内容不符，请重新同步" }
         }
+        return version
+    }
+
+    private fun Request.Builder.applyVersion(etag: String?, modified: Long): Boolean {
+        when {
+            isStrongEtag(etag) -> header("If-Match", requireNotNull(etag))
+            modified > 0L -> header("If-Unmodified-Since", formatHttpDate(modified))
+            else -> return false
+        }
+        return true
+    }
+
+    private fun <T> readRemote(relativePath: String, observed: RemoteSnapshot?, read: (InputStream) -> T): T {
+        val url = config.fileUrl(relativePath)
+        val builder = Request.Builder().url(url).get().header("Accept-Encoding", "identity")
+        if (observed != null) builder.applyVersion(observed.etag, observed.lastModified)
+        client.newCall(authorized(builder)).execute().use { response ->
+            if (response.code != 200) throw failure("GET", url, response.code, response.message)
+            val tag = response.header("ETag")?.trim()
+            check(observed?.etag.isNullOrBlank() || tag.isNullOrBlank() || observed.etag == tag) {
+                "远端快照版本已变化，请重新同步"
+            }
+            val modified = parseHttpDate(response.header("Last-Modified"))
+            if (observed != null && observed.lastModified > 0 && modified > 0) {
+                check(observed.lastModified == modified) { "远端快照修改时间已变化，请重新同步" }
+            }
+            val body = response.body ?: throw WebDavException(response.code, "GET $url returned no body")
+            return body.byteStream().use(read)
+        }
+    }
+
+    internal fun snapshotHash(relativePath: String, observed: RemoteSnapshot): String =
+        readRemote(relativePath, observed) { input ->
+            val (size, hash) = HashUtils.sha256AndSize(input)
+            check(observed.size < 0 || observed.size == size) { "远端快照长度不符，请重新同步" }
+            hash
+        }
+
+    fun download(
+        relativePath: String,
+        target: File,
+        trustedRoot: File,
+        maxBytes: Long = Long.MAX_VALUE,
+        observed: RemoteSnapshot? = null,
+        expectedHash: String? = null,
+        beforePublish: () -> Unit = {}
+    ): String = readRemote(relativePath, observed) { input ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        lateinit var hash: String
+        // Validate the complete response before replacing the previous copy, including for
+        // chunked GETs whose HTTP headers don't contain a length.
+        FileUtil.writeAtomically(target, trustedRoot) { output ->
+            val snapshot = if (RimeUserDictionaryFiles.isSyncSnapshotPath(relativePath)) {
+                UserDictionarySnapshotValidator(relativePath.substringAfter('/'))
+            } else null
+            val expectedSize = observed?.size ?: -1L
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                if (count > maxBytes - total) throw IOException("文件超过下载上限")
+                total += count
+                check(expectedSize < 0 || total <= expectedSize) { "远端快照长度不符，请重新同步" }
+                snapshot?.accept(buffer, count)
+                digest.update(buffer, 0, count)
+                output.write(buffer, 0, count)
+            }
+            check(expectedSize < 0 || total == expectedSize) { "远端快照长度不符，请重新同步" }
+            snapshot?.finish()
+            hash = digest.digest().toHexString()
+            // This server may lack both a strong ETag and a modification date. Only
+            // publish the bytes that the preceding content comparison actually chose.
+            check(expectedHash == null || hash == expectedHash) { "远端快照内容已变化，请重新同步" }
+            beforePublish()
+        }
+        hash
     }
 
     private fun createCollection(url: String) {
@@ -188,7 +268,7 @@ class WebDavClient(
     // region PROPFIND parsing
 
     private fun parseMultiStatus(xml: String): List<Entry> {
-        if (xml.isBlank()) return emptyList()
+        if (xml.isBlank()) throw WebDavException(0, "WebDAV 返回空响应")
         val document = runCatching {
             DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = true
@@ -199,33 +279,35 @@ class WebDavClient(
             }.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(StandardCharsets.UTF_8)))
         }.getOrElse { throw WebDavException(0, "Cannot parse PROPFIND response: ${it.message}") }
 
+        val root = document.documentElement
+        check(root.namespaceURI == DAV_NS && root.localName == "multistatus") { "无效的 WebDAV 目录响应" }
         val responses = document.getElementsByTagNameNS(DAV_NS, "response")
         val entries = mutableListOf<Entry>()
         for (index in 0 until responses.length) {
             val response = responses.item(index) as? Element ?: continue
             val href = childText(response, "href") ?: continue
-            val path = config.relativePathOf(href) ?: continue
+            val path = config.relativePathOf(href.trim(), includeRoot = true) ?: continue
             val props = successfulProps(response)
-            val isDirectory = (props?.getElementsByTagNameNS(DAV_NS, "collection")?.length ?: 0) > 0
-            val size = childText(props, "getcontentlength")?.toLongOrNull() ?: 0L
-            val lastModified = parseHttpDate(childText(props, "getlastmodified"))
-            val etag = childText(props, "getetag")
+            check(props.isNotEmpty()) { "无法读取 WebDAV 资源属性，请检查访问权限" }
+            fun property(name: String) = props.firstNotNullOfOrNull { childText(it, name)?.trim() }
+            val isDirectory = props.any { it.getElementsByTagNameNS(DAV_NS, "collection").length > 0 }
+            val size = property("getcontentlength")?.toLongOrNull()?.takeIf { it >= 0 } ?: -1L
+            val lastModified = parseHttpDate(property("getlastmodified"))
+            val etag = property("getetag")?.takeIf(String::isNotEmpty)
             entries.add(Entry(path, isDirectory, size, lastModified, etag))
         }
         return entries
     }
 
-    /** The `prop` element of the first propstat that reports success. */
-    private fun successfulProps(response: Element): Element? {
+    private fun successfulProps(response: Element): List<Element> = buildList {
         val propstats = response.getElementsByTagNameNS(DAV_NS, "propstat")
         for (index in 0 until propstats.length) {
             val propstat = propstats.item(index) as? Element ?: continue
-            val status = childText(propstat, "status").orEmpty()
-            if (status.isNotBlank() && !status.contains(" 200 ")) continue
-            val props = propstat.getElementsByTagNameNS(DAV_NS, "prop")
-            if (props.length > 0) return props.item(0) as? Element
+            val status = childText(propstat, "status")?.trim() ?: continue
+            if (status.split(STATUS_WHITESPACE, limit = 3).getOrNull(1) != "200") continue
+            val props = propstat.getElementsByTagNameNS(DAV_NS, "prop").item(0)
+            if (props is Element) add(props)
         }
-        return null
     }
 
     private fun childText(parent: Node?, localName: String): String? {
@@ -233,7 +315,7 @@ class WebDavClient(
         val children = parent.childNodes
         for (index in 0 until children.length) {
             val child = children.item(index) as? Element ?: continue
-            if (child.localName == localName) return child.textContent
+            if (child.namespaceURI == DAV_NS && child.localName == localName) return child.textContent
         }
         return null
     }
@@ -263,6 +345,7 @@ class WebDavClient(
 
     companion object {
         private const val DAV_NS = "DAV:"
+        private val STATUS_WHITESPACE = Regex("\\s+")
         private val XML_MEDIA = "application/xml; charset=utf-8".toMediaType()
         private val OCTET_STREAM = "application/octet-stream".toMediaType()
         private val PROPFIND_BODY = ("""

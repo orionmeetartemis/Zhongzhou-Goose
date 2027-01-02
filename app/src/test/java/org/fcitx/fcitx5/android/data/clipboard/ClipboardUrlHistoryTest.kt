@@ -78,7 +78,7 @@ class ClipboardUrlHistoryTest {
             assertEquals(plain, search(marker).single().text)
 
             val observed = AtomicReference<String>()
-            ClipboardManager.transformer = { text ->
+            ClipboardManager.transformer = { text, _ ->
                 assertNotSame(Looper.getMainLooper().thread, Thread.currentThread())
                 observed.set(text)
                 "$text&plugin=1"

@@ -4,6 +4,9 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.data
 import android.content.ContextWrapper
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarConfig
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.GridDropZone
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridOperations
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridSettings
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,6 +18,23 @@ class LayoutEditHistoryTest {
     private fun document(label: String): LayoutDocument = manager().let {
         it.entries["rime"] = mutableListOf(mutableListOf(key(label)))
         LayoutDocument.capture(it)
+    }
+
+    private fun gridDocument(): LayoutDocument = manager().let { manager ->
+        val settings = KeyboardGridSettings(3, 2)
+        val row = mutableListOf(settings.keyAt(0, 0))
+        repeat(3) { column -> row.add(settings.keyAt(column, 1)) }
+        row.forEachIndexed { index, cell -> cell.putAll(key(index.toString())) }
+        manager.entries["rime"] = mutableListOf(row)
+        LayoutDocument.capture(manager)
+    }
+
+    private fun overflow(document: LayoutDocument, column: Int): Pair<Int, KeyboardGridOperations.Grid> {
+        val row = document.entries.getValue("rime").single()
+        val grid = requireNotNull(KeyboardGridOperations.grid(row))
+        val moved = requireNotNull(grid.moved(0, column, 1, GridDropZone.LEFT))
+        assertTrue(moved.overflow)
+        return 0 to moved
     }
 
     @Test fun undoAndRedoRestoreTheWholeDocumentIncludingSplitMetadata() {
@@ -107,6 +127,51 @@ class LayoutEditHistoryTest {
         assertEquals(document("b"), history.undo()!!.document)
         assertNull(history.undo())
         assertEquals(document("c"), history.redo()!!.document)
+    }
+
+    @Test fun overflowDraftsShareTheDocumentBudgetAndRetainRedoAfterRebinding() {
+        val valid = gridDocument()
+        val history = LayoutEditHistory(byteLimit = valid.estimatedBytes * 2)
+        val first = overflow(valid, 0)
+        val second = overflow(valid, 1)
+        history.reset(valid, base)
+        history.record(valid.copy(), base, first)
+        history.record(valid.copy(), base, second)
+        assertSame(valid, history.current!!.document)
+        assertEquals(first, history.undo()!!.pendingGrid)
+        history.record(valid.copy(), base, first)
+        assertTrue(history.canRedo)
+        assertNull(history.undo()!!.pendingGrid)
+        assertEquals(first, history.redo()!!.pendingGrid)
+        assertEquals(second, history.redo()!!.pendingGrid)
+    }
+
+    @Test fun stepLimitKeepsTheLastValidGridAndTheMostRecentDrags() {
+        val valid = gridDocument()
+        val history = LayoutEditHistory(limit = 3)
+        history.reset(document("earlier"), split)
+        history.record(valid, base)
+        val drags = List(3) { overflow(valid, it) }
+        drags.forEach { history.record(valid, base, it) }
+        assertEquals(drags[1], history.undo()!!.pendingGrid)
+        assertEquals(LayoutEditHistory.Entry(valid, base), history.undo())
+        assertFalse(history.canUndo)
+        assertEquals(drags[1], history.redo()!!.pendingGrid)
+        assertEquals(drags[2], history.redo()!!.pendingGrid)
+    }
+
+    @Test fun oversizedGridKeepsAnUndoToTheValidDocumentWithoutDuplicatingAReturnToOrigin() {
+        val valid = gridDocument()
+        val history = LayoutEditHistory(byteLimit = valid.estimatedBytes)
+        val latest = overflow(valid, 1)
+        history.reset(valid, base)
+        history.record(valid, base, overflow(valid, 0))
+        history.record(valid, base, latest)
+        assertEquals(LayoutEditHistory.Entry(valid, base), history.undo())
+        assertEquals(latest, history.redo()!!.pendingGrid)
+        history.record(valid, base)
+        assertFalse(history.canUndo)
+        assertNull(history.current!!.pendingGrid)
     }
 
     @Test fun switchingProfilesResetsHistoryAndCannotRestoreAnotherFile() {

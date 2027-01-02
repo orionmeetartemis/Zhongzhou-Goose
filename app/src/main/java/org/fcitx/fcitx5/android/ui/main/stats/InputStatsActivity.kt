@@ -473,7 +473,11 @@ class InputStatsActivity : SettingsUiActivity() {
         val chart=StatsChartView(this).apply {
             emptyText=getString(R.string.stats_heatmap_empty)
             val rows=StatsHeatmapRows.rows(s.layout?.geometry.orEmpty()).map { row ->
-                row.map { key -> StatsChartView.HeatKey(key.label,key.label,key.x,key.width,key.height) }
+                val rowTop = row.minOf { it.y }
+                row.map { key ->
+                    StatsChartView.HeatKey(key.label, key.label, key.x, key.width, key.height,
+                        (key.y - rowTop).coerceAtLeast(0f))
+                }
             }
             setKeyboardHeatmap(s.keyHeatmap,rows)
         }

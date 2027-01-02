@@ -140,6 +140,20 @@ class InputStatsTest {
         }
     }
 
+    @Test fun frequencyModeReplacesPriorGeometryAndKeepsRecordedCounts() = runBlocking {
+        useStats { stats ->
+            stats.setEnabled(true)
+            val old = StatsLayout(geometry = listOf(StatsKeyGeometry("a", 0f, 0f, 1f, 48f, 0)))
+            stats.setLayout("wx", old)
+            assertEquals(old, stats.snapshot().layout)
+            assertTrue(stats.recordHeat("wx", "万象", "key128", wallTimeMs = wall))
+            stats.setLayout("wx", StatsLayout())
+            val result = stats.snapshot()
+            assertEquals(StatsLayout(), result.layout)
+            assertEquals(mapOf("key128" to 1L), result.keyHeatmap)
+        }
+    }
+
     @Test fun oldInputTicketsCannotWriteAfterDisableEnableOrClear() = runBlocking {
         useStats { stats ->
             stats.setEnabled(true)

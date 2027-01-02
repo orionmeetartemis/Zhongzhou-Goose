@@ -9,6 +9,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.fcitx.fcitx5.android.core.KeyState
 import org.fcitx.fcitx5.android.core.KeySym
@@ -28,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1160,6 +1165,297 @@ class LayoutJsonUtilsTest {
         assertTrue(LayoutJsonUtils.legacySwipeTargetsUp(true, false, false, false))
         assertTrue(LayoutJsonUtils.legacySwipeTargetsUp(false, false, true, false))
         assertTrue(LayoutJsonUtils.legacySwipeTargetsUp(true, false, true, false))
+    }
+
+    @Test
+    fun sectionsAndMixedRowsKeepOneLogicalGridRowAndGeometryMetadata() {
+        val source = Json.parseToJsonElement(
+            """
+            {
+              "sections": [
+                {"type":"rows","rows":[[{"type":"PlaceholderKey","column":2}]]},
+                {"type":"grid","columns":3,"rows":2,"rowHeights":[1.0,2.0],"keys":[
+                  {"type":"PlaceholderKey","col":1,"row":0,"colSpan":2,"rowSpan":2},
+                  {"type":"PlaceholderKey","column":0,"row":0}
+                ]}
+              ]
+            }
+            """.trimIndent()
+        )
+        val normalized = LayoutJsonUtils.normalizeLayoutRows(source)
+        assertNotNull(normalized)
+        assertEquals(2, normalized!!.size)
+        val rows = LayoutJsonUtils.parseLayoutRows(normalized)
+        assertEquals(2, rows.size)
+        assertEquals(1, rows[0].size)
+        assertEquals(2, rows[1].size)
+        assertFalse("a legacy column field alone is not a grid", LayoutJsonUtils.isGridRow(rows[0]))
+
+        val firstGridKey = rows[1][0]
+        assertEquals(1, firstGridKey["column"])
+        assertEquals(0, firstGridKey["row"])
+        assertEquals(2, firstGridKey["columnSpan"])
+        assertEquals(2, firstGridKey["rowSpan"])
+        assertEquals(3, firstGridKey["gridColumns"])
+        assertEquals(2, firstGridKey["gridRows"])
+        assertEquals(listOf(1f, 2f), firstGridKey["gridRowHeights"])
+
+        val saved = LayoutJsonUtils.layoutRowsToJson(rows)
+        assertTrue(saved[0] is JsonArray)
+        val grid = saved[1] as JsonObject
+        assertEquals("grid", grid["type"]?.jsonPrimitive?.content)
+        assertEquals(3, grid["columns"]?.jsonPrimitive?.int)
+        assertEquals(2, grid["rows"]?.jsonPrimitive?.int)
+        assertEquals("[1.0,2.0]", grid["rowHeights"].toString())
+        val savedKey = (grid["keys"] as JsonArray)[0] as JsonObject
+        assertEquals(1, savedKey["column"]?.jsonPrimitive?.int)
+        assertEquals(2, savedKey["columnSpan"]?.jsonPrimitive?.int)
+        assertNull("internal dimensions are section metadata", savedKey["gridColumns"])
+        assertNull("internal row heights are section metadata", savedKey["gridRowHeights"])
+    }
+
+    @Test
+    fun foxyRowsKeepObjectSizingMetadataAcrossNormalizeParseAndSave() {
+        val source = Json.parseToJsonElement(
+            """
+            {"sections":[{"type":"rows","rows":[
+              {"width":0.9,"height":1.25,"totalWeight":14,"keys":[{"type":"SpaceKey"}]},
+              [{"type":"ReturnKey"}]
+            ]}]}
+            """.trimIndent()
+        )
+        val normalized = requireNotNull(LayoutJsonUtils.normalizeLayoutRows(source))
+        val rows = LayoutJsonUtils.parseLayoutRows(normalized)
+        val metadata = requireNotNull(LayoutJsonUtils.rowMetadata(rows[0]))
+        assertEquals(true, metadata["objectForm"])
+        assertEquals(0.9, (metadata["width"] as Number).toDouble(), 0.0001)
+        assertEquals(1.25, (metadata["height"] as Number).toDouble(), 0.0001)
+        assertEquals(14.0, (metadata["totalWeight"] as Number).toDouble(), 0.0001)
+        assertNull(LayoutJsonUtils.rowMetadata(rows[1]))
+
+        val saved = LayoutJsonUtils.layoutRowsToJson(rows)
+        val first = saved[0].jsonObject
+        assertEquals(0.9f, first["width"]!!.jsonPrimitive.float)
+        assertEquals(1.25f, first["height"]!!.jsonPrimitive.float)
+        assertEquals(14f, first["totalWeight"]!!.jsonPrimitive.float)
+        assertEquals("SpaceKey", first["keys"]!!.jsonArray.single().jsonObject["type"]!!.jsonPrimitive.content)
+        assertTrue(saved[1] is JsonArray)
+        assertEquals(rows, LayoutJsonUtils.parseLayoutRows(saved))
+    }
+
+    @Test
+    fun invalidFoxyRowSizingKeepsObjectFormAndOmitsInvalidFields() {
+        val source = JsonArray(listOf(JsonObject(mapOf(
+            "width" to JsonPrimitive(2),
+            "height" to JsonPrimitive(0),
+            "totalWeight" to JsonPrimitive(-1),
+            "keys" to JsonArray(listOf(JsonObject(mapOf("type" to JsonPrimitive("SpaceKey"))))),
+        ))))
+        val rows = LayoutJsonUtils.parseLayoutRows(requireNotNull(LayoutJsonUtils.normalizeLayoutRows(source)))
+        assertEquals(mapOf("objectForm" to true), LayoutJsonUtils.rowMetadata(rows.single()))
+        val saved = LayoutJsonUtils.layoutRowToJson(rows.single()).jsonObject
+        assertTrue("keys" in saved)
+        assertNull(saved["width"])
+        assertNull(saved["height"])
+        assertNull(saved["totalWeight"])
+    }
+
+    @Test
+    fun legacyEmptyWeightStringsRemainUnsetWhenSaved() {
+        val rows = LayoutJsonUtils.parseLayoutRows(row("""[[
+            {"type":"SpaceKey","weight":" "},
+            {"type":"SpaceKey","weight":" Null "},
+            {"type":"SpaceKey","weight":"0.25"}
+        ]]"""))
+        val saved = LayoutJsonUtils.layoutRowsToJson(rows).single().jsonArray
+        assertNull(saved[0].jsonObject["weight"])
+        assertNull(saved[1].jsonObject["weight"])
+        assertEquals(0.25f, saved[2].jsonObject.getValue("weight").jsonPrimitive.float)
+    }
+
+    @Test
+    fun editingRowTotalRequiresRoomForAutoKeysAndPreservesOtherRowSettings() {
+        val keys = listOf(
+            mutableMapOf<String, Any?>("type" to "AlphabetKey", "main" to "a"),
+            mutableMapOf<String, Any?>("type" to "SpaceKey", "weight" to "auto")
+        )
+        val metadata = mapOf("objectForm" to true, "width" to 0.8f, "totalWeight" to 4f)
+        LayoutJsonUtils.setRowMetadata(keys, metadata)
+        for (invalid in listOf("", "1", "Infinity", "0.5", "bad")) {
+            assertFalse(LayoutJsonUtils.updateRowTotalWeight(keys, invalid))
+            assertEquals(metadata, LayoutJsonUtils.rowMetadata(keys))
+        }
+        assertTrue(LayoutJsonUtils.updateRowTotalWeight(keys, "5"))
+        assertEquals(listOf(0.2f, 0.8f), LayoutJsonUtils.foxyRowWidths(keys))
+        keys[1].remove("weight")
+        assertTrue(LayoutJsonUtils.updateRowTotalWeight(keys, ""))
+        assertEquals(metadata - "totalWeight", LayoutJsonUtils.rowMetadata(keys))
+    }
+
+    @Test
+    fun foxyObjectRowAutoWeightsNormalizeAtRuntimeAndPreserveSourceFields() {
+        val source = Json.parseToJsonElement(
+            """
+            {"sections":[{"type":"rows","rows":[
+              {"totalWeight":10,"keys":[
+                {"type":"ReturnKey"},
+                {"type":"SpaceKey","weight":2},
+                {"type":"BackspaceKey","weight":"auto"}
+              ]}
+            ]}]}
+            """.trimIndent()
+        )
+        val normalized = requireNotNull(LayoutJsonUtils.normalizeLayoutRows(source))
+        val runtimeKeys = LayoutJsonUtils.parseKeyJsonArray(normalized[0].jsonArray)
+        assertEquals(listOf(0.1f, 0.2f, 0.7f), runtimeKeys.map { it.weight })
+
+        val rows = LayoutJsonUtils.parseLayoutRows(normalized)
+        val saved = LayoutJsonUtils.layoutRowsToJson(rows)[0].jsonObject
+        assertNull(saved["keys"]!!.jsonArray[0].jsonObject["weight"])
+        assertEquals(2f, saved["keys"]!!.jsonArray[1].jsonObject["weight"]!!.jsonPrimitive.float)
+        assertEquals("auto", saved["keys"]!!.jsonArray[2].jsonObject["weight"]!!.jsonPrimitive.content)
+        assertEquals(10f, saved["totalWeight"]!!.jsonPrimitive.float)
+    }
+
+    @Test
+    fun invalidFoxyAutoWeightIsRejectedByStrictValidatorButRuntimeDoesNotThrow() {
+        val source = Json.parseToJsonElement(
+            """{"sections":[{"type":"rows","rows":[
+              {"keys":[{"type":"SpaceKey","weight":"auto"}]}
+            ]}]}"""
+        )
+        val normalized = requireNotNull(LayoutJsonUtils.normalizeLayoutRows(source))
+        assertThrows(IllegalArgumentException::class.java) {
+            LayoutJsonUtils.foxyRowWidths(normalized[0].jsonArray)
+        }
+        assertEquals(1, LayoutJsonUtils.parseKeyJsonArray(normalized[0].jsonArray).size)
+    }
+
+    @Test
+    fun gridWithoutRowHeightsUsesAnEmptyInternalListAndOmitsWireHeights() {
+        val section = Json.parseToJsonElement(
+            """{"type":"grid","columns":2,"rows":1,"keys":[{"type":"PlaceholderKey","column":0,"row":0}]}"""
+        )
+        val rows = LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(section)))
+        assertEquals(emptyList<Float>(), rows.single().single()["gridRowHeights"])
+        val saved = LayoutJsonUtils.layoutRowsToJson(rows)[0] as JsonObject
+        assertNull(saved["rowHeights"])
+    }
+
+    @Test
+    fun gridGeometryRejectsBoundsOverlapDimensionsAndKeyCountViolations() {
+        fun section(columns: Int, rows: Int, keys: List<JsonObject>, heights: JsonArray? = null): JsonObject =
+            JsonObject(linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "type" to JsonPrimitive("grid"),
+                "columns" to JsonPrimitive(columns),
+                "rows" to JsonPrimitive(rows),
+                "keys" to JsonArray(keys)
+            ).apply { heights?.let { this["rowHeights"] = it } })
+        fun key(column: Int, row: Int, columnSpan: Int = 1, rowSpan: Int = 1) =
+            JsonObject(mapOf(
+                "type" to JsonPrimitive("PlaceholderKey"),
+                "column" to JsonPrimitive(column),
+                "row" to JsonPrimitive(row),
+                "columnSpan" to JsonPrimitive(columnSpan),
+                "rowSpan" to JsonPrimitive(rowSpan)
+            ))
+        fun rejected(value: JsonObject) {
+            val failure = runCatching { LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(value))) }.exceptionOrNull()
+            assertTrue("expected invalid grid to be rejected", failure is IllegalArgumentException)
+        }
+
+        rejected(section(2, 1, listOf(key(1, 0, columnSpan = 2))))
+        rejected(section(2, 2, listOf(key(1, 0, columnSpan = Int.MAX_VALUE))))
+        rejected(section(2, 2, listOf(key(0, 1, rowSpan = Int.MAX_VALUE))))
+        rejected(section(2, 2, listOf(key(0, Int.MAX_VALUE))))
+        rejected(section(2, 1, listOf(key(0, 0), key(0, 0))))
+        rejected(section(2, 2, listOf(key(0, 0)), JsonArray(listOf(JsonPrimitive(1f)))))
+        rejected(section(129, 1, listOf(key(0, 0))))
+        rejected(section(1, 33, listOf(key(0, 0))))
+        rejected(section(1, 1, emptyList()))
+
+        val tooMany = (0 until 513).map { index ->
+            key(index % 128, index / 128)
+        }
+        rejected(section(128, 5, tooMany))
+        val max = LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(section(128, 5, tooMany.take(512))))).single()
+        assertEquals(512, LayoutJsonUtils.expandLayoutRow(LayoutJsonUtils.layoutRowToJson(max)).size)
+        val extra = max.first() + ("row" to 4)
+        assertThrows(IllegalArgumentException::class.java) { LayoutJsonUtils.layoutRowToJson(max + extra) }
+    }
+
+    @Test
+    fun gridRejectsIntegerOverflowMalformedHeightsAndBareInternalMetadata() {
+        val validKey = """{"type":"PlaceholderKey","column":0,"row":0}"""
+        val malformed = listOf(
+            """{"type":"grid","columns":2147483648,"rows":1,"keys":[$validKey]}""",
+            """{"type":"grid","columns":1,"rows":1,"keys":[{"type":"PlaceholderKey","column":2147483647,"row":0}]}""",
+            """{"type":"grid","columns":1,"rows":1,"rowHeights":null,"keys":[$validKey]}""",
+            """{"type":"grid","columns":1,"rows":1,"keys":[{"type":"PlaceholderKey","column":0,"row":0,"columnSpan":1.5}]}"""
+        )
+        malformed.forEach { source ->
+            assertThrows(IllegalArgumentException::class.java) {
+                LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(Json.parseToJsonElement(source))))
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LayoutJsonUtils.parseLayoutRows(
+                row("""[[{"type":"PlaceholderKey","gridColumns":2,"gridRows":1}]]""")
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LayoutJsonUtils.expandLayoutRow(Json.parseToJsonElement(
+                """{"width":0.8,"keys":[{"type":"SpaceKey","gridColumns":2,"gridRows":2,"column":0,"row":0}]}"""
+            ))
+        }
+    }
+
+    @Test
+    fun gridAllowsOmittedSpansButRejectsExplicitMalformedSpanOnSave() {
+        val key = mapOf<String, Any?>(
+            "type" to "PlaceholderKey", "gridColumns" to 2, "gridRows" to 2, "column" to 1.0, "row" to 1f
+        )
+        assertTrue(LayoutJsonUtils.isGridRow(listOf(key)))
+        val saved = LayoutJsonUtils.layoutRowToJson(listOf(key))
+        val parsed = LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(saved))).single().single()
+        assertEquals(1, parsed["columnSpan"])
+        assertEquals(1, parsed["rowSpan"])
+        for (span in listOf("columnSpan", "rowSpan")) {
+            for (value in listOf(null, "bad", 1.5, 0, -1, Int.MAX_VALUE, Long.MAX_VALUE)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    LayoutJsonUtils.layoutRowToJson(listOf(key + (span to value)))
+                }
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LayoutJsonUtils.layoutRowToJson(listOf(key + ("gridRowHeights" to null)))
+        }
+    }
+
+    @Test
+    fun gridNormalizesLegacyEnterAndRowHeightsAndRejectsUnsupportedRefsAndAliasConflicts() {
+        fun section(key: String) = Json.parseToJsonElement(
+            """{"type":"grid","columns":2,"rows":1,"rowHeights":["1.5"],"keys":[$key]}"""
+        )
+        val valid = section("""{"ref":"rime.KP_Enter","override":{"label":"OK"},"col":0,"row":0,"colSpan":2}""")
+        val rows = LayoutJsonUtils.parseLayoutRows(JsonArray(listOf(valid)))
+        val key = rows.single().single()
+        assertEquals("ReturnKey", key["type"])
+        assertEquals("OK", key["label"])
+        assertEquals(listOf(1.5f), key["gridRowHeights"])
+        assertFalse("col" in key || "colSpan" in key)
+        assertEquals(rows, LayoutJsonUtils.parseLayoutRows(LayoutJsonUtils.layoutRowsToJson(rows)))
+        for (bad in listOf(
+            """{"ref":"rime.other","column":0,"row":0}""",
+            """{"type":"UnknownKey","column":0,"row":0}""",
+            """{"type":"SpaceKey","column":0,"col":1,"row":0}""",
+            """{"type":"SpaceKey","column":0,"row":0,"columnSpan":1,"colSpan":2}""",
+            """{"type":"SpaceKey","column":0,"row":0,"rowSpan":null}"""
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { LayoutJsonUtils.expandLayoutRow(section(bad)) }
+        }
+        val legacy = row("""[[{"type":"SpaceKey","gridColumns":2,"column":1}]]""")
+        assertEquals(legacy, LayoutJsonUtils.layoutRowsToJson(LayoutJsonUtils.parseLayoutRows(legacy)))
     }
 
     /**

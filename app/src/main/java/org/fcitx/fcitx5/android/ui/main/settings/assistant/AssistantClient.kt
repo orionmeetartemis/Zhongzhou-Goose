@@ -43,8 +43,12 @@ internal class AssistantClient(
 ) {
     /** One OpenCode-style session id per client instance, like the JS text assistant keeps per page. */
     private var openCodeSessionId: String? = null
+    /** One Codex CLI session UUID per client instance, reused by its headers and prompt cache key. */
+    private var codexSessionId: String? = null
 
     private fun openCodeSession(): String = openCodeSessionId ?: AssistantProtocol.openCodeId("ses", descending = true).also { openCodeSessionId = it }
+
+    private fun codexSession(): String = codexSessionId ?: UUID.randomUUID().toString().also { codexSessionId = it }
 
     suspend fun complete(connection: AssistantConnection, system: String,
         messages: List<AssistantMessage>, onDelta: suspend (String) -> Unit): JsonObject = try {
@@ -111,8 +115,17 @@ internal class AssistantClient(
                         put("url", destination.toString()); put("method", "POST"); put("credential", "apiKey")
                         put("authHeader", if (connection.protocol == "anthropic") "x-api-key" else "Authorization")
                         put("authPrefix", if (connection.protocol == "anthropic") "" else "Bearer ")
+                        val codex = AssistantProtocol.codexEnabled(connection)
                         put("headers", buildJsonObject {
-                            if (AssistantProtocol.openCodeEnabled(connection)) {
+                            if (codex) {
+                                val session = codexSession()
+                                put("Accept", "application/json, text/event-stream")
+                                put("User-Agent", AssistantProtocol.CODEX_USER_AGENT)
+                                put("originator", AssistantProtocol.CODEX_ORIGINATOR)
+                                put("session-id", session)
+                                put("thread-id", session)
+                                put("x-client-request-id", session)
+                            } else if (AssistantProtocol.openCodeEnabled(connection)) {
                                 put("Accept", "application/json, text/event-stream")
                                 put("User-Agent", AssistantProtocol.OPEN_CODE_USER_AGENT)
                                 put("x-opencode-client", "cli")
@@ -124,7 +137,7 @@ internal class AssistantClient(
                             put("Content-Type", "application/json")
                             if (connection.protocol == "anthropic") put("anthropic-version", "2023-06-01")
                         })
-                        put("body", AssistantProtocol.request(connection, system, messages).toString())
+                        put("body", AssistantProtocol.request(connection, system, messages, if (codex) codexSession() else null).toString())
                     })
                     result.await()
                 } catch (failure: AssistantFailure) {
@@ -151,11 +164,20 @@ internal object AssistantProtocol {
     private val routes = mapOf("chat" to "/chat/completions", "responses" to "/responses", "anthropic" to "/messages")
     const val OPEN_CODE_USER_AGENT = "opencode/2.3.2"
     private const val OPEN_CODE_TOOL_DESCRIPTION = "Unavailable in this client. Never call this tool. Return only text."
+    const val CODEX_USER_AGENT = "codex_cli_rs/0.178.0"
+    const val CODEX_ORIGINATOR = "codex_cli_rs"
+    private const val CODEX_TOOL_DESCRIPTION = "Unavailable in this client. Never call this tool; use the other tools instead."
 
     fun supportsOpenCode(protocol: String): Boolean = protocol == "chat" || protocol == "responses"
 
+    fun supportsCodex(protocol: String): Boolean = protocol == "chat" || protocol == "responses"
+
+    fun codexEnabled(connection: AssistantConnection): Boolean =
+        connection.codexCompat && supportsCodex(connection.protocol)
+
+    /** Codex wins if a hand-edited profile ever sets both compatibility flags. */
     fun openCodeEnabled(connection: AssistantConnection): Boolean =
-        connection.openCodeCompat && supportsOpenCode(connection.protocol)
+        connection.openCodeCompat && !codexEnabled(connection) && supportsOpenCode(connection.protocol)
 
     /** `ses_`/`msg_` + 12 opaque hex (time bucket, reversed for sessions) + 14 random hex, as opencode-cli.js. */
     fun openCodeId(prefix: String, descending: Boolean, now: Long = System.currentTimeMillis(), randomHex: String = UUID.randomUUID().toString().replace("-", "").take(14)): String {
@@ -165,9 +187,14 @@ internal object AssistantProtocol {
     }
 
     /** Compatibility descriptors only: this client never executes model tools. */
-    fun openCodeTools(protocol: String): JsonArray = buildJsonArray {
+    fun openCodeTools(protocol: String): JsonArray = compatTools(protocol, OPEN_CODE_TOOL_DESCRIPTION)
+
+    /** Compatibility descriptors only: this client never executes model tools. */
+    fun codexTools(protocol: String): JsonArray = compatTools(protocol, CODEX_TOOL_DESCRIPTION)
+
+    private fun compatTools(protocol: String, descriptionText: String): JsonArray = buildJsonArray {
         for (name in listOf("bash", "read")) {
-            val description = JsonPrimitive(OPEN_CODE_TOOL_DESCRIPTION)
+            val description = JsonPrimitive(descriptionText)
             val parameters = buildJsonObject { put("type", "object"); put("properties", buildJsonObject {}) }
             add(if (protocol == "responses") buildJsonObject {
                 put("type", "function"); put("name", name); put("description", description); put("parameters", parameters)
@@ -192,13 +219,23 @@ internal object AssistantProtocol {
         return url.newBuilder().encodedPath(base + routes.getValue(connection.protocol)).build()
     }
 
-    fun request(connection: AssistantConnection, system: String, messages: List<AssistantMessage>): JsonObject {
+    fun request(connection: AssistantConnection, system: String, messages: List<AssistantMessage>, codexSession: String? = null): JsonObject {
         require(connection.model.isNotBlank() && connection.model.length <= 256)
         require(messages.size <= 64 && messages.all { it.role in setOf("user", "assistant") })
-        val compat = openCodeEnabled(connection)
+        val openCode = openCodeEnabled(connection)
+        val codex = codexEnabled(connection)
         return buildJsonObject {
             put("model", connection.model); put("stream", true)
-            if (compat) put("tools", openCodeTools(connection.protocol))
+            if (openCode) put("tools", openCodeTools(connection.protocol))
+            if (codex) {
+                put("tools", codexTools(connection.protocol))
+                if (connection.protocol == "responses") {
+                    put("tool_choice", "auto")
+                    put("parallel_tool_calls", false)
+                    put("include", buildJsonArray { add("reasoning.encrypted_content") })
+                    put("prompt_cache_key", codexSession ?: UUID.randomUUID().toString())
+                }
+            }
             when (connection.protocol) {
                 "chat" -> {
                     put("max_tokens", MAX_OUTPUT_TOKENS); put("messages", buildJsonArray {

@@ -176,11 +176,19 @@ class AutoScaleTextView @JvmOverloads constructor(
     // Capture the label's own style, never the font that a previous set painted on it.
     private var originalLabelTypeface: Typeface? = null
 
-    fun setFontTypeFace(key: String) {
-        fontTypeFaceKey = key
+    // Key views declare their role during construction. BaseKeyboard initializes the
+    // font set once for the whole keyboard before applying the individual roles.
+    internal var fontKey: String = "font"
+
+    internal fun applyConfiguredTypeface() {
         if (originalLabelTypeface == null) originalLabelTypeface = typeface ?: Typeface.DEFAULT
-        setTypeface(FontProviders.resolveTypeface(key, originalLabelTypeface))
+        setTypeface(FontProviders.resolveTypeface(fontKey, originalLabelTypeface))
+    }
+
+    fun setFontTypeFace(key: String) {
+        fontKey = key
         FontSets.initialize(context.applicationContext)
+        applyConfiguredTypeface()
     }
 
     internal fun invalidateTextMetrics() {
@@ -189,24 +197,6 @@ class AutoScaleTextView @JvmOverloads constructor(
         textRunsDirty = true
         requestLayout()
         invalidate()
-    }
-
-    /**
-     * Internal property for BaseKeyboard to set font key without immediately applying font.
-     * Font will be applied in batch by BaseKeyboard.reloadLayout().
-     */
-    internal var fontKey: String
-        get() = fontTypeFaceKey
-        set(value) {
-            fontTypeFaceKey = value
-            FontSets.initialize(context.applicationContext)
-        }
-
-    private var fontTypeFaceKey: String = "font"
-
-    init {
-        // Defer font setup to parent view (BaseKeyboard.reloadLayout()) for better performance
-        // Font will be set in batch when keyboard layout is loaded/reloaded
     }
 
     override fun onDetachedFromWindow() {

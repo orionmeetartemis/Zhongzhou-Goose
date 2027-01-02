@@ -1,8 +1,10 @@
 package org.fcitx.fcitx5.android.clipboardsync.network
 
+import android.net.Uri
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonNames
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -43,7 +45,10 @@ data class ClipboardData(
 
     val remoteTimestamp: Long = 0L,
 
-    val mimeType: String = ""
+    val mimeType: String = "",
+
+    @Transient
+    val localMediaUri: Uri? = null
 )
 
 @OptIn(ExperimentalSerializationApi::class)

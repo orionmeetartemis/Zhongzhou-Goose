@@ -33,6 +33,7 @@ class RemoteServicePermissionTest {
             override fun getPriority() = 0
             override fun getDescription() = "test"
             override fun transform(clipboardText: String) = clipboardText
+            override fun transformWithUriTag(clipboardText: String, uriEntry: Boolean) = clipboardText
         }
         ShadowBinder.setCallingUid(Process.myUid() + 123)
         ShadowBinder.setCallingPid(Process.myPid() + 123)
@@ -41,7 +42,8 @@ class RemoteServicePermissionTest {
                 { remote.pid }, { remote.versionName }, { remote.restartFcitx() },
                 { remote.registerClipboardEntryTransformer(transformer) },
                 { remote.unregisterClipboardEntryTransformer(transformer) },
-                { remote.importRemoteClipboardEntry("private", "", "", "text", 0, false) }
+                { remote.importRemoteClipboardEntry("private", "", "", "text", 0, false) },
+                { remote.importRemoteClipboardEntryWithUriTag("private", "", "", "text", 0, false, false) }
             ).forEach { call ->
                 try { call(); fail("Untrusted Binder call succeeded") } catch (_: SecurityException) { }
             }

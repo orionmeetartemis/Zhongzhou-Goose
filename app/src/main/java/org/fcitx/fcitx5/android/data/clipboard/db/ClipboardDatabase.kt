@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.data.clipboard.db
 import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Schema version of the clipboard database.
@@ -15,7 +17,7 @@ import androidx.room.RoomDatabase
  * can compare it against the `user_version` of an incoming database file and refuse one written
  * by a newer build, instead of letting Room "recover" by wiping the tables.
  */
-const val CLIPBOARD_DATABASE_VERSION = 7
+const val CLIPBOARD_DATABASE_VERSION = 8
 
 /** File name of the clipboard database under the app's databases directory. */
 const val CLIPBOARD_DATABASE_NAME = "clbdb"
@@ -34,4 +36,20 @@ const val CLIPBOARD_DATABASE_NAME = "clbdb"
 )
 abstract class ClipboardDatabase : RoomDatabase() {
     abstract fun clipboardDao(): ClipboardDao
+
+    companion object {
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE ${ClipboardEntry.TABLE_NAME} " +
+                        "ADD COLUMN uriEntry INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "UPDATE ${ClipboardEntry.TABLE_NAME} SET uriEntry=1 " +
+                        "WHERE (text LIKE 'content://%' OR text LIKE 'file://%') " +
+                        "AND (type LIKE 'text/uri-list%' OR type NOT LIKE 'text/%')"
+                )
+            }
+        }
+    }
 }

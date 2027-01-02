@@ -255,8 +255,8 @@ class CommonKeyActionListener :
                 is DeleteSelectionAction -> {
                     when (backspaceSwipeState) {
                         Stopped -> {}
-                        Selection -> service.deleteSelection()
-                        Reset -> if (action.totalCnt < 0) { // swipe left
+                        Selection -> if (action.cancelled) service.cancelSelection() else service.deleteSelection()
+                        Reset -> if (!action.cancelled && action.totalCnt < 0) { // swipe left
                             service.postFcitxJob { reset() }
                         }
                     }

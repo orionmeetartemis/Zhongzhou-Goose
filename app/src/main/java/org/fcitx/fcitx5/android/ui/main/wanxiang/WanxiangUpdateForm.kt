@@ -78,10 +78,12 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
     }
     var onSelectionChanged: (WanxiangSelection) -> Unit = {}
     var onProtection: () -> Unit = {}
+    var onGithubProxy: () -> Unit = {}
     var onToken: () -> Unit = {}
     var onGithubCheck: () -> Unit = {}
     var onExtra: () -> Unit = {}
     private var protection = initial.protection
+    private var githubProxyPrefix = initial.githubProxyPrefix
     private var extras = initial.extraDictionaries
     private val autoMountExtras = MaterialSwitch(context).apply {
         setText(R.string.wanxiang_extra_auto_mount)
@@ -90,6 +92,12 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
         setPaddingRelative(dp(2), 0, dp(2), 0)
     }
     private val protectionButton = EditorUi.button(context, R.string.wanxiang_protection_edit, tonal = true) { onProtection() }
+    private val proxyButton = EditorUi.button(context, R.string.wanxiang_github_proxy, tonal = true) { onGithubProxy() }
+    private val proxySummary = text(R.string.wanxiang_proxy_direct).apply {
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        if (githubProxyPrefix.isNotEmpty()) text = githubProxyPrefix
+    }
     private val tokenButton = EditorUi.button(context, R.string.wanxiang_token, tonal = true) { onToken() }
     private val checkButton = EditorUi.button(context, R.string.wanxiang_github_check, tonal = true) { onGithubCheck() }
     private val extraButton = EditorUi.button(context, R.string.wanxiang_extra_choose, tonal = true) { onExtra() }
@@ -169,6 +177,10 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
             }))
             addView(rule())
             addView(disclosure(R.string.wanxiang_network_options, column().apply {
+                addView(proxySummary)
+                addView(text(R.string.wanxiang_proxy_hint), gap())
+                addView(WrappingActionRow(context).apply { addView(proxyButton) }, block())
+                addView(rule())
                 addView(tokenSummary)
                 addView(text(R.string.wanxiang_token_hint), gap())
                 addView(WrappingActionRow(context).apply { addView(tokenButton); addView(checkButton) }, gap())
@@ -220,6 +232,7 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
         source = WanxiangSelection.Source.entries[source.selectedItemPosition],
         scope = selectedScope,
         protection = protection,
+        githubProxyPrefix = githubProxyPrefix,
         extraDictionaries = extras,
         autoMountExtras = autoMountExtras.isChecked.takeIf { isEvo },
         evoComponents = if (isEvo) evoComponents.filterValues { it.isChecked }.keys.toList() else null
@@ -228,6 +241,11 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
     fun setProtection(value: String) {
         WanxiangProtection(value)
         protection = value
+        onSelectionChanged(selection())
+    }
+    fun setProxyPrefix(prefix: String) {
+        githubProxyPrefix = prefix
+        proxySummary.text = prefix.ifEmpty { context.getString(R.string.wanxiang_proxy_direct) }
         onSelectionChanged(selection())
     }
     fun setExtras(ids: List<String>) {
@@ -271,7 +289,7 @@ internal class WanxiangUpdateForm(context: Context, initial: WanxiangSelection) 
         extrasHint.setText(if (isEvo) R.string.wanxiang_extra_hint else R.string.wanxiang_extra_legacy_hint)
         autoMountExtras.isVisible = isEvo
         evoComponents.values.forEach { it.isEnabled = !busy }
-        listOf(scope, scheme, auxiliary, channel, source, autoMountExtras, protectionButton, tokenButton,
+        listOf(scope, scheme, auxiliary, channel, source, autoMountExtras, protectionButton, proxyButton, tokenButton,
             checkButton, extraButton).forEach { it.isEnabled = !busy }
         val hasPackages = if (isEvo) evoComponents.values.any { it.isChecked } else !extraOnly
         update.isEnabled = !busy && targetAvailable && (hasPackages || extras.isNotEmpty())

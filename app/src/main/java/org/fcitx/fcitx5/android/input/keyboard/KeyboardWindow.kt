@@ -489,6 +489,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
                             }
                         }
                     }
+                    // 数字盘已取代这些层，退出后续单次层时不应再被旧层盖住。
+                    latchedLayerKey = null
+                    oneShotLayerKey = null
                     target = TextKeyboard.Name
                 }
             } else if (target == TextKeyboard.Name && fromUserKey) {
@@ -655,11 +658,16 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         if (oneShotLayerKey == null) return
         if (action is KeyAction.LayoutSwitchAction || action is KeyAction.LayerSwitchAction) return
         if (action is MacroAction && !action.hasExecutableStep()) return
+        // 滑动退格在正常抬手时才生效，中间选区与取消事件都不消费单次层。
+        if (action is KeyAction.MoveSelectionAction || action is KeyAction.DeleteSelectionAction && action.cancelled) return
+        leaveOneShotLayer()
+    }
+
+    private fun leaveOneShotLayer() {
         val hadAuxBarConfig = textKeyboardHasAuxBarConfig()
+        val heightBefore = TextKeyboard.currentLayoutHeightPercentOverride()
         oneShotLayerKey = null
-        applyEffectiveTextLayer()
-        refreshNoConfigAuxBarFallback(hadAuxBarConfig)
-        switchLayout(TextKeyboard.Name, remember = false)
+        applyLayerOverridesAndRelayout(hadAuxBarConfig, heightBefore)
     }
 
     private fun handleLayerSwitchAction(action: KeyAction.LayerSwitchAction) {
@@ -675,11 +683,15 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
                 return
             }
         }
+        // 单次层不入历史。先揭开它，下一次 BACK 才从常驻层历史中返回。
+        if (action.mode == KeyAction.LayerSwitchMode.BACK && oneShotLayerKey != null) {
+            leaveOneShotLayer()
+            return
+        }
         val hadAuxBarConfig = textKeyboardHasAuxBarConfig()
         val heightBefore = TextKeyboard.currentLayoutHeightPercentOverride()
         if (action.mode == KeyAction.LayerSwitchMode.BACK) {
             latchedLayerKey = layerHistory.removeLastOrNull()
-            oneShotLayerKey = null
             // Latching back to a remembered layer is an explicit departure from a manually
             // activated numeric layout; drop its memory so it cannot be resurrected later
             // (e.g. by the input restart an app runs when its send button clears the

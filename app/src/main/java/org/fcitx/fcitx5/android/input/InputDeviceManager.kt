@@ -54,34 +54,10 @@ class InputDeviceManager(
     private fun setupCandidatesViewEvents(isVirtual: Boolean) {
         val cv = candidatesView ?: return
         val floatingMode = floatingModeProvider()
-        val useFloatingAlways = floatingMode == FloatingCandidatesMode.Always
-        if (usePhysicalKeyboardHorizontalCandidateBar(isVirtual)) {
-            cv.handleEvents = false
+        cv.handleEvents = !usePhysicalKeyboardHorizontalCandidateBar(isVirtual) &&
+            (!isVirtual || floatingMode == FloatingCandidatesMode.Always)
+        if (!cv.handleEvents || floatingMode == FloatingCandidatesMode.SystemDefault) {
             cv.visibility = View.GONE
-            return
-        }
-
-        // When using "Always" floating mode, CandidatesView should handle events for both virtual and physical keyboard
-        cv.handleEvents = !isVirtual || useFloatingAlways
-
-        // Control visibility based on mode
-        when (floatingMode) {
-            FloatingCandidatesMode.SystemDefault -> {
-                // System default: use system's built-in candidate window
-                // CandidatesView is hidden, system handles candidate display
-                cv.visibility = View.GONE
-            }
-            FloatingCandidatesMode.Disabled -> {
-                cv.visibility = if (isVirtual) View.GONE else cv.visibility
-            }
-            FloatingCandidatesMode.InputDevice -> {
-                cv.visibility = if (isVirtual) View.GONE else cv.visibility
-            }
-            FloatingCandidatesMode.Always -> {
-                // Keep visible for both virtual and physical keyboard
-                // Actual visibility is controlled by content
-                cv.visibility = View.VISIBLE
-            }
         }
     }
 
@@ -130,7 +106,8 @@ class InputDeviceManager(
         setupCandidatesViewEvents(this.isVirtualKeyboard)
     }
 
-    private var startedInputView = false
+    var startedInputView = false
+        private set
     private var isNullInputType = true
 
     private var candidatesViewMode by AppPrefs.getInstance().candidates.mode

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="structure_grid_add">添加网格</string>
+    <string name="structure_grid_title">网格区段 %1$d</string>
+    <string name="structure_grid_span">%1$d×%2$d</string>
+    <string name="structure_grid_unlabeled_key">无字</string>
+    <string name="structure_grid_key">%1$s · %2$s，第 %3$d 行第 %4$d 列，占 %5$d 列 %6$d 行</string>
+    <string name="structure_grid_empty_slot">添加网格按键（第 %1$d 个区段，第 %2$d 行，第 %3$d 列）</string>
+    <string name="structure_grid_summary">%1$d×%2$d 网格 · %3$d 键</string>
+    <string name="structure_row_summary">%1$d 键 · %2$s</string>
+    <string name="structure_key_type_weight">%1$s · %2$s</string>
+    <string name="structure_key_weight">%1$s</string>
+    <string name="structure_row_summary_customized">%1$s · 自定义 %2$d</string>
+    <string name="structure_row_summary_empty">空行</string>
+    <string name="layout_editor_key_geometry">调整位置与跨度</string>
+    <string name="layout_editor_grid_settings">网格区段设置</string>
+    <string name="layout_editor_grid_overflow">超出网格，请拖回空位</string>
+    <string name="layout_editor_grid_swap">网格拖动时交换按键</string>
+    <string name="layout_editor_grid_columns">列数</string>
+    <string name="layout_editor_grid_rows">行数</string>
+    <string name="layout_editor_grid_row_heights">行高（逗号分隔，可选）</string>
+    <string name="layout_editor_grid_row_height_percent">区段高度（百分比，可选）</string>
+    <string name="layout_editor_grid_geometry_row">行（从 1 开始）</string>
+    <string name="layout_editor_grid_geometry_column">列（从 1 开始）</string>
+    <string name="layout_editor_grid_geometry_row_span">跨行数</string>
+    <string name="layout_editor_grid_geometry_column_span">跨列数</string>
+    <string name="layout_editor_grid_geometry_invalid">位置或跨度无效，按键不能越界或重叠</string>
+    <string name="layout_editor_grid_dimensions_invalid">列数应为 1 到 128，行数应为 1 到 32</string>
+    <string name="layout_editor_grid_full">每个网格最多添加 512 个按键</string>
+    <string name="layout_editor_grid_delete">删除网格</string>
+    <string name="layout_editor_grid_delete_confirm">删除整个网格及其中的 %1$d 个按键？</string>
+    <string name="layout_editor_grid_row_heights_invalid">行高必须是与行数相同的正数列表</string>
+    <string name="layout_editor_grid_no_space">网格中没有可放置该按键的空位</string>
+    <string name="layout_editor_grid_last_key">网格至少保留一个按键。要删除整个网格区段吗？</string>
+</resources>

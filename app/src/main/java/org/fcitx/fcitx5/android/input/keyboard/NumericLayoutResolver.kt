@@ -197,8 +197,10 @@ internal object NumericLayoutResolver {
      * cannot supply the docked keyboard. Reject empty and malformed rows before rendering. */
     private fun hasRows(element: JsonElement?): Boolean {
         val rows = LayoutVariantResolver.rowsArrayOf(element) ?: return false
-        if (rows.any { it !is JsonArray }) return false
-        return rows.any { row -> (row as JsonArray).any(::isUsableKey) }
+        val keyRows = rows.map { row ->
+            runCatching { LayoutJsonUtils.expandLayoutRow(row) }.getOrNull() ?: return false
+        }
+        return keyRows.any { keys -> keys.any(::isUsableKey) }
     }
 
     private fun isUsableKey(item: JsonElement): Boolean {

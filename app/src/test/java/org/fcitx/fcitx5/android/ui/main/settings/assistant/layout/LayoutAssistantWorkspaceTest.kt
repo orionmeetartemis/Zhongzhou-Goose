@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [30], application = Application::class)
 class LayoutAssistantWorkspaceTest {
     private val context get() = RuntimeEnvironment.getApplication()
+    private val mixedGridExample = "05-mixed-grid.json"
 
     /** Keep real Main/IO dispatching while the test thread pumps UI continuations. */
     private fun runWorkspaceTest(block: suspend CoroutineScope.() -> Unit) {
@@ -647,7 +648,10 @@ class LayoutAssistantWorkspaceTest {
     @Test fun bundledExamplesRoundTripThroughTransferAndTheAssistant() {
         val path = "assistants/layout/examples"
         val examples = context.assets.list(path).orEmpty().filter { it.endsWith(".json") }
-        assertTrue(examples.containsAll(listOf("02-layers-split.json", "03-key-features.json")))
+        assertTrue(examples.containsAll(listOf(
+            "00-minimal.json", "01-qwerty.json", "02-layers-split.json",
+            "03-key-features.json", "04-editing-grid.json", mixedGridExample
+        )))
         for (file in examples) {
             val manager = LayoutDataManager(context)
             val text = context.assets.open("$path/$file").bufferedReader().use { it.readText() }
@@ -655,20 +659,50 @@ class LayoutAssistantWorkspaceTest {
             assertEquals(file, emptyList<String>(), manager.validateEntries())
             val original = LayoutDocument.capture(manager)
             for ((entry, rows) in original.entries) {
-                val replacement = buildJsonArray { add(buildJsonObject {
-                    put("type", "replace_rows"); put("rows", LayoutAssistantPatch.toJson(rows))
-                }) }
-                // Validate every action as new rather than using unchanged-action exemptions.
                 val seed = original.copy(entries = original.entries +
                     (entry to listOf(listOf(mapOf("type" to "SpaceKey")))))
-                val result = LayoutAssistantPatch.apply(seed, entry, replacement).document
-                assertEquals("$file / $entry", LayoutAssistantPatch.toJson(rows), LayoutAssistantPatch.toJson(result.entries[entry]))
-                result.restore(manager)
+                if (file == mixedGridExample) {
+                    assertMixedGridPatch(original, seed)
+                } else {
+                    // Validate every action as new rather than using unchanged-action exemptions.
+                    val replacement = buildJsonArray { add(buildJsonObject {
+                        put("type", "replace_rows")
+                        put("rows", LayoutAssistantPatch.toJson(rows))
+                    }) }
+                    val result = LayoutAssistantPatch.apply(seed, entry, replacement).document
+                    assertEquals("$file / $entry", LayoutAssistantPatch.toJson(rows), LayoutAssistantPatch.toJson(result.entries[entry]))
+                    result.restore(manager)
+                }
                 val reader = LayoutDataManager(context)
                 assertTrue(file, reader.loadSharedLayout(manager.exportCurrentJsonCompact()))
                 assertEquals("$file / $entry", original, LayoutDocument.capture(reader))
             }
         }
+    }
+
+    private fun assertMixedGridPatch(original: LayoutDocument, seed: LayoutDocument) {
+        // The first key in the second section occupies the fourth column of both grid rows.
+        val grid = original.entries.getValue("rime")[1]
+        val enter = grid.first()
+        assertEquals("ReturnKey", enter["type"])
+        assertEquals(3, enter["column"])
+        assertEquals(2, enter["rowSpan"])
+        assertEquals(listOf(1f, 2f), enter["gridRowHeights"])
+        val update = Json.parseToJsonElement(
+            """[{"type":"update_key","row":1,"column":0,"set":{"backgroundColor":-16711936}}]"""
+        ).jsonArray
+        val edited = LayoutAssistantPatch.apply(original, "rime", update).document
+        assertEquals(listOf(enter + ("backgroundColor" to -16711936)) + grid.drop(1), edited.entries.getValue("rime")[1])
+
+        // Isolate geometry from the other keys' blank label, app action and object-row weights.
+        val create = buildJsonArray { add(buildJsonObject {
+            put("type", "replace_rows")
+            put("rows", LayoutAssistantPatch.toJson(listOf(listOf(enter))))
+        }) }
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            LayoutAssistantPatch.apply(seed, "rime", create)
+        }
+        assertEquals("Unknown key field", error.message)
     }
 
     @Test fun bundledGrammarAlwaysIncludesTheSkillAndReadRequestsCannotTraverseTheFilesystem() = runWorkspaceTest {
@@ -679,10 +713,14 @@ class LayoutAssistantWorkspaceTest {
         }
         assertTrue(prompt.length < 96 * 1024)
         val snapshot = workspace.capture()
-        val good = Json.parseToJsonElement("""[{"type":"document","name":"keys"},{"type":"context"}]""").jsonArray
+        val good = Json.parseToJsonElement(
+            """[{"type":"document","name":"keys"},{"type":"context"},{"type":"example","name":"$mixedGridExample"}]"""
+        ).jsonArray
         val result = workspace.read(good, snapshot).getValue("results").jsonArray
         assertTrue(result[0].jsonObject.getValue("totalChars").jsonPrimitive.int > 0)
         assertEquals(snapshot.context, result[1].jsonObject.getValue("context"))
+        val example = context.assets.open("assistants/layout/examples/$mixedGridExample").bufferedReader().use { it.readText() }
+        assertEquals(example, result[2].jsonObject.getValue("text").jsonPrimitive.content)
         listOf("""[{"type":"document","name":"../../outside"}]""", """[{"type":"example","name":"../outside.json"}]""",
             """[{"type":"context","path":"/private"}]""", """[]""").forEach {
             assertTrue(runCatching { workspace.read(Json.parseToJsonElement(it).jsonArray, snapshot) }.isFailure)

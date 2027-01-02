@@ -1,6 +1,6 @@
 ---
 name: zhongzhou-goose-layout
-description: Use when creating, editing, validating, configuring, or troubleshooting 中州鹅 (Zhongzhou Goose) keyboard layout JSON, profiles, Rime schema sublayouts, layers, split arrangements, key gestures, macros, or the ZzG-see-me web editor. Read the linked grammar before writing a layout.
+description: Use when creating, editing, validating, configuring, or troubleshooting 中州鹅 (Zhongzhou Goose) keyboard layout JSON, mixed row/grid sections, spanning keys, Foxy layout conversions, profiles, Rime schema sublayouts, layers, split arrangements, key gestures, macros, or the ZzG-see-me web editor. Read the linked grammar before writing a layout.
 ---
 
 # 中州鹅键盘布局
@@ -16,6 +16,8 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 | 任务 | 继续阅读 | 起点 |
 | --- | --- | --- |
 | 从零生成普通键盘 | [结构](<references/format.md>)、[按键](<references/keys.md>) | [四行 QWERTY 示例](<examples/01-qwerty.json>) |
+| 创建网格、跨格键或转换 Foxy 布局 | [混排文法与转换](<references/format.md#grid>)、[三种尺寸规则](<references/keys.md#sizes>)、[结构页](<references/configuration.md#structure-editor>) | [数组行、网格与对象行混排示例](<examples/05-mixed-grid.json>) |
+| 查看或修改内置 `cc_grid_4` | [套装结构与启用方法](<references/configuration.md#cc-grid-4>)、[宏与手势](<references/actions.md#slots>) | 先核对手机当前套装。注音和英文主键盘各有 194 键，大键之间的无字键也有独立动作 |
 | 加方案专用键盘、数字层、分体排列 | [选择顺序](<references/format.md#selection>)、[层动作](<references/actions.md#layers>) | [方案/层/分体示例](<examples/02-layers-split.json>) |
 | 改显示、颜色、宽高、合成态 | [显示与尺寸](<references/keys.md#appearance>)、[合成态](<references/keys.md#compose>) | [键型与手势示例](<examples/03-key-features.json>) |
 | 改辅助栏、T9 符号与功能键 | [Android 辅助栏契约](<references/format.md#aux-bar>)、[网页预览差异](<references/configuration.md#aux-preview-differences>)、[助手范围](<references/configuration.md#assistant-scope>) | 网页可编辑纵向 T9，真实方案音节须在手机上核对 |
@@ -30,9 +32,9 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 1. 选择新 profile 或在现有 profile 内新增条目。profile 是一整份文件，方案与层是文件内部结构；不要混用。手机已有用途模板：添加布局菜单 →「从模板新建布局…」可新建 `数字`、`editor`、`text_editor` 草稿，详见[原生流程](<references/configuration.md>)。应用内助手应主动引导用户在此创建并切到目标后再请求修改，不能提交新建或跨 entry 操作。
 2. 从完整示例复制，再按请求改。最小示例只证明文件结构；生产字母键盘通常需要完整字母、删除、空格、回车及必要切层入口。
-3. 给每行写二维数组，给每键写真实 `type`。默认功能键依键型自带行为，普通 MacroKey 要写 `tap` 对象；有效 `sharedLetters` 共键可用默认点击。字段和值精确区分大小写。
+3. 主键盘和数字盘按从上到下的顺序写区段。普通数组行按比例设宽，对象行按份数分配，跨行或跨列用 `type:"grid"` 和带坐标的 `keys`。常规文本编辑面板沿用[行数组网格](<references/special-layouts.md#editing>)。给每键写真实 `type`。普通 MacroKey 要写 `tap` 对象，有效 `sharedLetters` 共键可用默认点击。字段和值精确区分大小写。
 4. 先决定输入语义：普通字母和控制键发送键事件；固定短语用宏 `text` 直接提交。显示文字不决定输入。
-5. 检查宽度、行高、层的去向与返回路径。分体副本与普通排列独立；改其中一份不会自动同步另一份。
+5. 检查宽度、行高、层的去向与返回路径。逐格核对网格边界、重叠、预留空槽和可点击的无字键。分体副本与普通排列独立，分别核对。
 6. 输出完整、无注释的标准 JSON，使用 UTF-8。不要在 JSON 内放省略号、说明或 Markdown 围栏。
 7. 按[配置流程](<references/configuration.md>)保存并启用，记录实际验证范围。
 
@@ -49,7 +51,7 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 }
 ```
 
-它也保存在[最小文件](<examples/00-minimal.json>)，可直接交给编辑器。新增方案专用条目放在 `rime` 内，使用实际方案 ID（优先）或方案名称；勿把预览名当作唯一键。`__meta__.candidate_filter_mode` 由当前布局或子布局持有，普通与分体共用，见[元数据](<references/format.md#selection>)。
+它也保存在[最小文件](<examples/00-minimal.json>)，可直接交给编辑器。新增方案专用条目放在 `rime` 内，使用实际方案 ID（优先）或方案名称；勿把预览名当作唯一键。`__meta__.candidate_filter_mode` 由当前布局或子布局持有，普通与分体共用，见[元数据](<references/format.md#metadata>)。
 
 ## 修改现有布局
 
@@ -68,4 +70,8 @@ description: Use when creating, editing, validating, configuring, or troubleshoo
 
 ## 避免跨格式误用
 
-中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。Foxy 的 `foxy.keyboard-layout`、`layouts/sections/keys/actions/macros/ref` 不是这里的根结构。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。本 skill 同时用于外部 AI 与应用内布局助手。应用内助手随包加载本文件、结构、按键及动作参考；其他参考按需读取。语法规则仍以本 skill 为准；应用内受限变更协议由宿主的 `assistants/layout/system.md` 单独声明，不把它当作磁盘布局 JSON。外部 AI 没有应用会话时继续输出标准布局文件，不伪造宿主操作结果。应用内助手只提交宿主已有操作：它可独立改候选筛选方式，也可改辅助栏位置、尺寸、显示数量、`pin_last_key` 与普通 `aux_bar.keys`，T9 符号、配色与 `t9.keys` 仍须在原生辅助栏设置中修改，具体上下文与操作范围见[助手范围](<references/configuration.md#assistant-scope>)。
+中州鹅的布局根对象直接包含 `default`、`rime` 等布局条目。手机兼容排列中的 Foxy 风格 `sections`。转换整份 Foxy 文件时先提取目标排列，再展开键库引用、条件和动作，按[混排规则](<references/format.md#grid>)输出。中州鹅的 `ButtonsLayout` 使用另一种宏格式，详见[关联文件](<references/special-layouts.md#buttons>)。
+
+外部 AI 生成完整文件。应用内布局助手随包加载本文件、结构、按键及动作参考，按 `assistants/layout/system.md` 提交当前条目的受限操作。每个显式网格在助手中计一行，每行最多 64 键。已有对象行可调整键的正数或 `"auto"` 权重。新建网格、调整跨度或行总权重、编辑 `cc_grid_4` 的两份主键盘请用原生编辑器。候选筛选和普通辅助栏可独立编辑，T9 符号、配色与 `t9.keys` 在原生辅助栏设置中修改。详见[助手范围](<references/configuration.md#assistant-scope>)。
+
+在顶部预览或「键盘结构」中长按网格键拖到目标行，所占各行的邻键默认横向让位，保留跨度，行尾不会自动换行。大键之间的手势小键也能独立拖动、参与让位和作为插入目标。横向越界后仍可单击同一网格的任意键修改键面和动作，包括越界键。长按可继续拖动，也可以撤销。红框消失后才能保存。拖动的键超出底边时松手取消。只想交换两枚键时，勾选右上角 `⋮` 中的「网格拖动时交换按键」。详见[网格重排](<references/configuration.md#structure-editor>)。

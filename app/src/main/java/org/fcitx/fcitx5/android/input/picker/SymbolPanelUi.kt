@@ -47,6 +47,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePrefs.KeyRippleMode
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
+import org.fcitx.fcitx5.android.input.BackspaceBoundaryGuard
 import org.fcitx.fcitx5.android.input.config.ButtonIconFile
 import org.fcitx.fcitx5.android.input.font.FontProviders
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView.GestureType
@@ -85,6 +86,7 @@ class SymbolPanelUi(
     private val policy: PickerPolicy,
     private val keyActionListener: KeyActionListener,
     private val popupActionListener: PopupActionListener,
+    private val backspaceBoundaryGuard: BackspaceBoundaryGuard? = null,
     private val onSearchRequested: (SymbolPanelUi) -> Unit = {}
 ) : Ui {
 
@@ -687,7 +689,16 @@ class SymbolPanelUi(
         isFocusable = true
         // 功能键不参与滑动切页和长按弹窗。
         swipeEnabled = false
-        onGestureListener = null
+        if (action is SymAction && action.sym.sym == FcitxKeyMapping.FcitxKey_BackSpace) {
+            onGestureListener = OnGestureListener { _, event ->
+                when (event.type) {
+                    GestureType.Down -> backspaceBoundaryGuard?.onBackspacePressStarted()
+                    GestureType.Up -> backspaceBoundaryGuard?.onUserKeyAction()
+                    GestureType.Move -> Unit
+                }
+                false
+            }
+        }
         val fire = { keyActionListener.onKeyAction(action, KeyActionListener.Source.Keyboard) }
         setOnClickListener { if (!selected) fire() }
         if (repeat) {

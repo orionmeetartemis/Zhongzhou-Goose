@@ -145,7 +145,8 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
                             try {
                                 try {
                                     if (source.url != WanxiangSelection.EVO_ARCHIVE_URL || !evoArchiveDownloaded) {
-                                        ResumableAssetDownload.run(client, runtime.resolvedUrl(client, source),
+                                        val url = WanxiangGithub.applyProxy(runtime.resolvedUrl(client, source), selection.githubProxyPrefix)
+                                        ResumableAssetDownload.run(client, url,
                                             ReleaseAsset(source.name, source.url, 0, null), files) { progress ->
                                             pendingProgress = setProgressAsync(workDataOf(PHASE to "download", TITLE to title, NAME to asset.name,
                                                 BYTES to progress.bytes, TOTAL to progress.total, SPEED to progress.speed, TARGET to inputData.getString(TARGET)))

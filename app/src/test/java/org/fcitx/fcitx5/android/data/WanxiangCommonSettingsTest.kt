@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.data
 
+import org.fcitx.fcitx5.android.data.WanxiangCommonSettings.Key
 import org.fcitx.fcitx5.android.ui.main.wanxiang.WanxiangTarget
 import org.junit.Assert.*
 import org.junit.Rule
@@ -108,6 +109,105 @@ class WanxiangCommonSettingsTest {
                 add(old.copy(source = updates[old.file] ?: old.source,
                     custom = WanxiangAdvancedFiles.patchFile(old.file)?.let(updates::get) ?: old.custom, effective = null))
             }
+        }
+    }
+
+    @Test fun lookupModesIndependentlyRetireOnlyLegacyControls() {
+        val s = session()
+        val file = "wanxiang.schema.yaml"
+        val original = s.documents.getValue(file).snapshot
+        s.add(original.copy(effective = original.source + "abbrev: {mode: lookup}\nsuper_tips: {tips_key: Tab}\n"))
+        val common = WanxiangCommonSettings(s)
+        assertFalse(common.supports(Key.ABBREV_DICTIONARY))
+        assertFalse(common.supports(Key.ABBREV_SCHEMAS))
+        assertTrue(common.supports(Key.TIPS_KEY))
+        assertTrue(common.supports(Key.TIPS_DATABASE))
+        s.change(file, "super_tips/mode", y.string("lookup"))
+        assertFalse(common.supports(Key.TIPS_KEY))
+        assertFalse(common.supports(Key.TIPS_DATABASE))
+        assertThrows(IllegalArgumentException::class.java) { common.set(Key.TIPS_KEY, y.string("Tab")) }
+        assertThrows(IllegalArgumentException::class.java) { common.set(Key.ABBREV_SCHEMAS, y.sequence(emptyList())) }
+        assertTrue(common.supports(Key.PHRASE_DICTIONARY))
+        assertTrue(common.supports(Key.PHRASE_SCHEMAS))
+        common.set(Key.TIPS_DISABLED, y.parse("[example]"))
+        assertEquals("example", (s.value(file, "super_tips/disabled_types/@0") as ScalarNode).value)
+    }
+
+    @Test fun tipCategoriesFollowTheSchemasThatProvideTips() {
+        val s = dictionarySession("custom_phrase/dictionary", other = "legacy")
+        val common = WanxiangCommonSettings(s)
+        val main = "wanxiang.schema.yaml"
+        val other = "wanxiang_pro.schema.yaml"
+        assertFalse(common.supports(Key.TIPS_DISABLED))
+        assertThrows(IllegalArgumentException::class.java) { common.set(Key.TIPS_DISABLED, y.parse("[]")) }
+        s.change(other, "super_tips", y.parse("{mode: lookup, disabled_types: [化学式]}"))
+        assertEquals(listOf(other), common.applicableFiles(Key.TIPS_DISABLED))
+        assertEquals("化学式", ((common.get(Key.TIPS_DISABLED) as SequenceNode).value.single() as ScalarNode).value)
+        common.set(Key.TIPS_DISABLED, y.parse("[表情]"))
+        assertNull(s.value(main, "super_tips"))
+        assertEquals("表情", s.text(other, "super_tips/disabled_types/@0"))
+        s.change(main, "super_tips", y.parse("{tips_key: Tab}"))
+        assertEquals("表情", ((common.get(Key.TIPS_DISABLED) as SequenceNode).value.single() as ScalarNode).value)
+        common.set(Key.TIPS_DISABLED, y.parse("[成语]"))
+        assertEquals("成语", s.text(main, "super_tips/disabled_types/@0"))
+        assertEquals("成语", s.text(other, "super_tips/disabled_types/@0"))
+    }
+
+    @Test fun evoBuildReferencesCannotBeRenamedOrAppliedToAnUnrelatedSchema() {
+        for ((dictionary, associations, path) in dictionaries) for (direct in listOf(false, true)) {
+            val s = dictionarySession(path, direct, other = "legacy")
+            val main = "wanxiang.schema.yaml"
+            val resource = if (dictionary == Key.ABBREV_DICTIONARY) "\$wanxiang_abbrev" else "\$custom_phrase"
+            val original = s.documents.getValue(main).snapshot
+            val source = y.document(original.source)
+            y.set(source, path, y.string(resource))
+            y.set(source, "translator/dictionary", y.string("\$wanxiang"))
+            y.set(source, "build/$resource/type", y.string("dictionary"))
+            s.add(original.copy(source = y.dump(source)))
+            val common = WanxiangCommonSettings(s)
+            for (key in listOf(Key.MAIN_DICTIONARY, dictionary)) {
+                assertTrue(common.readOnly(key))
+                assertTrue(common.help(key).contains("build"))
+                assertThrows(IllegalArgumentException::class.java) { common.set(key, y.string("renamed")) }
+            }
+            assertFalse(s.dirty)
+            assertEquals(listOf(main), common.applicableFiles(associations))
+            assertThrows(IllegalArgumentException::class.java) { common.set(associations, y.parse("[wanxiang_pro]")) }
+            common.set(associations, y.sequence(emptyList()))
+            val restored = reopen(s)
+            val reopened = WanxiangCommonSettings(restored)
+            assertTrue((reopened.get(associations) as SequenceNode).value.isEmpty())
+            reopened.set(associations, y.parse("[wanxiang]"))
+            assertEquals(resource, restored.text(main, path))
+            assertEquals("legacy", restored.text("wanxiang_pro.schema.yaml", path))
+        }
+    }
+
+    @Test fun mixedInstallationsReadAndEditOnlyLegacyConsumers() {
+        val path = "abbrev_phrase/dictionary"
+        val primary = "wanxiang.schema.yaml"
+        val legacy = "wanxiang_pro.schema.yaml"
+        for (direct in listOf(false, true)) {
+            val s = dictionarySession(path, direct, other = "legacy")
+            s.change(primary, "abbrev/mode", y.string("lookup"))
+            s.change(primary, "super_tips", y.parse("{mode: lookup, tips_key: Tab}"))
+            s.change(legacy, "super_tips", y.parse("{db_name: old, tips_key: period}"))
+            val common = WanxiangCommonSettings(s)
+            assertEquals(listOf(legacy), common.applicableFiles(Key.ABBREV_SCHEMAS))
+            assertEquals(listOf(primary, legacy), common.applicableFiles(Key.PHRASE_SCHEMAS))
+            assertEquals("legacy", (common.get(Key.ABBREV_DICTIONARY) as ScalarNode).value)
+            assertEquals("period", (common.get(Key.TIPS_KEY) as ScalarNode).value)
+            assertEquals("old", (common.get(Key.TIPS_DATABASE) as ScalarNode).value)
+            assertThrows(IllegalArgumentException::class.java) { common.set(Key.ABBREV_SCHEMAS, y.parse("[wanxiang]")) }
+            common.set(Key.ABBREV_SCHEMAS, y.sequence(emptyList()))
+            common.set(Key.TIPS_KEY, y.string("comma"))
+            common.set(Key.TIPS_DATABASE, y.string("new"))
+            assertEquals("", s.text(legacy, path))
+            assertEquals("personal", s.text(primary, path))
+            assertEquals("comma", s.text(legacy, "super_tips/tips_key"))
+            assertEquals("new", s.text(legacy, "super_tips/db_name"))
+            assertEquals("Tab", s.text(primary, "super_tips/tips_key"))
+            assertNull(s.value(primary, "super_tips/db_name"))
         }
     }
 

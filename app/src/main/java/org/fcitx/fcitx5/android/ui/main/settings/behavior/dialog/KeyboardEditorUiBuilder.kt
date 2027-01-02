@@ -226,20 +226,35 @@ class KeyboardEditorUiBuilder(private val activity: android.content.Context) {
      * @param value Initial value
      * @return Pair(Container, EditText)
      */
-    fun createEditField(label: String, value: String): Pair<LinearLayout, EditText> {
+    fun createEditField(
+        label: String,
+        value: String,
+        foxyWeight: Boolean = false
+    ): Pair<LinearLayout, EditText> {
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, activity.dp(6), 0, activity.dp(6))
         }
         val isWidth = label == activity.getString(R.string.text_keyboard_layout_key_weight)
         val field = TextInputLayout(ContextThemeWrapper(activity, R.style.ThemeOverlay_Fcitx_KeyboardEditor)).apply {
-            hint = if (isWidth) activity.getString(R.string.layout_editor_width) else label
+            hint = if (isWidth && foxyWeight) activity.getString(R.string.layout_editor_foxy_weight)
+            else if (isWidth) activity.getString(R.string.layout_editor_width) else label
             if (isWidth) placeholderText = activity.getString(R.string.default_)
             layoutParams = LinearLayout.LayoutParams(-1, -2)
         }
         val editText = TextInputEditText(field.context).apply {
-            setText(if (isWidth) value.toFloatOrNull()?.let { (it * 100f).toString() }.orEmpty() else value)
-            if (isWidth) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(when {
+                !isWidth -> value
+                foxyWeight -> value
+                else -> value.toFloatOrNull()?.let { (it * 100f).toString() }.orEmpty()
+            })
+            if (isWidth) {
+                inputType = if (foxyWeight) {
+                    android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                } else {
+                    android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                }
+            }
             minHeight = activity.dp(56)
             textSize = DIALOG_CONTENT_TEXT_SIZE_SP
             isSingleLine = true

@@ -1,0 +1,39 @@
+{
+  "rime": {
+    "default": [
+      [
+        {"type":"AlphabetKey", "main":"q", "weight":0.25},
+        {"type":"AlphabetKey", "main":"w", "weight":0.25},
+        {"type":"AlphabetKey", "main":"e", "weight":0.25},
+        {"type":"AlphabetKey", "main":"r", "weight":0.25}
+      ],
+      {
+        "type": "grid",
+        "columns": 4,
+        "rows": 2,
+        "rowHeights": [1, 2],
+        "keys": [
+          {"type":"ReturnKey", "column":3, "row":0, "rowSpan":2},
+          {"type":"AlphabetKey", "main":"a", "column":0, "row":0},
+          {
+            "type": "MacroKey",
+            "label": "",
+            "tap": {"macro":[{"type":"tap", "keys":[{"fcitx":"a"}]}]},
+            "column": 1,
+            "row": 0
+          },
+          {"type":"AlphabetKey", "main":"s", "column":2, "row":0},
+          {"type":"BackspaceKey", "column":0, "row":1, "columnSpan":2}
+        ]
+      },
+      {
+        "totalWeight": 10,
+        "keys": [
+          {"type":"MacroKey", "label":"收起", "tap":{"macro":[{"type":"app", "id":"hide_keyboard"}]}},
+          {"type":"LanguageKey", "weight":2},
+          {"type":"SpaceKey", "weight":"auto"}
+        ]
+      }
+    ]
+  }
+}

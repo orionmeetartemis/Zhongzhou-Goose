@@ -1423,6 +1423,12 @@ class InputView(
     private val returnKeyDrawable = ReturnKeyDrawableComponent()
     private val preeditEmptyState = PreeditEmptyStateComponent()
     private val preedit = PreeditComponent().apply {
+        canShowDate = {
+            !isFloating && !isPhysicalCandidateBarMode && !isAdjustingMode &&
+                windowManager.currentWindowOrNull() is KeyboardWindow && service.canOfferIdleDate()
+        }
+        onDateSelected = service::commitIdleDate
+        onAuxiliarySelected = { target -> service.postCandidateSelection { selectAuxiliaryIfCurrent(target) } }
         onStatusHintPresented = { id, frameTime -> fcitx.launchOnReady { it.statusHintPresented(id, frameTime) } }
         // 浮动形态下卡片自带 10dp 圆角，编码区的反向弧要按两者较大值收口。
         cardTopRadiusProvider = { cardTopCornerRadiusPx }
@@ -2689,6 +2695,7 @@ class InputView(
             adjustingPendingHeightPercent = null
         }
         isAdjustingMode = !isAdjustingMode
+        preedit.refreshIdleDate()
         // In adjusting mode, force non-floating state for better UX
         val leftFloatingForAdjusting = isAdjustingMode && isFloating
         if (leftFloatingForAdjusting) {
@@ -3000,6 +3007,7 @@ class InputView(
     }
 
     private fun updateFloatingState() {
+        preedit.refreshIdleDate()
         if (isEffectiveFloating) updateFloatingArea()
         updateFloatingChromeLayout()
         val params = keyboardView.layoutParams as ConstraintLayout.LayoutParams
@@ -3684,7 +3692,11 @@ class InputView(
             (focusChangeResetKeyboard || !restarting || windowManager.currentWindowOrNull() is PickerWindow)) {
             windowManager.attachWindow(KeyboardWindow)
         }
+        preedit.refreshIdleDate()
     }
+
+    internal fun refreshIdleDate(allow: Boolean = true) = preedit.refreshIdleDate(allow)
+    internal val showingIdleDate get() = preedit.ui.showingDate && preedit.canShowDate()
 
     override fun onStartHandleFcitxEvent() {
         val frame = captureDisplayFrame()
@@ -3846,6 +3858,7 @@ class InputView(
      * layout the user is looking at (see [KeyboardWindow.onVoiceInputStarted]).
      */
     internal fun onVoiceInputStarted() {
+        preedit.refreshIdleDate(false)
         keyboardWindow.onVoiceInputStarted()
     }
 
@@ -3855,6 +3868,7 @@ class InputView(
      */
     internal fun onVoiceInputFinished() {
         keyboardWindow.onVoiceInputFinished()
+        preedit.refreshIdleDate()
     }
 
     internal fun onVoiceInputButtonAction() {

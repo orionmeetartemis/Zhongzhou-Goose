@@ -2,6 +2,8 @@
 
 确认实际运行的产品。官方小狼毫默认使用 `%APPDATA%\Rime`，可通过托盘打开用户文件夹。万象 Windows 前端默认使用 `%APPDATA%\wanxiang-ime`，运行 `WanxiangServer.exe` 和已注册的 `wanxiang.dll`。迁移时从迁移工具或托盘打开实际目录，核对共享目录、用户补丁和通用的 `weasel.yaml` 文件名。切换发行版后，旧服务仍运行或路径指向旧数据时，重启与配置编辑可能作用于不同进程。 [万象 Windows 迁移指南](https://github.com/amzxyz/wanxiang-ime/blob/wanxiang/docs/windows/migration.md)
 
+万象使用 EVO [面板快照](panel.md)。行内预编辑只影响应用中的编辑文本，提示和辅助项由前端另行绘制。移植到官方小狼毫时先探测接口，不能假设支持 EVO 面板。
+
 ## 调整候选窗
 
 在用户数据目录的 `weasel.custom.yaml` 写 `patch`，再用该前端重新部署。

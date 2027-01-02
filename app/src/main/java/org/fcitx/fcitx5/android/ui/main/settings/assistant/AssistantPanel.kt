@@ -129,6 +129,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
     private val key: TextInputEditText
     private val protocol = MaterialSpinner(ui)
     private val openCodeCompat = MaterialCheckBox(ui)
+    private val codexCompat = MaterialCheckBox(ui)
     private val input: TextInputEditText
     private val send: MaterialButton
     private val cancel: MaterialButton
@@ -182,9 +183,19 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             setTextColor(ui.settingsColor(MaterialR.attr.colorOnSurfaceVariant))
             textSize = 13f
         }, block())
+        codexCompat.text = ui.getString(R.string.assistant_codex_compat)
+        codexCompat.contentDescription = codexCompat.text
+        configuration.addView(codexCompat, block())
+        configuration.addView(text(ui.getString(R.string.assistant_codex_compat_description)).apply {
+            setTextColor(ui.settingsColor(MaterialR.attr.colorOnSurfaceVariant))
+            textSize = 13f
+        }, block())
+        // One connection speaks one compatibility dialect: checking one clears the other.
+        openCodeCompat.setOnCheckedChangeListener { _, checked -> if (checked) codexCompat.isChecked = false }
+        codexCompat.setOnCheckedChangeListener { _, checked -> if (checked) openCodeCompat.isChecked = false }
         protocol.setOnItemSelectedListener(object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = syncOpenCodeCompat()
-            override fun onNothingSelected(parent: AdapterView<*>?) = syncOpenCodeCompat()
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = syncCompatOptions()
+            override fun onNothingSelected(parent: AdapterView<*>?) = syncCompatOptions()
         })
         endpoint = field(configuration, R.string.assistant_endpoint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, 4096)
         model = field(configuration, R.string.assistant_model, InputType.TYPE_CLASS_TEXT, 256)
@@ -214,7 +225,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             }
         }
         val cancelEdit = EditorUi.button(ui, R.string.assistant_cancel) { closeConfiguration() }
-        configActions += listOf(save, removeKey, protocol, openCodeCompat, endpoint, model, key, provider, deleteProfile, cancelEdit, summary)
+        configActions += listOf(save, removeKey, protocol, openCodeCompat, codexCompat, endpoint, model, key, provider, deleteProfile, cancelEdit, summary)
         configuration.addView(WrappingActionRow(ui).apply { addView(save); addView(cancelEdit) }, block())
         configuration.addView(WrappingActionRow(ui).apply { addView(removeKey); addView(deleteProfile) }, full())
         body.addView(EditorUi.card(ui, configuration), block())
@@ -343,7 +354,8 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             key.setText("")
             protocol.setSelection(if (create) 0 else AssistantProtocol.protocols.indexOf(current.protocol).coerceAtLeast(0))
             openCodeCompat.isChecked = !create && current.openCodeCompat
-            syncOpenCodeCompat()
+            codexCompat.isChecked = !create && current.codexCompat
+            syncCompatOptions()
             configurationInitialized = true
         }
         updateConfigurationActions()
@@ -355,10 +367,12 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
         }
     }
 
-    /** Anthropic never uses the OpenCode request shape, so the shared option is unavailable there. */
-    private fun syncOpenCodeCompat() {
+    /** Anthropic never uses either compatibility request shape, so both options are unavailable there. */
+    private fun syncCompatOptions() {
         val selected = AssistantProtocol.protocols.getOrNull(protocol.selectedItemPosition) ?: "chat"
-        openCodeCompat.isEnabled = !busy && !closed && AssistantProtocol.supportsOpenCode(selected)
+        val available = !busy && !closed
+        openCodeCompat.isEnabled = available && AssistantProtocol.supportsOpenCode(selected)
+        codexCompat.isEnabled = available && AssistantProtocol.supportsCodex(selected)
     }
 
     private fun updateConfigurationActions() {
@@ -450,7 +464,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             if (!editingCurrentConnection()) return
             val selectedProtocol = AssistantProtocol.protocols[protocol.selectedItemPosition.coerceAtLeast(0)]
             val connection = AssistantConnection(endpoint.text.toString().trim(), model.text.toString().trim(),
-                selectedProtocol, openCodeCompat = openCodeCompat.isChecked)
+                selectedProtocol, openCodeCompat = openCodeCompat.isChecked, codexCompat = codexCompat.isChecked)
             AssistantProtocol.endpoint(connection)
             require(connection.model.isNotBlank())
             invalidateRequest()
@@ -526,7 +540,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
         send.isEnabled = !value && !closed
         configure.isEnabled = !value && !closed; clearHistory.isEnabled = !value && !closed
         configActions.forEach { it.isEnabled = !value && !closed }
-        syncOpenCodeCompat()
+        syncCompatOptions()
         cancel.isEnabled = value && !applying && !closed
         cancel.visibility = if (value && !applying) VISIBLE else GONE
         send.visibility = if (value && !applying) GONE else VISIBLE
@@ -1005,6 +1019,7 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             putString("model", model.text.toString())
             putString("protocol", AssistantProtocol.protocols[protocol.selectedItemPosition.coerceAtLeast(0)])
             putBoolean("openCodeCompat", openCodeCompat.isChecked)
+            putBoolean("codexCompat", codexCompat.isChecked)
         }
     }
 
@@ -1022,7 +1037,8 @@ internal class AssistantPanel(context: Context, private val scope: CoroutineScop
             model.setText(state.getString("model").orEmpty())
             protocol.setSelection(AssistantProtocol.protocols.indexOf(state.getString("protocol")).coerceAtLeast(0))
             openCodeCompat.isChecked = state.getBoolean("openCodeCompat", false)
-            syncOpenCodeCompat()
+            codexCompat.isChecked = state.getBoolean("codexCompat", false)
+            syncCompatOptions()
             configurationInitialized = true
         }
         configuration.visibility = if (configurationInitialized && state.getBoolean("configurationExpanded")) VISIBLE else GONE

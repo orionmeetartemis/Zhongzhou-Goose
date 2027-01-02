@@ -2,6 +2,10 @@
 package org.fcitx.fcitx5.android.data
 
 import org.fcitx.fcitx5.android.utils.FilePathGuard
+import org.yaml.snakeyaml.nodes.MappingNode
+import org.yaml.snakeyaml.nodes.Node
+import org.yaml.snakeyaml.nodes.ScalarNode
+import org.yaml.snakeyaml.nodes.SequenceNode
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -155,7 +159,45 @@ internal object WanxiangPayload {
                 accepted++
             }
             require(accepted > 0) { "No selected EVO resources in archive" }
+            if (!dictionary) validateEvoDependencies(zip, prefix, payload, checkActive)
         }
+    }
+
+    /** Only follow references in this archive. Old files in a combined update must not satisfy them. */
+    private fun validateEvoDependencies(zip: ZipFile, prefix: String, payload: File, checkActive: () -> Unit) {
+        val yaml = WanxiangYaml()
+        val required = mutableSetOf<String>()
+        fun collect(key: String, node: Node) {
+            when (node) {
+                is MappingNode -> node.value.forEach { collect(yaml.key(it.keyNode), it.valueNode) }
+                is SequenceNode -> node.value.forEach { collect(key, it) }
+                is ScalarNode -> when (key) {
+                    "__include", "__patch" -> when (node.value.substringBefore(":/", "")) {
+                        "wanxiang_symbols" -> required += "wanxiang_symbols.yaml"
+                        "wanxiang_emoji" -> required += "wanxiang_emoji.yaml"
+                    }
+                    "files" -> when (node.value) {
+                        "data/abbrev.txt", "data/emoji.txt", "data/tips.txt" -> required += node.value
+                    }
+                }
+            }
+        }
+        fun inspect(path: String) {
+            checkActive()
+            collect("", yaml.rimeDocument(WanxiangAdvancedFiles.read(child(payload, path))))
+        }
+        for (path in WanxiangAdvancedSession.mainSchemaFiles) {
+            if (zip.getEntry(prefix + path)?.isDirectory == false) inspect(path)
+        }
+        fun requireResource(path: String) {
+            val entry = zip.getEntry(prefix + path)
+            require(entry != null && !entry.isDirectory && entry.size > 0) { "Missing EVO resource: $path" }
+        }
+        if ("wanxiang_symbols.yaml" in required) {
+            requireResource("wanxiang_symbols.yaml")
+            inspect("wanxiang_symbols.yaml")
+        }
+        required.forEach(::requireResource)
     }
 
     fun validateEvoModel(download: File) {

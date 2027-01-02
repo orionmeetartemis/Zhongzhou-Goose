@@ -27,7 +27,15 @@ private const val HIGH_HEAT_INTENSITY = 0.6
 
 /** Distribution bars and keyboard heat use the same counts, with geometry supplied by the actual keyboard. */
 class StatsChartView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
-    data class HeatKey(val keyId: String, val label: String, val x: Float, val width: Float, val height: Float = 48f)
+    data class HeatKey(
+        val keyId: String,
+        val label: String,
+        val x: Float,
+        val width: Float,
+        val height: Float = 48f,
+        /** Vertical offset inside the captured logical row, in the same units as [height]. */
+        val y: Float = 0f,
+    )
     internal data class HeatCell(val keyId: String, val label: String, val count: Long, val bounds: RectF)
     internal data class HeatText(val text: String, val textSize: Float, val x: Float, val baseline: Float,
         val bold: Boolean, val inkBounds: RectF)
@@ -121,7 +129,8 @@ class StatsChartView @JvmOverloads constructor(context: Context, attrs: Attribut
         heatRows = if (rows.size > 32 || rows.sumOf { it.size } > 128) emptyList() else rows.map { row ->
             row.filter { it.keyId.isNotBlank() && it.label.length <= 128 &&
                 it.x.isFinite() && it.x >= 0 && it.width.isFinite() && it.width > 0 &&
-                (it.x + it.width).isFinite() && it.height.isFinite() && it.height > 0 }
+                (it.x + it.width).isFinite() && it.height.isFinite() && it.height > 0 &&
+                it.y.isFinite() && it.y >= 0 && (it.y + it.height).isFinite() }
                 .sortedBy { it.x }
         }.filter(List<HeatKey>::isNotEmpty)
         changed()
@@ -157,7 +166,8 @@ class StatsChartView @JvmOverloads constructor(context: Context, attrs: Attribut
     }
 
     private fun lineHeight() = maxOf(dp(52), 36 * resources.displayMetrics.scaledDensity)
-    private fun rowHeight(row: List<HeatKey>) = dp((row.maxOf { it.height } * 0.7f).coerceIn(30f, 96f))
+    private fun rowExtent(row: List<HeatKey>) = row.maxOf { it.y + it.height }
+    private fun rowHeight(row: List<HeatKey>) = dp((rowExtent(row) * 0.7f).coerceIn(30f, 96f))
     private fun heatKeyInset() = dp(.5f)
     private fun heatTextInset() = dp(.5f)
     private fun chartInset() = if (keyboardMode && heatRows.isNotEmpty()) 0f else dp(2)
@@ -198,17 +208,20 @@ class StatsChartView @JvmOverloads constructor(context: Context, attrs: Attribut
         if (availableWidth <= 0) return
         var top = paddingTop + dp(8)
         if (keyboardMode && heatRows.isNotEmpty()) {
-            val extent = heatRows.flatten().maxOf { it.x + it.width }
+            val horizontalExtent = heatRows.flatten().maxOf { it.x + it.width }
             val result = ArrayList<HeatCell>()
             val requestedHeight = heatRows.sumOf { rowHeight(it).toDouble() }.toFloat() + dp(4) * (heatRows.size - 1)
             val availableHeight = (measuredHeight - paddingTop - paddingBottom - dp(16)).coerceAtLeast(0f)
             val scale = minOf(1f, availableHeight / requestedHeight)
             heatRows.forEach { row ->
+                val verticalExtent = rowExtent(row)
                 val cellHeight = rowHeight(row) * scale
                 row.forEach { key ->
-                    val left = paddingLeft + availableWidth * key.x / extent
-                    val right = paddingLeft + availableWidth * (key.x + key.width) / extent
-                    val box = RectF(left + heatKeyInset(), top, right - heatKeyInset(), top + cellHeight)
+                    val left = paddingLeft + availableWidth * key.x / horizontalExtent
+                    val right = paddingLeft + availableWidth * (key.x + key.width) / horizontalExtent
+                    val keyTop = top + cellHeight * key.y / verticalExtent
+                    val keyBottom = keyTop + cellHeight * key.height / verticalExtent
+                    val box = RectF(left + heatKeyInset(), keyTop, right - heatKeyInset(), keyBottom)
                     if (box.width() > 0 && box.height() > 0) result += HeatCell(key.keyId, key.label, counts[key.keyId] ?: 0, box)
                 }
                 top += cellHeight + dp(4) * scale

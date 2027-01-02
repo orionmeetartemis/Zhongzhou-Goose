@@ -254,6 +254,7 @@ internal object JsClipboardSyncMediaPublish {
                         type = mimeType,
                         sensitive = sensitive,
                         notifyListeners = true,
+                        uriEntry = true,
                     )
                 } else {
                     FcitxClipboardManager.importRemoteEntry(
@@ -261,6 +262,7 @@ internal object JsClipboardSyncMediaPublish {
                         type = mimeType,
                         sensitive = sensitive,
                         notifyListeners = true,
+                        uriEntry = true,
                     )
                 }
                 entry?.text?.takeIf { it.isNotBlank() }

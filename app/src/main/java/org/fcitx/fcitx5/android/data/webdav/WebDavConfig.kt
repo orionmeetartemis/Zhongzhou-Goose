@@ -56,43 +56,25 @@ data class WebDavConfig(
     }
 
     /** Turns an absolute or path-only `href` from a PROPFIND response into a relative path. */
-    fun relativePathOf(href: String): String? {
+    fun relativePathOf(href: String, includeRoot: Boolean = false): String? {
         if (href.isBlank()) return null
         val rawPath = runCatching { URI(href).rawPath }.getOrNull()
             ?: href.substringBefore('?').substringBefore('#')
-        val root = rootPath
-        val normalizedPath = normalizePercentEncoding(rawPath)
-        val normalizedRoot = normalizePercentEncoding(root)
-        if (!normalizedPath.startsWith(normalizedRoot)) return null
-        val raw = normalizedPath.removePrefix(normalizedRoot).trimEnd('/')
-        if (raw.isEmpty()) return null
-        val rawSegments = raw.split('/')
-        if (rawSegments.any(String::isEmpty)) return null
-        val decodedSegments = ArrayList<String>(rawSegments.size)
-        for (segment in rawSegments) {
-            // URLDecoder implements form decoding, where '+' means a space. In a URI path it is
-            // a literal plus, so escape it before decoding percent-encoded UTF-8 bytes.
-            val decoded = runCatching {
-                URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
-            }.getOrNull() ?: return null
-            // Encoded separators and dot segments must not become filesystem path traversal.
-            if (decoded.isEmpty() || decoded == "." || decoded == ".." ||
-                decoded.contains('/') || decoded.contains('\\') || decoded.contains('\u0000')
-            ) {
-                return null
-            }
-            decodedSegments.add(decoded)
-        }
-        return decodedSegments.joinToString("/")
+        // DAV servers may return e.g. @ or %40, but must not turn one segment into two.
+        val root = decodedAbsolutePath(rootPath) ?: return null
+        val path = decodedAbsolutePath(rawPath) ?: return null
+        if (path == root) return if (includeRoot) "" else null
+        val prefix = if (root.isEmpty()) "" else "$root/"
+        return path.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)
+    }
+
+    private fun decodedAbsolutePath(path: String): String? {
+        if (path == "/") return ""
+        if (!path.startsWith('/')) return null
+        return decodePath(path.removePrefix("/").removeSuffix("/"))
     }
 
     companion object {
-        private val encodedOctet = Regex("%[0-9a-fA-F]{2}")
-
-        /** Hex digits in percent escapes are case-insensitive; URL path characters are not. */
-        private fun normalizePercentEncoding(path: String): String =
-            encodedOctet.replace(path) { it.value.uppercase(Locale.ROOT) }
-
         /** Percent-encodes every path segment, keeping `/` as separator. */
         fun encodePath(path: String): String = path.split('/')
             .filter { it.isNotEmpty() }

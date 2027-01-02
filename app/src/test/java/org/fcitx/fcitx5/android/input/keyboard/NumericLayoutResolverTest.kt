@@ -118,6 +118,18 @@ class NumericLayoutResolverTest {
     }
 
     @Test
+    fun numericGridSectionsAreSelectableAndABrokenLaterGridRejectsTheWholeEntry() {
+        val grid = """{"type":"grid","columns":2,"rows":2,"keys":[{"type":"NumPadKey","sym":65457,"column":0,"row":0,"rowSpan":2}]}"""
+        val layer = json("""{"rime":{"__layer__:数字":{"sections":[$grid]}}}""")
+        assertEquals("rime:__layer__:数字", NumericLayoutResolver.resolve(layer, "", listOf("rime")))
+        val bad = grid.replace("rowSpan\":2", "rowSpan\":3")
+        for (broken in listOf("""[[{"type":"SpaceKey"}],$bad]""", """[$grid,{"keys":[]}]""")) {
+            val root = json("""{"数字":$broken,"123":$rows}""")
+            assertEquals("123", NumericLayoutResolver.resolve(root, "数字", listOf("rime")))
+        }
+    }
+
+    @Test
     fun ambiguousBasesNeedAPreferredBase() {
         val twoBases = json(
             """

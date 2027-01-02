@@ -49,9 +49,9 @@ class ClipboardSearchPagingTest {
             ClipboardEntry(id = 1, text = "needle local", timestamp = 1),
             ClipboardEntry(id = 2, text = "needle pinned", pinned = true, timestamp = 2),
             ClipboardEntry(id = 3, text = "needle remote", source = ClipboardEntry.SOURCE_REMOTE, timestamp = 3),
-            ClipboardEntry(id = 4, text = "file:///needle-pinned.pdf", source = ClipboardEntry.SOURCE_REMOTE, pinned = true, timestamp = 4),
-            ClipboardEntry(id = 5, text = "content://media/needle.png", type = "image/png", timestamp = 5),
-            ClipboardEntry(id = 6, text = "file:///needle.pdf", source = ClipboardEntry.SOURCE_REMOTE, timestamp = 6),
+            ClipboardEntry(id = 4, text = "file:///needle-pinned.pdf", source = ClipboardEntry.SOURCE_REMOTE, pinned = true, timestamp = 4, uriEntry = true),
+            ClipboardEntry(id = 5, text = "content://media/needle.png", type = "image/png", timestamp = 5, uriEntry = true),
+            ClipboardEntry(id = 6, text = "file:///needle.pdf", source = ClipboardEntry.SOURCE_REMOTE, timestamp = 6, uriEntry = true),
             ClipboardEntry(id = 7, text = "needle deleted", deleted = true, timestamp = 7),
             ClipboardEntry(id = 8, text = "other local", timestamp = 8),
         )
@@ -78,7 +78,7 @@ class ClipboardSearchPagingTest {
         dao.insert(ClipboardEntry(id = 2, text = "remote favorite", source = ClipboardEntry.SOURCE_REMOTE, pinned = true))
         dao.insert(ClipboardEntry(id = 3, text = "visible", source = ClipboardEntry.SOURCE_REMOTE))
         val skipPinned = ClipboardManager.shouldSkipPinnedOnDelete(category, hideFavoritesInAll = true)
-        assertEquals(listOf("visible"), ClipboardManager.remoteSuppressionContents(category, skipPinned))
+        assertEquals(listOf(ClipboardContentKey("visible")), ClipboardManager.remoteSuppressionContents(category, skipPinned))
         assertArrayEquals(intArrayOf(3), ClipboardManager.deleteAll(category, skipPinned))
         assertTrue(page(category, hideFavoritesInAll = true).isEmpty())
         assertFalse(ClipboardManager.shouldSkipPinnedOnDelete(category, hideFavoritesInAll = false))
@@ -86,6 +86,94 @@ class ClipboardSearchPagingTest {
         assertTrue(ClipboardManager.remoteSuppressionContents(category, skipRemaining).isEmpty())
         assertTrue(ClipboardManager.deleteAll(category, skipRemaining).isEmpty())
         assertEquals(setOf(1, 2), page(ClipboardCategory.Favorites).map { it.id }.toSet())
+    }
+
+    @Test fun uriLookingPlainTextStaysInTextCategories() = runBlocking {
+        dao.insert(ClipboardEntry(
+            id = 1,
+            text = "content://media/external/images/media/42",
+            type = "text/plain",
+            timestamp = 1
+        ))
+        dao.insert(ClipboardEntry(
+            id = 2,
+            text = "file://test",
+            source = ClipboardEntry.SOURCE_REMOTE,
+            type = "text/plain",
+            timestamp = 2
+        ))
+        dao.insert(ClipboardEntry(
+            id = 3,
+            text = "content://media/external/images/media/42",
+            type = "image/png",
+            timestamp = 3,
+            uriEntry = true
+        ))
+
+        assertEquals(listOf(1), page(ClipboardCategory.Local).map { it.id })
+        assertEquals(listOf(2), page(ClipboardCategory.Remote).map { it.id })
+        assertEquals(listOf(3), page(ClipboardCategory.Media).map { it.id })
+        assertEquals(listOf(3), page(ClipboardCategory.Media, "content").map { it.id })
+        assertEquals(listOf(1), page(ClipboardCategory.Local, "content").map { it.id })
+    }
+
+    @Test fun identicalTextAndMediaKeepSeparateHistoryAndDeletionTargets() = runBlocking {
+        val uri = "content://${appContext.packageName}.fileprovider/clipboard_shared/receipt.pdf"
+        val media = ClipboardManager.importRemoteEntry(uri, type = "application/pdf", uriEntry = true)!!
+        ClipboardManager.pin(media.id)
+        val text = ClipboardManager.importRemoteEntry(uri)!!
+        assertNotEquals(media.id, text.id)
+        assertFalse(text.pinned)
+        assertEquals(media.id, ClipboardManager.importRemoteEntry(uri, type = "application/pdf", uriEntry = true)!!.id)
+        assertEquals(text.id, ClipboardManager.importRemoteEntry(uri)!!.id)
+        assertEquals(listOf(media.id), page(ClipboardCategory.Media, "receipt").map { it.id })
+        assertEquals(listOf(media.id), page(ClipboardCategory.Favorites).map { it.id })
+        assertEquals(uri, ClipboardManager.mediaDeletionTarget(media.id)?.rawUri)
+        assertNull(ClipboardManager.mediaDeletionTarget(text.id))
+        assertEquals(ClipboardContentKey(uri), ClipboardManager.remoteSuppressionContent(text.id))
+        assertEquals(ClipboardContentKey(uri, true), ClipboardManager.remoteSuppressionContent(media.id))
+        assertEquals(
+            setOf(ClipboardContentKey(uri), ClipboardContentKey(uri, true)),
+            ClipboardManager.remoteSuppressionContents(ClipboardCategory.Remote, skipPinned = false).toSet()
+        )
+        assertArrayEquals(intArrayOf(media.id), ClipboardManager.deleteAll(ClipboardCategory.Media, skipPinned = false))
+        assertEquals(listOf(text.id), page(ClipboardCategory.Remote).map { it.id })
+        ClipboardManager.undoDelete(media.id)
+        assertTrue(ClipboardManager.get(media.id)!!.isUriEntry())
+        assertFalse(ClipboardManager.get(text.id)!!.isUriEntry())
+    }
+
+    @Test fun editingMediaAsTextClearsItsUriMetadataAndSuggestion() = runBlocking {
+        val media = ClipboardEntry(
+            id = 1,
+            text = "content://snapshot/photo.png",
+            originalText = "content://source/photo.png",
+            originalRootUri = "content://source/",
+            source = ClipboardEntry.SOURCE_REMOTE,
+            type = "image/png",
+            uriEntry = true
+        )
+        dao.insert(media)
+        val previous = ClipboardManager.lastEntry
+        ClipboardManager.lastEntry = media
+        try {
+            ClipboardManager.saveEditedText(media.id, media.text, copy = false).await()
+            assertEquals(media, ClipboardManager.get(media.id))
+            val edited = "content://media/external/images/media/42"
+            ClipboardManager.saveEditedText(media.id, edited, copy = false).await()
+            val saved = ClipboardManager.get(media.id)!!
+            assertEquals(edited, saved.text)
+            assertEquals("text/plain", saved.type)
+            assertFalse(saved.isUriEntry())
+            assertEquals("", saved.originalText)
+            assertEquals("", saved.originalRootUri)
+            assertEquals(saved, ClipboardManager.lastEntry)
+            assertNull(ClipboardManager.mediaDeletionTarget(media.id))
+            assertEquals(ClipboardContentKey(edited), ClipboardManager.remoteSuppressionContent(media.id))
+            assertTrue(page(ClipboardCategory.Media).isEmpty())
+        } finally {
+            ClipboardManager.lastEntry = previous
+        }
     }
 
     @Test fun literalWildcardsBackslashesAndOriginalTextRemainSearchable() = runBlocking {

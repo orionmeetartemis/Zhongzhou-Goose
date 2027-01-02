@@ -669,6 +669,139 @@ void testRejectedSchemaPreservesAsciiMode() {
     engine.stop();
 }
 
+void testAuxiliaryPanel() {
+    f = {};
+    auto a = api();
+    rimeApiClearExtensions(&a);
+    static int configured, released, selected, resets;
+    static bool reject, failRead, failConfigure, failAction;
+    static RimePanelSnapshot panel;
+    failRead = failConfigure = failAction = false;
+    configured = released = selected = resets = 0;
+    reject = false;
+    panel = {};
+    RIME_STRUCT_INIT(RimePanelSnapshot, panel);
+    panel.session_id = 7;
+    panel.revision = 81;
+    const RimePanelTip tip{"date", "日期错误", "error", 0};
+    panel.tips = &tip;
+    panel.num_tips = 1;
+    RimePanelItem items[2]{};
+    items[1].index = 1;
+    items[1].action = RIME_PANEL_SELECT_AUX;
+    items[1].capabilities = RIME_PANEL_SELECTABLE;
+    items[1].type = "emoji";
+    items[1].text = "😀";
+    panel.aux = items;
+    panel.num_aux = 2;
+    rimeApiSetHandler(&a, kEvoGetCodeChoices,
+        [](RimeSessionId, RimeCodeChoice**, size_t*) -> Bool { return False; });
+    rimeApiSetHandler(&a, kEvoFreeCodeChoices, [](RimeCodeChoice*, size_t) {});
+    rimeApiSetHandler(&a, kEvoEditCandidate,
+        [](RimeSessionId, size_t, Bool, const char*) -> Bool { return False; });
+    rimeApiSetHandler(&a, kEvoConfigurePanel, [](RimeSessionId id, int flags) -> Bool {
+        CHECK(id == 7 && flags == RIME_PANEL_ENABLED);
+        ++configured;
+        if (failConfigure) throw std::runtime_error("Panel setup failed");
+        return True;
+    });
+    rimeApiSetHandler(&a, kEvoGetPanelSnapshot, [](RimeSessionId) -> const RimePanelSnapshot* {
+        if (failRead) throw std::runtime_error("Panel unavailable");
+        return &panel;
+    });
+    rimeApiSetHandler(&a, kEvoFreePanelSnapshot, [](const RimePanelSnapshot*) { ++released; });
+    rimeApiSetHandler(&a, kEvoPanelAction,
+        [](RimeSessionId id, uint64_t revision, RimePanelAction action, size_t index) -> Bool {
+            CHECK(id == 7);
+            if (action == RIME_PANEL_RESET) {
+                ++resets;
+                if (failAction) throw std::runtime_error("Panel reset failed");
+                return True;
+            }
+            CHECK(revision == 81 && action == RIME_PANEL_SELECT_AUX && index == 1);
+            ++selected;
+            if (reject) return False;
+            f.commit = "引擎上屏";
+            if (failAction) throw std::runtime_error("Panel action failed");
+            return True;
+        });
+    // A partial pointer at the end of an older table must never enable the panel.
+    auto shorter = a;
+    --shorter.data_size;
+    Engine legacy(&shorter);
+    legacy.start("shared", "user");
+    CHECK(legacy.begin(1, "editor").auxiliaryCandidates.empty() && !configured);
+    legacy.stop();
+
+    Engine engine(&a);
+    engine.start("shared", "user");
+    auto state = engine.begin(1, "editor");
+    CHECK(state.panelRevision == 81 && released == 1 && configured == 1);
+    CHECK(state.panelTips == std::vector<std::string>({"error", "日期错误"}));
+    CHECK(state.auxiliaryCandidates == std::vector<std::string>({"", "", "", "emoji", "😀", ""}));
+    const auto first = state.revision;
+    state = engine.action(1, first, 19, 0, "");
+    CHECK(!state.handled && !selected);
+    CHECK(engine.action(1, first, 19, 1, "").gate == Stale && !selected);
+    state = engine.action(1, state.revision, 19, 2, "");
+    CHECK(!state.handled && !selected);
+    state = engine.action(1, state.revision, 19, 1, "");
+    CHECK(state.handled && state.commit == "引擎上屏" && selected == 1);
+    reject = true;
+    state = engine.action(1, state.revision, 19, 1, "");
+    CHECK(!state.handled && state.commit.empty() && selected == 2);
+    panel.session_id = 9;
+    state = engine.action(1, state.revision, 13, 0, "");
+    CHECK(state.auxiliaryCandidates.empty() && state.panelTips.empty());
+    panel.session_id = 7;
+    panel.data_size = 1;
+    state = engine.action(1, state.revision, 19, 1, "");
+    CHECK(!state.handled && selected == 2 && !state.panelRevision && released == 7);
+    RIME_STRUCT_INIT(RimePanelSnapshot, panel);
+    // Optional panel failures must neither swallow a commit nor retain a live target.
+    panel.num_aux = static_cast<size_t>(-1);
+    state = engine.action(1, state.revision, 13, 0, "");
+    CHECK(!state.panelRevision && state.auxiliaryCandidates.empty() && released == 8);
+    panel.num_aux = 2;
+    std::string huge(64 * 1024, 'x');
+    items[1].comment = huge.c_str();
+    state = engine.action(1, state.revision, 13, 0, "");
+    CHECK(!state.panelRevision && state.panelTips.empty() && state.auxiliaryCandidates.empty() && released == 9);
+    items[1].comment = nullptr;
+    state = engine.action(1, state.revision, 19, 1, "");
+    CHECK(selected == 2 && state.panelRevision == 81);
+    failRead = true;
+    f.commit = "常规上屏";
+    state = engine.action(1, state.revision, 13, 0, "");
+    CHECK(state.commit == "常规上屏" && !state.panelRevision && state.panelTips.empty() && released == 10);
+    failRead = false;
+    state = engine.action(1, state.revision, 19, 1, "");
+    CHECK(!state.handled && state.commit.empty() && selected == 2 && state.panelRevision == 81);
+    panel.num_aux = 0;
+    state = engine.action(1, state.revision, 3, 0, "other");
+    CHECK(configured == 2 && state.auxiliaryCandidates.empty() && state.panelTips.size() == 2);
+    engine.end(1);
+    CHECK(resets == 1);
+    state = engine.begin(2, "editor");
+    CHECK(configured == 3 && engine.action(1, first, 19, 1, "").gate == Stale && selected == 2);
+    failAction = true;
+    engine.end(2);
+    CHECK(resets == 2);
+    failConfigure = true;
+    state = engine.begin(3, "editor");
+    CHECK(state.gate == Ready && !state.panelRevision && state.panelTips.empty());
+    failConfigure = false;
+    reject = false;
+    panel.num_aux = 2;
+    state = engine.action(3, state.revision, 3, 0, "other");
+    CHECK(state.panelRevision == 81);
+    state = engine.action(3, state.revision, 19, 1, "");
+    CHECK(!state.handled && state.commit == "引擎上屏" && !state.panelRevision && selected == 3);
+    state = engine.action(3, state.revision, 19, 1, "");
+    CHECK(!state.handled && state.commit.empty() && selected == 3);
+    engine.stop();
+}
+
 void testInputContract() {
     f = {}; auto a = api(); Engine engine(&a); engine.start("shared", "user");
     auto initial = engine.begin(1, "editor.one"); CHECK(initial.gate == Ready);
@@ -1258,6 +1391,9 @@ void testPresentationReuse() {
     changed = current; ++changed.cursor; reject(changed);
     changed = current; ++changed.selStart; reject(changed);
     changed = current; ++changed.selEnd; reject(changed);
+    changed = current; ++changed.panelRevision; reject(changed);
+    changed = current; changed.panelTips = {"error", "x"}; reject(changed);
+    changed = current; changed.auxiliaryCandidates = {"emoji", "😀", ""}; reject(changed);
     changed = current; ++changed.highlighted; reject(changed);
     changed = current; changed.preedit += "x"; reject(changed);
     changed = current; changed.schema += "x"; reject(changed);
@@ -2275,6 +2411,7 @@ int main(int argc, char** argv) {
         testSupplementaryConfigsSkipSuccessfulDeployment();
         testRejectedSchemaPreservesAsciiMode();
         testPositionedCodeChoices();
+        testAuxiliaryPanel();
         testInputContract(); testLegacyTabsWithZhongzhouLogHandler(); testEngineLogLevel(); testMaintenanceAndAbi(); testFrontendExtensions(); testCandidateSequenceKeys(); testCandidateSequence(); testCandidateDeleteKeys(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testSyncDirectoryIsReadFromRime(); testChangeSyncIdRollsBackWhenInstallationUpdateDoesNotApply(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSavedOptionsFlushUserYamlAtomically(); testSavedOptionsFlushFailsClosedForUnaddressableKeys(); testSavedOptionsFlushRetriesAfterWriteFailure(); testDirtyPrimeStillFlushesPendingSaveOption(); testDirtyPrimeFlushFailureKeepsBaselineUnknown(); testInternalSwitcherSaveOptionFlushesUserYaml(); testSessionReuseAndEditorIsolation(); testCrossApplicationSessionReuse(); testLearningPolicyChangesReplaceNativeSession(); testDeploymentPreservesGeneratedConfig(); testUsableDeploymentWarning(); testEvoPrismResolution(); testInputTypeSelection(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

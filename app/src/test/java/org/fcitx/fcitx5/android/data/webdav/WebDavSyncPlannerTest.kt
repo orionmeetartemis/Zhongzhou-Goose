@@ -86,6 +86,34 @@ class WebDavSyncPlannerTest {
     }
 
     @Test
+    fun sizeDetectsRemoteChangesWhenTheTagAndTimestampAreReused() {
+        val local = mapOf("a" to LocalSnapshot(10, 20, "digest"))
+        val record = SyncRecord(10, 20, "tag", 30, "digest", remoteSize = 10)
+        fun plan(size: Long, baseline: SyncRecord = record) = WebDavSyncPlanner.plan(
+            local, mapOf("a" to RemoteSnapshot(size, 30, "tag")), mapOf("a" to baseline)
+        )
+        assertTrue(plan(-1).isEmpty())
+        assertTrue(plan(10).isEmpty())
+        assertEquals(SyncAction.DOWNLOAD, plan(11).single().action)
+        assertEquals(SyncAction.DOWNLOAD, plan(0, record.copy(remoteSize = null)).single().action)
+    }
+
+    @Test
+    fun weakOrMissingVersionsAndUndatedConflictsRequireContentComparison() {
+        fun actions(tag: String?, time: Long, local: String, recorded: String? = tag) = WebDavSyncPlanner.plan(
+            mapOf("a" to LocalSnapshot(10, 20, local)), mapOf("a" to RemoteSnapshot(10, time, tag)),
+            mapOf("a" to SyncRecord(10, 20, recorded, time, "old"))
+        ).map { it.action }
+        for (weak in listOf(null, "W/\"v1\"", "v1", "\"v1\", \"v2\"")) {
+            assertEquals(listOf(SyncAction.VERIFY), actions(weak, 0, "old"))
+            assertEquals(listOf(SyncAction.VERIFY), actions(weak, 10, "changed"))
+        }
+        assertEquals(listOf(SyncAction.VERIFY), actions("\"v2\"", 0, "changed", "\"v1\""))
+        assertEquals(listOf(SyncAction.UPLOAD), actions("\"v1\"", 0, "changed"))
+        assertTrue(actions("\"v1\"", 0, "old").isEmpty())
+    }
+
+    @Test
     fun planIsSortedByPath() {
         val local = mapOf("b.txt" to LocalSnapshot(1, 1), "a.txt" to LocalSnapshot(1, 1))
         val plan = WebDavSyncPlanner.plan(local, emptyMap(), noRecords)

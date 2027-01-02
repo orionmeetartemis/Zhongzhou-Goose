@@ -30,7 +30,7 @@ key_binder:
 
 - `ascii_segmentor` 标记直通段，`matcher` 利用 recognizer 的 patterns，`abc_segmentor` 建立普通音节输入段。
 - `auxiliary_suffix_segmentor` 取 `trigger` 之后的后置辅助编码，通常在 abc 之前。触发符、反查前缀、speller 接收范围和其他 processor 的职责要一致。
-- `affix_segmentor@名称` 给前后缀模式设置 tag 并可显示提示，翻译器与滤镜在同一 tag 工作。
+- `affix_segmentor@名称` 给前后缀模式设置 tag，只有末段的 `prompt` 进入[提示列表](panel.md)，翻译器与滤镜在同一 tag 工作。
 - `punct_segmentor` 将标点送给 `punct_translator`。`fallback_segmentor` 放到末尾处理仍待匹配的原码。
 - Lua segmentor 直接影响段边界及候选覆盖范围，详见 [EVO Lua](lua.md)。
 
@@ -52,7 +52,7 @@ key_binder:
 
 - `reverse_lookup_filter` 根据候选回查并格式化注释。核对所查字词、命名空间的 `tags`、`append_comment`、`overwrite_comment`、`comment_format`。
 - `single_char_filter` 是候选层的单字工具。单字是否进入查词和组句用 [原生字集准入](translation.md)。
-- `rewriter` 处理替换、派生、注释及按编码插入。它读取编译后的 Rewrite 资源，检查 `data`、`option`、`tags`、模式与类型限制后，再决定是否该放在去重前。
+- `rewriter` 处理替换、派生、注释和多值查表。用 `mode: lookup` 分别配置匹配来源及[输出区域](panel.md)。它读取编译后的 Rewrite 资源，检查 `data`、`option`、`tags`、模式与类型限制后，再决定是否该放在去重前。
 - `uniquifier` 折叠同文候选。一般在文字变体生成以后。遇到同文吞后缀时要对比候选输入范围和源，调整全局去重的位置前先定位产生顺序。
 - 注释、简码插入和自定义选项也可由 Lua filter 做。上屏和学习归属取决于 genuine candidate 的类型与来源。
 

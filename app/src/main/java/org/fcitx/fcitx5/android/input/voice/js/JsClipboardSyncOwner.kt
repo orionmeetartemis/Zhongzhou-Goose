@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Build
 import android.net.Uri
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.data.clipboard.ClipboardContentKey
 import org.fcitx.fcitx5.android.utils.Locales
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +57,7 @@ internal class JsClipboardSyncOwner(
     private val selection: SelectionSource = DefaultSelectionSource,
     private val providers: ProviderSource = DefaultProviderSource,
     private val readScript: (JsVoiceProviders.Spec) -> String = JsVoiceProviders::readScript,
-    private val rememberRemoteEcho: (String) -> Unit = {},
+    private val rememberRemoteEcho: (ClipboardContentKey) -> Unit = {},
 ) {
     private val nextTimerId = AtomicLong()
     private val clipboardManager by lazy {
@@ -80,7 +81,7 @@ internal class JsClipboardSyncOwner(
         override suspend fun write(value: JsClipboardSyncClipboardValue) {
             when (value) {
                 is JsClipboardSyncClipboardValue.Text -> {
-                    rememberRemoteEcho(value.text)
+                    rememberRemoteEcho(ClipboardContentKey(value.text))
                     withContext(Dispatchers.Main.immediate) {
                         clipboardManager.setPrimaryClip(jsAppClipboardTextClip(value.text))
                     }
@@ -98,7 +99,7 @@ internal class JsClipboardSyncOwner(
                         displayName = value.name,
                         sensitive = true,
                         local = value.local,
-                        rememberEcho = rememberRemoteEcho,
+                        rememberEcho = { rememberRemoteEcho(ClipboardContentKey(it, uriEntry = true)) },
                         clipboardManager = clipboardManager,
                     )
                 }

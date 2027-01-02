@@ -2,8 +2,10 @@
 
 ## 当前应用检查入口
 
-- 仓库根运行 `python3 tools/sync-layout-assistant-skill.py --check` 检查清单；只验证随包文件集合与哈希，不代表示例可执行。
-- `LayoutAssistantPatchTest` 检查字母槽、共键、筛选覆盖和标签；`LayoutAssistantWorkspaceTest` 检查提案审阅，并将示例经分享导入、助手行操作、导出和复读。记录本次实际 JUnit 结果，不沿用下方旧报告。
+- 在代码仓库根目录运行 `python3 tools/sync-layout-assistant-skill.py --check`，核对随包文件及其哈希。附加 `--source <技能目录>` 可同时校验工作区副本。运行 `:app:verifyAssistantAssets` 检查打包资源。
+- `LayoutAssistantWorkspaceTest` 逐个验证 6 个示例的分享导入、条目校验、导出及复读。00–04 从空格键重建排列。05 按逻辑行和键索引修改跨行回车，检查几何保留，验证助手读取示例以及从普通行新建网格的限制。
+- `LayoutJsonUtilsTest`、`LayoutTransferValidationTest` 覆盖 `sections` 归一化、对象行权重、非法尺寸及重叠。`BaseKeyboardGridRenderingTest` 核对跨格渲染与命中。`LayoutAssistantTextEditingPatchTest` 区分显式网格与旧文本编辑网格。
+- `KeyboardGridOperationsTest`、`KeyboardGridStructureTest`、`KeyboardEditorWorkspaceTest` 覆盖网格让位与两个拖动入口。可用[内置 cc_grid_4](<configuration.md#cc-grid-4>) 在草稿里复核同排大键和小键一起移动、跨行后越界点选、移回空槽及撤销。核对键位时同时检查坐标、跨度、`keys` 数组下标和手势动作。
 - 设备复核：ID 与名称同时存在、仅名称命中，普通／分体和合成态，显式与继承筛选，大小写切换、图标与键底、辅助键及 T9 功能键。只看预览不能证明输入行为。
 
 ## 历史上游基线（非本次运行）
@@ -32,19 +34,20 @@
    node D:/GitHub/fx2-rime/.dsh/skills/scripts/validate-examples.cjs
    ```
 
-2. 若要重做手机端定向验证，先加载 D:/GitHub/fx2-rime/tools-env.ps1，再按临时报告中的命令运行 D:/GitHub/fx2-rime/.dsh-tmp/zhongzhou-skill/native/run-native-tests.ps1 -Stage final；随后读取四份 JUnit XML，并运行仓库标准 tools/check-junit-results.py。这些命令验证 parser/runtime，不验证设备输入。
-3. 用实际原生编辑器导入/保存，确认目标 profile；另在布局管理器勾选启用。网页保存目标 profile 不会自动启用它。
+2. 在代码仓库使用 Gradle Wrapper 执行 `:app:testFxDebugUnitTest`，可用 `--tests '*LayoutAssistant*Test'` 等条件选择上列测试。执行 `python3 tools/check-junit-results.py` 核对实际报告。旧临时脚手架只覆盖历史示例。
+3. 用实际原生编辑器导入和保存，确认目标 profile。需要启用时，在「键盘布局管理」页头切换布局文件。网页保存目标 profile 不会自动启用它。
 4. 用设备输入检查：当前方案命中、普通/分体、滑动方向、长按、合成态、辅助栏、数字键和编辑网格。
 
 ## 示例检查器的边界
 
 [scripts/validate-examples.cjs](<../scripts/validate-examples.cjs>) 使用 f5a-see-me/tests/dom-app-harness.cjs 装载真实 app.js 函数。它：
 - 严格解析所有 examples JSON；
-- 将每个根对象交给 normalizeLayoutObject，检查归一化仍是对象；
+- 将 00–04 交给 normalizeLayoutObject，检查归一化结果和下列关键结构。05 的混排由 Android 解析器验证，网页对该格式的限制见[两端差异](<configuration.md#differences>)。
 - 对 02-layers-split.json 检查 __variant__:split 与层键被保留；
 - 对 03-key-features.json 检查 composeOverride、MacroKey.tap、NumPadKey.sym 等关键结构；
-- 对 04-editing-grid.json 检查所有网格键的 integer column/span，且没有越界/重叠；
-- 不执行 Android LayoutJsonUtils.createKeyDef；键构造、宏解析和 loader 选择由上述 Android JUnit 单独验证。两者都不执行设备宏，宏在宿主上的实际效果仍未实测。
+- 对 04-editing-grid.json 检查行数组网格中的整数坐标、跨度、越界和重叠。
+- 对 05-mixed-grid.json 检查三个区段的排列、显式坐标、跨度、内部行高、独立无字宏键、空槽和末行权重。
+- 网页和本地脚本检查不执行 Android 键构造或设备动作。键构造、宏解析与布局选择另由 Android 测试验证。
 
 网页 harness 是源码函数回归工具，不是浏览器。它不连接网页、手机、Rime 或外部网络。
 

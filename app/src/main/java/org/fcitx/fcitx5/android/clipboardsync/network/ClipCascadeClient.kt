@@ -12,13 +12,13 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.utf8Size
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -44,10 +44,10 @@ class ClipCascadeClient internal constructor(
 
     companion object {
         private const val TAG = "FcitxClipboardSync"
-        private const val LOGIN_PATH = "/login"
-        private const val VALIDATE_SESSION_PATH = "/api/validate-session"
-        private const val USER_INFO_PATH = "/api/user-info"
-        private const val SOCKET_PATH = "/clipsocket"
+        private const val LOGIN_PATH = "login"
+        private const val VALIDATE_SESSION_PATH = "api/validate-session"
+        private const val USER_INFO_PATH = "api/user-info"
+        private const val SOCKET_PATH = "clipsocket"
         private const val SUBSCRIPTION_ID = "android-clipboard-sync"
         private const val SUBSCRIPTION_DESTINATION = "/user/queue/cliptext"
         private const val SEND_DESTINATION = "/app/cliptext"
@@ -93,7 +93,7 @@ class ClipCascadeClient internal constructor(
         coerceInputValues = true
     }
 
-    private val baseUrl = normalizeServerUrl(serverUrl)
+    private val baseUrl = SyncServerAddress.normalize(serverUrl).toHttpUrl()
     private val cookieJar = MemoryCookieJar()
 
     private val transport = sharedTransport.newBuilder()
@@ -112,7 +112,7 @@ class ClipCascadeClient internal constructor(
 
     /** Separate guarded sockets: no HTTP connection can bypass the pre-assembly limit. */
     private val client = BoundedWebSocketTransport.client(transport,
-        secure = baseUrl.startsWith("https://"), maxMessage = budget.maxReceivedFrameBytes)
+        secure = baseUrl.isHttps, maxMessage = budget.maxReceivedFrameBytes)
 
     private val connected = AtomicBoolean(false)
     private val closeRequested = AtomicBoolean(false)
@@ -205,7 +205,7 @@ class ClipCascadeClient internal constructor(
 
     private suspend fun login() = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$baseUrl$LOGIN_PATH")
+            .url(endpoint(LOGIN_PATH))
             .post(
                 FormBody.Builder()
                     .add("username", username)
@@ -227,7 +227,7 @@ class ClipCascadeClient internal constructor(
 
     private suspend fun validateSession() = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$baseUrl$VALIDATE_SESSION_PATH")
+            .url(endpoint(VALIDATE_SESSION_PATH))
             .get()
             .build()
 
@@ -245,7 +245,7 @@ class ClipCascadeClient internal constructor(
 
     private suspend fun deriveEncryptionKey() = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$baseUrl$USER_INFO_PATH")
+            .url(endpoint(USER_INFO_PATH))
             .get()
             .build()
 
@@ -285,7 +285,7 @@ class ClipCascadeClient internal constructor(
 
     private fun openSocket(onMessage: (ClipCascadeClipboardData) -> Unit) {
         val request = Request.Builder()
-            .url(webSocketUrl())
+            .url(endpoint(SOCKET_PATH))
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -487,18 +487,8 @@ class ClipCascadeClient internal constructor(
         return plaintext
     }
 
-    private fun webSocketUrl(): String {
-        val httpUrl = baseUrl.toHttpUrlOrNull()
-            ?: throw IOException("Invalid ClipCascade server url: $baseUrl")
-        return httpUrl.newBuilder()
-            .encodedPath(SOCKET_PATH)
-            .build()
-            .toString()
-    }
-
-    private fun normalizeServerUrl(serverUrl: String): String {
-        return SyncServerAddress.normalize(serverUrl)
-    }
+    // Login and the WebSocket upgrade must share a reverse proxy's prefix and cookie path.
+    private fun endpoint(path: String): HttpUrl = baseUrl.newBuilder().addPathSegments(path).build()
 
     private fun encodeStompFrame(
         command: String,

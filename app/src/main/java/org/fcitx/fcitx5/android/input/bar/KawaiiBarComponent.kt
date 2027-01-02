@@ -60,6 +60,7 @@ import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.ExtendedWindowAttached
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.PreeditUpdated
 import org.fcitx.fcitx5.android.input.action.ButtonAction
+import org.fcitx.fcitx5.android.input.action.HideKeyboardAction
 import org.fcitx.fcitx5.android.input.action.JsAppButtonAction
 import org.fcitx.fcitx5.android.input.action.JsServiceModeButtonAction
 import org.fcitx.fcitx5.android.input.action.TextProcessingAction
@@ -411,10 +412,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         evalIdleUiState(fromUser = true)
     }
 
-    private fun hideKeyboardAndExitAdjustingMode() {
-        service.inputView?.exitAdjustingMode()
-        service.requestHideSelf(0)
-    }
+    private fun hideKeyboardAndExitAdjustingMode() = HideKeyboardAction.hide(service)
 
     private val hideKeyboardCallback = View.OnClickListener {
         hideKeyboardAndExitAdjustingMode()

@@ -583,7 +583,9 @@ bool Snapshot::canReusePresentation(const Snapshot& previous) const {
         highlighted == previous.highlighted &&
         preedit == previous.preedit && schema == previous.schema && schemaName == previous.schemaName &&
         preview == previous.preview && candidates == previous.candidates && comments == previous.comments &&
-        tabs == previous.tabs && labels == previous.labels;
+        tabs == previous.tabs && labels == previous.labels &&
+        panelRevision == previous.panelRevision && panelTips == previous.panelTips &&
+        auxiliaryCandidates == previous.auxiliaryCandidates;
 }
 bool Snapshot::canCachePresentation() const {
     if (gate != Ready) return false;
@@ -596,7 +598,7 @@ bool Snapshot::canCachePresentation() const {
     };
     for (const auto* text : {&commit, &preedit, &schema, &schemaName, &preview, &strokeSequence})
         if (!fits(*text)) return false;
-    for (const auto* values : {&candidates, &comments, &tabs, &labels}) {
+    for (const auto* values : {&candidates, &comments, &tabs, &labels, &panelTips, &auxiliaryCandidates}) {
         if (values->size() > maxStrings - strings) return false;
         strings += values->size();
         for (const auto& text : *values) if (!fits(text)) return false;
@@ -631,6 +633,7 @@ void Engine::owner() const {
 void Engine::notification(void* context, RimeSessionId, const char* type, const char* value) {
     // librime can call this from its maintenance thread. Do not touch JNI/session state.
     auto* engine = static_cast<Engine*>(context);
+    if (std::strcmp(type, "schema") == 0) engine->panelSchemaChanged_ = true;
     if (std::strcmp(type, "schema") == 0 || std::strcmp(type, "option") == 0 ||
         std::strcmp(type, "setting") == 0)
         ++engine->optionsRevision_;
@@ -771,6 +774,7 @@ void Engine::stop() {
     invalidateStatusCache();
     if (!started_) return;
     api_->join_maintenance_thread();
+    resetPanel();
     if (session_) api_->destroy_session(session_);
     session_ = 0; active_ = false; sessionProgram_.clear(); tabs_.clear();
     api_->set_notification_handler(nullptr, nullptr);
@@ -785,6 +789,94 @@ Gate Engine::gate(int64_t generation) const {
     if (!active_ || !session_ || !api_->find_session(session_)) return NoSession;
     return Ready;
 }
+void Engine::configurePanel() noexcept try {
+    panelSchemaChanged_ = false;
+    panelRevision_ = 0;
+    auxiliarySelectable_.clear();
+    // Opt in only when the complete touch API is present. Leave hardware shortcuts to Android.
+    const auto evo = evoApi(api_);
+    panelEnabled_ = evo.configure_panel && evo.get_panel_snapshot && evo.free_panel_snapshot &&
+        evo.panel_action && evoExtensions(api_) && evo.configure_panel(session_, RIME_PANEL_ENABLED);
+} catch (...) {
+    // A failing optional extension must not prevent binding the editor.
+    panelEnabled_ = false;
+}
+
+void Engine::resetPanel() noexcept {
+    const bool enabled = panelEnabled_;
+    const auto revision = panelRevision_;
+    panelEnabled_ = false;
+    panelRevision_ = 0;
+    auxiliarySelectable_.clear();
+    if (!enabled || !session_) return;
+    try {
+        evoApi(api_).panel_action(session_, revision, RIME_PANEL_RESET, 0);
+    } catch (...) {
+        // Continue clearing the composition and draining the previous editor's commit.
+    }
+}
+
+void Engine::readPanel(Snapshot& result) noexcept try {
+    panelRevision_ = 0;
+    auxiliarySelectable_.clear();
+    if (!panelEnabled_) return;
+    const auto evo = evoApi(api_);
+    const auto* panel = evo.get_panel_snapshot(session_);
+    if (!panel) return;
+    ScopeExit release([&] {
+        // A throwing external destructor must not terminate the owner while unwinding.
+        try { evo.free_panel_snapshot(panel); } catch (...) {}
+    });
+    // Use only the original snapshot prefix. Later SDKs append the emoji library.
+    constexpr auto required = offsetof(RimePanelSnapshot, aux) + sizeof(panel->aux);
+    if (panel->data_size < static_cast<int>(required - sizeof(panel->data_size)) ||
+        panel->session_id != session_) return;
+    // Each item creates a separate Android view. Bound the snapshot before allocation,
+    // including strings from external engines, and never renumber or truncate the menu.
+    constexpr size_t maxItems = 256;
+    if (panel->num_tips > maxItems || panel->num_aux > maxItems - panel->num_tips) return;
+    size_t remaining = 64 * 1024;
+    auto append = [&](std::vector<std::string>& fields, const char* text) {
+        if (!text) text = "";
+        const auto size = strnlen(text, remaining + 1);
+        if (size > remaining) throw std::length_error("Oversized EVO panel");
+        remaining -= size;
+        fields.emplace_back(text, size);
+    };
+    panelRevision_ = panel->revision;
+    if (panel->tips) {
+        for (size_t i = 0; i < panel->num_tips; ++i) {
+            const auto& tip = panel->tips[i];
+            if (!tip.text || !*tip.text) continue;
+            append(result.panelTips, tip.level);
+            append(result.panelTips, tip.text);
+        }
+    }
+    // Stroke filtering presents a different highlighted candidate from the engine's menu.
+    if (!strokeSequence_.empty() || !panelRevision_ || !panel->aux || !panel->num_aux) return;
+    result.panelRevision = static_cast<int64_t>(panelRevision_);
+    auxiliarySelectable_.resize(panel->num_aux);
+    for (size_t i = 0; i < panel->num_aux; ++i) {
+        const auto& item = panel->aux[i];
+        if (item.action != RIME_PANEL_SELECT_AUX || item.index != i ||
+            !(item.capabilities & RIME_PANEL_SELECTABLE) || !item.text || !*item.text) {
+            result.auxiliaryCandidates.resize(result.auxiliaryCandidates.size() + 3);
+            continue;
+        }
+        auxiliarySelectable_[i] = true;
+        append(result.auxiliaryCandidates, item.type);
+        append(result.auxiliaryCandidates, item.text);
+        append(result.auxiliaryCandidates, item.comment);
+    }
+} catch (...) {
+    // get_commit has already consumed this frame's text. Fail only the optional strip.
+    panelRevision_ = 0;
+    auxiliarySelectable_.clear();
+    result.panelRevision = 0;
+    result.panelTips.clear();
+    result.auxiliaryCandidates.clear();
+}
+
 void Engine::clearSession() {
     clearStroke();
     strokeSuppressedReleases_.clear();
@@ -795,6 +887,7 @@ void Engine::clearSession() {
     const bool alreadyPrivate = api_->get_option(session_, "private_mode");
     if (!alreadyPrivate) api_->set_option(session_, "private_mode", true);
     api_->set_option(session_, "_no_learning", true);
+    resetPanel();
     api_->clear_composition(session_);
     if (auto clear = legacyTabs(api_).clear) clear(session_);
     clearCodeChoices();
@@ -828,6 +921,7 @@ void Engine::bindSession(bool noLearning, bool reuse, bool resetAscii) {
     api_->set_option(session_, "_no_learning", noLearning);
     sessionNoLearning_ = noLearning;
     api_->set_property(session_, "client_app", sessionProgram_.c_str());
+    configurePanel();
     prepareCodeChoices();
     applyInputTypePreference();
     if (resetAscii && api_->get_option(session_, "ascii_mode")) {
@@ -932,7 +1026,7 @@ bool Engine::highlightLanded(size_t index, bool pageLocal) {
         index / pageSize == static_cast<size_t>(menu.page_no) && highlighted == index % pageSize;
 }
 Snapshot Engine::action(int64_t generation, int64_t revision, int action, int index, const std::string& value, bool statistics) {
-    Trace trace(action == 1 || action == 11 ? "rime.direct.select_candidate" : "rime.direct.action");
+    Trace trace(action == 1 || action == 11 || action == 19 ? "rime.direct.select_candidate" : "rime.direct.action");
     owner();
     timing_.fill(0);
     if (gate(generation) != Ready) return snapshot(generation);
@@ -948,6 +1042,23 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         return snapshot(generation);
     }
     const auto inputStatistics = captureInputStatistics(statistics);
+    if (action == 19) {
+        // Keep the original revision for the engine. A rejection refreshes the panel once.
+        bool selected = false;
+        if (panelEnabled_ && panelRevision_ && !panelSchemaChanged_ && strokeSequence_.empty() &&
+            index >= 0 && static_cast<size_t>(index) < auxiliarySelectable_.size() && auxiliarySelectable_[index]) {
+            CoreTrace core("rime.direct.action_core", timing_);
+            try {
+                selected = evoApi(api_).panel_action(session_, panelRevision_, RIME_PANEL_SELECT_AUX, index);
+            } catch (...) {
+                // Drain any commit already produced by the engine, without retrying the tap.
+                panelEnabled_ = false;
+            }
+            if (selected) clearStroke();
+            flushNotifiedSaveOptions();
+        }
+        return snapshot(generation, selected, inputStatistics);
+    }
     const bool editAction = action == 14 || action == 15;
     if (!strokeSequence_.empty() && !strokeRootMatches()) {
         clearStroke();
@@ -987,6 +1098,7 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
     case 3:
         handled = api_->select_schema(session_, value.c_str());
         if (handled) {
+            configurePanel();
             api_->set_option(session_, "ascii_mode", false);
             clearCodeChoices();
             prepareCodeChoices();
@@ -1190,6 +1302,7 @@ Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatist
         s.strokeEpoch = strokeEpoch_;
         return s; // Gated keys are always swallowed, including release.
     }
+    if (panelSchemaChanged_) configurePanel();
     // A schema switch can reset options inside process_key as well as select_schema.
     if (sessionNoLearning_) {
         if (!api_->get_option(session_, "private_mode")) api_->set_option(session_, "private_mode", true);
@@ -1288,6 +1401,7 @@ Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatist
         strokeAvailable_ = false;
     }
     presentStroke(s, menuPageSize, menuSelectKeys);
+    readPanel(s);
     return s;
 }
 bool Engine::deploy() {

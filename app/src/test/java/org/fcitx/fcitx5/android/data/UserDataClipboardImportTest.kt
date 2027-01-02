@@ -2,6 +2,7 @@ package org.fcitx.fcitx5.android.data
 
 import android.database.sqlite.SQLiteDatabase
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.data.clipboard.db.CLIPBOARD_DATABASE_VERSION
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.utils.appContext
 import org.junit.Assert.*
@@ -43,7 +44,7 @@ class UserDataClipboardImportTest {
                     assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
                 }
                 db.execSQL("INSERT INTO clipboard VALUES (2, 'newer committed record')")
-                if (futureVersion) db.version = 8
+                if (futureVersion) db.version = CLIPBOARD_DATABASE_VERSION + 1
                 archive(mapOf(
                     "databases/clbdb" to original.readBytes(),
                     "databases/clbdb-wal" to File(original.path + "-wal").readBytes()

@@ -13,6 +13,7 @@ import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.core.text.inSpans
 import kotlin.math.roundToInt
+import org.fcitx.fcitx5.android.input.candidates.CandidateAccent
 import org.fcitx.fcitx5.android.input.candidates.candidateSurface
 import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -62,20 +63,22 @@ class LabeledCandidateItemUi(
         root.invalidate()
     }
 
+    private val accent = CandidateAccent.current()
     private val surface = theme.candidateSurface(
-        highlightRadius, (theme as? Theme.Custom)?.floatingCandidatesUseNinePatch != false
+        highlightRadius, (theme as? Theme.Custom)?.floatingCandidatesUseNinePatch != false, accent
     )
+    private val activeForeground = accent.foreground(theme, surface?.hasHighlightImage == true)
 
     private val highlightDrawable = GradientDrawable().apply {
-        setColor(theme.genericActiveBackgroundColor)
+        setColor(accent.background(theme))
         cornerRadius = highlightRadius
     }
 
     fun update(candidate: CandidateWord, active: Boolean) {
         refreshConfiguredFontIfNeeded()
-        val labelFg = if (active) theme.genericActiveForegroundColor else theme.candidateLabelColor
-        val fg = if (active) theme.genericActiveForegroundColor else theme.candidateTextColor
-        val altFg = if (active) theme.genericActiveForegroundColor else theme.candidateCommentColor
+        val labelFg = if (active) activeForeground else theme.candidateLabelColor
+        val fg = if (active) activeForeground else theme.candidateTextColor
+        val altFg = if (active) activeForeground else theme.candidateCommentColor
         val commentTypeface = FontProviders.resolveCommentTypeface(root.typeface)
         val commentSizePx = FontProviders.commentFontSizePx(root.context)
         root.text = buildSpannedString {

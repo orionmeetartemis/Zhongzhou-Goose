@@ -146,4 +146,80 @@ class LlmAssistantServicesTest {
         assertNotNull(runCatching { invoke(configured = configured) { calls++; envelope(truncated) } }.exceptionOrNull())
         assertEquals(1, calls)
     }
+
+    @Test fun codexCompatSendsReferenceHeadersAndResponsesFieldsForChatAndResponses() = runBlocking {
+        val chatStream = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"world\"},\"finish_reason\":\"stop\"}]}\n\n"
+        var chatRequest: JsonObject? = null
+        val chatResult = invoke(configured = settings + ("custom20CodexCompat" to "true")) { chatRequest = it; envelope(chatStream) }
+        assertEquals("Hello world", responseText(chatResult))
+        val chat = requireNotNull(chatRequest)
+        assertTrue(chat.getValue("aiEventStream").jsonPrimitive.boolean)
+        val chatHeaders = chat.getValue("headers").jsonObject
+        assertEquals("codex_cli_rs/0.178.0", chatHeaders.text("User-Agent"))
+        assertEquals("codex_cli_rs", chatHeaders.text("originator"))
+        assertEquals("application/json, text/event-stream", chatHeaders.text("Accept"))
+        val session = chatHeaders.text("session-id")
+        assertTrue(session, Regex("^[0-9a-f-]{36}$").matches(session))
+        assertEquals(session, chatHeaders.text("thread-id"))
+        assertEquals(session, chatHeaders.text("x-client-request-id"))
+        assertNull(chatHeaders["x-opencode-client"])
+        val chatBody = requestBody(chat)
+        assertTrue(chatBody.getValue("stream").jsonPrimitive.boolean)
+        assertEquals(listOf("bash", "read"), chatBody.getValue("tools").jsonArray.map {
+            it.jsonObject.getValue("function").jsonObject.text("name")
+        })
+        val chatTool = chatBody.getValue("tools").jsonArray.first().jsonObject.getValue("function").jsonObject
+        assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.", chatTool.text("description"))
+        assertEquals("object", chatTool.getValue("parameters").jsonObject.text("type"))
+        assertTrue(chatTool.getValue("parameters").jsonObject.getValue("properties").jsonObject.isEmpty())
+        assertNull(chatBody["prompt_cache_key"])
+        assertNull(chatBody["tool_choice"])
+
+        val responsesStream = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello \"}\n\n" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"world\"}\n\n" +
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello world\"}]}]}}\n\n"
+        var responsesRequest: JsonObject? = null
+        val responsesResult = invoke(configured = settings + ("custom20Protocol" to "responses") + ("custom20CodexCompat" to "true")) {
+            responsesRequest = it; envelope(responsesStream)
+        }
+        assertEquals("Hello world", responseText(responsesResult))
+        val responses = requireNotNull(responsesRequest)
+        val responsesBody = requestBody(responses)
+        val responseTools = responsesBody.getValue("tools").jsonArray
+        assertEquals(listOf("bash", "read"), responseTools.map { it.jsonObject.text("name") })
+        assertEquals("object", responseTools.first().jsonObject.getValue("parameters").jsonObject.text("type"))
+        assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.", responseTools.first().jsonObject.text("description"))
+        assertEquals("auto", responsesBody.text("tool_choice"))
+        assertFalse(responsesBody.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+        assertEquals(listOf("reasoning.encrypted_content"), responsesBody.getValue("include").jsonArray.map { it.jsonPrimitive.content })
+        val responseHeaders = responses.getValue("headers").jsonObject
+        assertEquals(responseHeaders.text("session-id"), responsesBody.text("prompt_cache_key"))
+        assertEquals("codex_cli_rs/0.178.0", responseHeaders.text("User-Agent"))
+    }
+
+    @Test fun codexWinsOverOpenCodeAndAnthropicIgnoresBoth() = runBlocking {
+        var bothRequest: JsonObject? = null
+        val result = invoke(configured = settings + ("custom20CodexCompat" to "true") + ("custom20OpenCodeCompat" to "true")) {
+            bothRequest = it; envelope(chatReply("ok"))
+        }
+        assertEquals("ok", responseText(result))
+        val both = requireNotNull(bothRequest)
+        val bothHeaders = both.getValue("headers").jsonObject
+        assertEquals("codex_cli_rs/0.178.0", bothHeaders.text("User-Agent"))
+        assertNull(bothHeaders["x-opencode-client"])
+        assertEquals("Unavailable in this client. Never call this tool; use the other tools instead.",
+            requestBody(both).getValue("tools").jsonArray.first().jsonObject.getValue("function").jsonObject.text("description"))
+        var anthropicRequest: JsonObject? = null
+        val anthropic = invoke(configured = settings + ("custom20Protocol" to "anthropic") + ("custom20CodexCompat" to "true")) {
+            anthropicRequest = it; envelope("""{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}""")
+        }
+        assertEquals("ok", responseText(anthropic))
+        val anthropicCall = requireNotNull(anthropicRequest)
+        val anthropicBody = requestBody(anthropicCall)
+        assertFalse(anthropicBody.getValue("stream").jsonPrimitive.boolean)
+        assertNull(anthropicBody["tools"])
+        assertNull(anthropicCall.getValue("headers").jsonObject["session-id"])
+        assertNull(anthropicCall["aiEventStream"])
+    }
 }

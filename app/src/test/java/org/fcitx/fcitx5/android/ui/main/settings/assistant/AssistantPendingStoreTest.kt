@@ -99,6 +99,35 @@ class AssistantPendingStoreTest {
         }
     }
 
+    @Test fun codexCompatIsPersistedOnlyWhenEnabledAndRejectsConflictingOrNonBooleanFlags() = runBlocking {
+        val old = record("legacy")
+        val token = store().begin()
+        assertTrue(store().save(token, old))
+        val legacyConnection = Json.parseToJsonElement(file().readText()).jsonObject.getValue("pending").jsonObject.getValue("connection").jsonObject
+        assertEquals(setOf("endpoint", "model", "protocol", "revision"), legacyConnection.keys)
+        assertFalse(store().read()!!.record.connection.codexCompat)
+        val enabled = record("enabled").copy(connection = record().connection.copy(codexCompat = true))
+        assertTrue(store().save(token, enabled))
+        val storedConnection = Json.parseToJsonElement(file().readText()).jsonObject.getValue("pending").jsonObject.getValue("connection").jsonObject
+        assertTrue(storedConnection.getValue("codexCompat").jsonPrimitive.boolean)
+        assertFalse(storedConnection.containsKey("openCodeCompat"))
+        assertEquals(enabled, store().read()!!.record)
+        assertTrue(store().read()!!.record.connection.codexCompat)
+        // Non-boolean or conflicting connection fields stay rejected.
+        val envelope = Json.parseToJsonElement(file().readText()).jsonObject
+        for (bad in listOf(JsonPrimitive("true"), JsonPrimitive(1), JsonNull)) {
+            val connection = JsonObject(storedConnection + ("codexCompat" to bad))
+            val pending = envelope.getValue("pending").jsonObject
+            val tampered = JsonObject(envelope + ("pending" to JsonObject(pending + ("connection" to connection))))
+            file().writeText(tampered.toString())
+            assertTrue("Non-boolean codexCompat must be rejected", runCatching { store().read() }.isFailure)
+        }
+        val conflicting = JsonObject(storedConnection + ("openCodeCompat" to JsonPrimitive(true)))
+        val pending = envelope.getValue("pending").jsonObject
+        file().writeText(JsonObject(envelope + ("pending" to JsonObject(pending + ("connection" to conflicting)))).toString())
+        assertTrue("Conflicting compatibility flags must be rejected", runCatching { store().read() }.isFailure)
+    }
+
     @Test
     @Config(sdk = [30])
     fun minSdkCredentialProtectedPendingCanBeSavedRestoredAndConsumed() = runBlocking {

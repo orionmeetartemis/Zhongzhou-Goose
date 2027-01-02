@@ -31,6 +31,19 @@ KeyRef 二选一：`{"fcitx":"Left"}` 或 `{"android":21}`。Fcitx 名字使用�
 
 shortcut 的 Fcitx 修饰名：Ctrl_L/R、Alt_L/R、Shift_L/R、Meta_L/R、Super_L/R、Hyper_L/R、Mode_switch、ISO_Level3_Shift、ISO_Level5_Shift。其中 /R 表示相应后缀替换，不是字面名字。StickyModifierKey 的小写 ctrl 不是合法 Ctrl_L 引用。主键单个字母规范化为小写，实际快捷键由宿主处理。
 
+转换 Foxy 的字母上划大写时，使用 `MacroKey` 保留点击事件，并让 `swipeUp` 明确发送 Shift 加字母。`AlphabetKey` 只处理内置的备选字符手势，直接追加 `swipeUp` 会丢失该动作。
+
+```json
+{
+  "type": "MacroKey",
+  "label": "q",
+  "tap": {"macro":[{"type":"tap", "keys":[{"fcitx":"q"}]}]},
+  "swipeUp": {"macro":[{"type":"shortcut", "modifiers":[{"fcitx":"Shift_L"}], "key":{"fcitx":"q"}}]}
+}
+```
+
+要固定上屏 `Q`，可把 `swipeUp.macro` 数组里的快捷键步骤换成 `{"type":"text","text":"Q"}`。
+
 手机宏执行按序检查输入会话；普通 down/up/tap 后有固定 50ms 间隔。不要凭这一点添加未支持的 delay 步骤。shortcut 有 finally 释放；成功 down-only 宏可跨宏保持按下，取消/失败及会话结束另有释放控制，不能声称“一切宏结束都释放所有键”。网页表单按 down/up 数量做平衡检查，不能证明先后顺序正确。([P7](<sources.md#p7>))
 
 <a id="slots"></a>
@@ -71,9 +84,11 @@ TO 的 Symbol、Emoji、Kaomoji 是内置选择窗口特殊目标，OSL 不走�
 
 ## App 动作 ID
 
-常用精确 ID：undo、redo、cursor_move、floating_toggle、split_keyboard、key_alt_labels_toggle（切换「显示按键副标签」）、clipboard、emoji、voice_input、theme_toggle、random_theme、language_switch、theme、icon_theme、input_method_options、switch_input_method、rime_schema_menu、reload_config、virtual_keyboard、one_handed_keyboard、edit_text_keyboard_layout、text_keyboard_layout_file_select、text_keyboard_layout_profiles、ai_assistant、js_tools。
+常用精确 ID：undo、redo、cursor_move、floating_toggle、hide_keyboard、split_keyboard、key_alt_labels_toggle（切换「显示按键副标签」）、clipboard、emoji、voice_input、theme_toggle、random_theme、language_switch、theme、icon_theme、input_method_options、switch_input_method、rime_schema_menu、reload_config、virtual_keyboard、one_handed_keyboard、edit_text_keyboard_layout、text_keyboard_layout_file_select、text_keyboard_layout_profiles、ai_assistant、js_tools。
 
 用 `{"type":"app","id":"emoji"}` 直接打开表情面板，工具栏图标槽为 `toolbar.emoji`。`settings_symbol` 打开符号与表情设置。网页表单若尚未列出该动作，可在手机宏编辑器中添加。
+
+布局文件和手机宏编辑器用 `{"type":"app","id":"hide_keyboard"}` 收起输入法。可直接参考[混排示例](<../examples/05-mixed-grid.json>)末行的「收起」键。工具栏仍使用固定收起入口。应用内布局助手的新增动作清单尚未包含此 ID，已有动作应原样保留。
 
 设置入口：browse_user_data_dir、settings_global_options、settings_input_methods、settings_candidates_window、settings_clipboard、settings_symbol、settings_input_stats、settings_js_plugins、settings_scheme_updates、settings_data_backup、settings_advanced、settings_developer、settings_about、settings_license、edit_fontset。more 是历史兼容 ID，不能据此推导新的任意命令。动态 JS App 动作必须从当前编辑器/插件读取稳定 pluginId/appId，编码为 `js_app:js:<pluginId>/<appId>`，不编造下标或把显示名称当 ID。只使用当前上下文明确列出的 App 动作；纯语音来源不自动等同于 App 动作，插件/App 缺失时不回退到另一个工具。插件来源或源码改变后重新取上下文和确认，旧提案不能据旧 ID 或旧授权继续应用；是否可用和网络/模型授权以手机为准。([P9](<sources.md#p9>))
 

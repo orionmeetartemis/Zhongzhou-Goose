@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.view.Menu
@@ -27,6 +28,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.ui.common.OperationStatusView.State
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
+import org.fcitx.fcitx5.android.ui.main.update.UpdatePrefs
 
 class WanxiangUpdateActivity : SettingsUiActivity() {
     private val connectionName = "WanxiangUpdatePage-${java.util.UUID.randomUUID()}"
@@ -56,6 +58,7 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
         form.update.setOnClickListener { startUpdate() }
         form.retryDirectory.setOnClickListener { refreshTarget() }
         form.onProtection = ::editProtection
+        form.onGithubProxy = ::editGithubProxy
         form.onToken = ::editToken
         form.onGithubCheck = {
             configure(R.string.wanxiang_github_check) {
@@ -192,9 +195,54 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
             .setView(container).setNegativeButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.wanxiang_protection_default) { _, _ -> form.setProtection(org.fcitx.fcitx5.android.data.WanxiangProtection.DEFAULT) }
             .setPositiveButton(android.R.string.ok, null).create()
-        dialog.setOnShowListener { dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+        dialog.setOnShowListener { dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             runCatching { form.setProtection(input.text.toString()) }.onSuccess { dialog.dismiss() }.onFailure { box.error = it.message }
         } }
+        dialog.show()
+    }
+
+    private fun editGithubProxy() = configure(R.string.wanxiang_github_proxy) {
+        val mirrors = withContext(Dispatchers.IO) {
+            UpdatePrefs.loadMirrorRules(applicationContext).mapNotNull { rule ->
+                WanxiangGithub.mirrorPrefix(rule)?.let { rule.name to it }
+            }.distinctBy { it.second }
+        }
+        val (box, input) = inputBox(R.string.wanxiang_proxy_address, form.selection().githubProxyPrefix)
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        input.setSingleLine()
+        box.endIconMode = TextInputLayout.END_ICON_CLEAR_TEXT
+        box.placeholderText = getString(R.string.wanxiang_proxy_example)
+        box.helperText = getString(R.string.wanxiang_proxy_help)
+        val container = LinearLayout(this).apply {
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            addView(box, LinearLayout.LayoutParams(-1, -2))
+        }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_github_proxy)
+            .setView(container)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .apply { if (mirrors.isNotEmpty()) setNeutralButton(R.string.wanxiang_proxy_choose, null) }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener {
+                val labels = mirrors.map { (name, prefix) -> "$name · $prefix" }.toTypedArray()
+                MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_proxy_choose)
+                    .setItems(labels) { _, index ->
+                        box.error = null
+                        input.setText(mirrors[index].second)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val prefix = WanxiangGithub.normalizeProxyPrefix(input.text.toString())
+                if (prefix == null) {
+                    box.error = getString(R.string.wanxiang_proxy_invalid)
+                } else {
+                    form.setProxyPrefix(prefix)
+                    dialog.dismiss()
+                }
+            }
+        }
         dialog.show()
     }
 
@@ -210,9 +258,9 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
                 .setNeutralButton(R.string.wanxiang_token_clear) { _, _ ->
                     configure(R.string.wanxiang_token) { withContext(Dispatchers.IO) { WanxiangGithub.save(applicationContext, "") }; form.setTokenConfigured(false) }
                 }.setPositiveButton(android.R.string.ok, null).create()
-            dialog.setOnShowListener { dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            dialog.setOnShowListener { dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 lifecycleScope.launch {
-                    val button = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                    val button = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
                     button.isEnabled = false; input.isEnabled = false
                     try {
                         val token = WanxiangGithub.normalize(input.text.toString())
@@ -229,11 +277,12 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
 
     private fun chooseExtras(refresh: Boolean, draft: Set<String>? = null) {
         configure(R.string.wanxiang_extra_loading) {
+            val selection = form.selection()
             val catalog = withContext(Dispatchers.IO) {
                 val cached = WanxiangExtraDictionaries.cached(applicationContext)
-                if (refresh || cached.isEmpty()) WanxiangExtraDictionaries.refresh(applicationContext) else cached
+                if (refresh || cached.isEmpty()) WanxiangExtraDictionaries.refresh(applicationContext, selection.githubProxyPrefix) else cached
             }
-            val selected = (draft ?: form.selection().extraDictionaries.toSet()).toMutableSet()
+            val selected = (draft ?: selection.extraDictionaries.toSet()).toMutableSet()
             MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_extra)
                 .setMultiChoiceItems(catalog.map { it.name }.toTypedArray(), catalog.map { it.id in selected }.toBooleanArray()) { _, index, checked ->
                     if (checked) selected += catalog[index].id else selected -= catalog[index].id

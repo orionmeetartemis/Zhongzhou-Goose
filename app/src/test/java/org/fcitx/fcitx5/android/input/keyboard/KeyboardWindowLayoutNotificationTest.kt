@@ -4,6 +4,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 import android.hardware.display.DisplayManager
 import android.os.Looper
 import android.view.Display
+import android.view.View
 import java.lang.reflect.Array
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CoroutineScope
@@ -26,10 +27,12 @@ import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.input.CandidatesView
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.InputDeviceManager
 import org.fcitx.fcitx5.android.input.InputView
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.PagedCandidateReceiver
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
+import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.input.dependency.InputUniqueComponent
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
@@ -177,6 +180,53 @@ class KeyboardWindowLayoutNotificationTest {
         assertFalse(immediateReadProperties.values.any { read ->
             read.any { key -> key in frameKeys } && !read.containsAll(frameKeys)
         })
+    }
+
+    @Test
+    fun alwaysFloatingWindowShowsOnlyContentAfterThemeReplacement() {
+        val service = visualService()
+        var mode = FloatingCandidatesMode.Always
+        val manager = InputDeviceManager(onChange = {}, floatingModeProvider = { mode })
+        val light = CandidatesView(service, connection, ThemePreset.PixelLight)
+        val dark = CandidatesView(service, connection, ThemePreset.PixelDark)
+        val emptyPage = FcitxEvent.PagedCandidateEvent.Data.Empty
+        fun cachePage(page: FcitxEvent.PagedCandidateEvent.Data) {
+            candidateEvent = FcitxEvent.PagedCandidateEvent(page).apply {
+                inputSession = candidateContext.inputSession
+                candidateActionContext = candidateContext
+            }
+        }
+        try {
+            cachePage(emptyPage)
+            manager.setCandidatesView(light)
+            shadowOf(Looper.getMainLooper()).idle()
+            light.handleEvents = false
+            manager.setCandidatesView(dark)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(View.INVISIBLE, dark.visibility)
+            dark.updateCursorAnchorForFloating(floatArrayOf(80f, 600f, 560f), floatArrayOf(900f, 1600f), 1000f)
+            assertEquals(View.INVISIBLE, dark.visibility)
+
+            mode = FloatingCandidatesMode.Disabled
+            manager.onFloatingModeChanged()
+            assertEquals(View.GONE, dark.visibility)
+            cachePage(emptyPage.copy(candidates = arrayOf(CandidateWord("1", "你", "")), cursorIndex = 0))
+            mode = FloatingCandidatesMode.Always
+            manager.onFloatingModeChanged()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(View.VISIBLE, dark.visibility)
+
+            cachePage(emptyPage)
+            panel = panel.copy(preedit = FormattedText(arrayOf("ni"), intArrayOf(0), 2))
+            manager.onFloatingModeChanged()
+            assertEquals(View.VISIBLE, dark.visibility)
+            panel = FcitxEvent.InputPanelEvent.Data()
+            manager.onFloatingModeChanged()
+            assertEquals(View.INVISIBLE, dark.visibility)
+        } finally {
+            light.handleEvents = false
+            dark.handleEvents = false
+        }
     }
 
     @Test

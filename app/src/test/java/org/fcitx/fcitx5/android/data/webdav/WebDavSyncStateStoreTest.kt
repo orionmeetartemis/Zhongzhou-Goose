@@ -21,15 +21,31 @@ class WebDavSyncStateStoreTest {
         val otherDirectory = first.copy(remoteDir = "other")
         val otherAccount = first.copy(username = "bob")
 
-        val firstFile = WebDavSyncStateStore.fileForTarget(directory, first)
-        assertNotEquals(firstFile, WebDavSyncStateStore.fileForTarget(directory, otherDirectory))
-        assertNotEquals(firstFile, WebDavSyncStateStore.fileForTarget(directory, otherAccount))
+        val target = WebDavRimeSync.Target(temporary.root, "Phone")
+        val firstFile = WebDavSyncStateStore.fileForTarget(directory, first, target)
+        assertNotEquals(firstFile, WebDavSyncStateStore.fileForTarget(directory, otherDirectory, target))
+        assertNotEquals(firstFile, WebDavSyncStateStore.fileForTarget(directory, otherAccount, target))
         assertEquals(
             firstFile,
-            WebDavSyncStateStore.fileForTarget(directory, first.copy(password = "new-password"))
+            WebDavSyncStateStore.fileForTarget(directory, first.copy(password = "new-password"), target)
         )
         assertTrue(firstFile.name.startsWith("webdav-sync-state-"))
         assertTrue(firstFile.name.endsWith(".json"))
+    }
+
+    @Test
+    fun aProfileCannotUseAnotherProfilesUploadBaselineOrClearItsPendingMerge() {
+        val config = WebDavConfig("https://example.org", "sync", "user", "pass")
+        val target = WebDavRimeSync.Target(temporary.newFolder("A"), "Phone")
+        fun history(profile: WebDavRimeSync.Target) = WebDavSyncStateStore(
+            WebDavSyncStateStore.fileForTarget(temporary.root, config, profile)
+        )
+        history(target).save(WebDavSyncState(pendingMerge = true))
+        for (other in listOf(target.copy(root = temporary.newFolder("B")), target.copy(syncId = "Tablet"))) {
+            assertEquals(WebDavSyncState(), history(other).load())
+            history(other).markMerged()
+        }
+        assertTrue(history(target.copy(root = File(target.root, "."))).load().pendingMerge)
     }
 
     @Test

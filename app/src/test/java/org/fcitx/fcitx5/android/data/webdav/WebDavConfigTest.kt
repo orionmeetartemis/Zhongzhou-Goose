@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URI
 
 class WebDavConfigTest {
     @Test
@@ -20,6 +21,17 @@ class WebDavConfigTest {
             "https://dav.jianguoyun.com/dav/%E4%B8%AD%E5%B7%9E%E9%B9%85/rime%20sync/",
             config.rootUrl
         )
+    }
+
+    @Test
+    fun homeWithChineseFolderRoundTripsWithoutChangingTheServerRoot() {
+        val config = WebDavConfig("https://nas.example.com:5006/", "home/万象拼音/rime sync", "", "")
+        val file = "device/词.tsv"
+        val url = config.fileUrl(file)
+        assertEquals("https://nas.example.com:5006/home/%E4%B8%87%E8%B1%A1%E6%8B%BC%E9%9F%B3/rime%20sync/device/%E8%AF%8D.tsv", url)
+        assertEquals(file, config.relativePathOf(url))
+        assertEquals(file, config.relativePathOf(URI(url).rawPath.replace("%E4", "%e4")))
+        assertNull(config.relativePathOf(url.replace("/home/", "/Home/")))
     }
 
     @Test
@@ -64,6 +76,24 @@ class WebDavConfigTest {
             config.relativePathOf("/dav/%e4%b8%ad%e5%b7%9e%e9%b9%85/sync/device/file.txt")
         )
         assertNull(config.relativePathOf("/dav/%e4%b8%ad%e5%b7%9e%e9%b9%85/SYNC/device/file.txt"))
+    }
+
+    @Test
+    fun relativePathOfMatchesDecodedSegmentsWithinTheSelectedCollection() {
+        val config = WebDavConfig("https://example.com/dav/user%40example.org/", "资料 (A+B)", "", "")
+        val root = "/dav/user@example.org/资料%20(A+B)"
+        assertEquals("", config.relativePathOf(root, includeRoot = true))
+        assertEquals("Phone/词.userdb.tsv", config.relativePathOf("$root/Phone/词.userdb.tsv"))
+        assertEquals("a%2Fb", config.relativePathOf("$root/a%252Fb"))
+        assertNull(config.relativePathOf("$root-extra/Phone/词.userdb.tsv"))
+        assertNull(config.relativePathOf("$root/a%2Fb"))
+        assertNull(config.relativePathOf("$root/%2e."))
+        assertNull(config.relativePathOf("$root/a//b"))
+        assertNull(config.relativePathOf("$root/a%5cb"))
+        assertNull(config.relativePathOf(root.replace("+", "%20"), includeRoot = true))
+        val top = WebDavConfig("https://example.com/", "", "", "")
+        assertEquals("", top.relativePathOf("/", includeRoot = true))
+        assertEquals("Phone/file", top.relativePathOf("/Phone/file"))
     }
 
     @Test

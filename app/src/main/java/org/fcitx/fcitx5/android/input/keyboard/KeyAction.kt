@@ -130,7 +130,7 @@ sealed class KeyAction {
      */
     data class MoveEditorCaretAction(val stepsX: Int = 0, val stepsY: Int = 0) : KeyAction()
 
-    data class DeleteSelectionAction(val totalCnt: Int = 0) : KeyAction()
+    data class DeleteSelectionAction(val totalCnt: Int = 0, val cancelled: Boolean = false) : KeyAction()
 
     data class PickerSwitchAction(val key: PickerWindow.Key? = null) : KeyAction()
 

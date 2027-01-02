@@ -155,6 +155,17 @@ class BoundedWebSocketTransportTest {
         }) { it.write(wsHeader(1, 1L shl 30)) }
         assertTrue(result.failure.toString(), result.failure is ClipCascadeMessageTooLargeException)
     }
+    @Test fun directRouteFromTheProxySelectorConnects() {
+        // The normal case on a device: no explicit proxy, so OkHttp asks the selector.
+        val result = exercise(configure = { builder, _ ->
+            builder.proxy(null).proxySelector(object : ProxySelector() {
+                override fun select(uri: URI) = listOf(Proxy.NO_PROXY)
+                override fun connectFailed(uri: URI, address: SocketAddress, failure: IOException) { }
+            })
+        }) { it.write(wsHeader(1, 2)); it.write("ok".toByteArray()) }
+        assertNull(result.failure?.toString(), result.failure)
+        assertEquals("ok", result.message)
+    }
     @Test fun explicitPlainSocksFailsBeforeAnUnguardedUpgradeRequest() {
         val result = exercise(configure = { builder, port ->
             builder.proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(InetAddress.getLoopbackAddress(), port)))

@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.runBlocking
+import org.fcitx.fcitx5.android.data.clipboard.db.CLIPBOARD_DATABASE_VERSION
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardDatabase
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.junit.Assert.*
@@ -89,14 +90,15 @@ class SqliteSnapshotsTest {
 
     @Test fun versionCommittedOnlyToWalIsPreservedForDowngradeRejection() {
         pendingWal()
-        source.execSQL("PRAGMA user_version=8")
+        val futureVersion = CLIPBOARD_DATABASE_VERSION + 1
+        source.execSQL("PRAGMA user_version=$futureVersion")
         val staged = File(directory, "next.db")
         File(source.path).copyTo(staged)
         File(source.path + "-wal").copyTo(File(staged.path + "-wal"))
         val recovered = File(directory, "next-snap.db")
         SqliteSnapshots.recoverStaged(staged, recovered)
         SQLiteDatabase.openDatabase(recovered.path, null, SQLiteDatabase.OPEN_READONLY).use {
-            assertEquals(8, it.version)
+            assertEquals(futureVersion, it.version)
         }
     }
 

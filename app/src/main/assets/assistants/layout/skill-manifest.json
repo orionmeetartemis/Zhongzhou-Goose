@@ -2,19 +2,20 @@
   "version": 1,
   "skill": "zhongzhou-goose-layout",
   "files": {
-    "SKILL.md": "86481b235c56fa9a6a54309615d320a26e9fcc83af98e4473efa4dfb6776d83e",
-    "references/actions.md": "7ccf563fbc1fd268dba5bd80c7405ec5a62304e5500098c82c97cf0d02565f6d",
-    "references/configuration.md": "31afcfd5053db137a341358fced6ef78831723ec4c092206a14378ef82c53d0d",
-    "references/format.md": "126f0f982f09edff3b4ebed57f00c430575bf247616ed11c85a87bb235c19a3c",
-    "references/keys.md": "2bb6cc9092d692131ff37a27c362f7786177781e214ce6b6397859d38bba81e1",
-    "references/sources.md": "1a0a427434261a97de62af8c951d68b821a75a90b50eac48d05023760aabd31a",
-    "references/special-layouts.md": "7cba3e370d1934e1c32b724d55eca79546fafe0d1032b9ccb187f9a97bc2e1ae",
-    "references/troubleshooting.md": "972f5640284704f3e79ac29f10d27f62fc344e8d8bbc39cdc739008dc1f84ab3",
-    "references/verification.md": "4faa9be2b46e745097d66d85a538c2321dd116b9975ea9aa3360b33074672bc3",
+    "SKILL.md": "c7465cb20c84405003eaf4d106a84aa7638cddea88c99f8fbca541e9a3bcbc0a",
+    "references/actions.md": "0e5184cd517cbe88cf102cfcea77a328b9e1a376a8e00cfcac3a70c3b678beb6",
+    "references/configuration.md": "8883fa58cd72486b29201d13aee84d330573b2a422429ab9ed33b5da9f982ed6",
+    "references/format.md": "56bc06c4c3634a5fe60d1d4e61dd14362722ed05769c15ef281c035b15b0e968",
+    "references/keys.md": "14d037dfa41c4001799abd21776272acc9b0942d136053480fe0867445d90548",
+    "references/sources.md": "3bb618db5a871cc1fcc162895a4ff737163da28bd3240502815f33d37c4175b8",
+    "references/special-layouts.md": "cab65e2ee5256e2d740622c7353b08835c298a104f695b2aa1edf027fb3bcb1c",
+    "references/troubleshooting.md": "80c105786af19ae5b8526ae713d0bfc250f7ad1c9c7c4f3666268ba4c3acb840",
+    "references/verification.md": "57b2b279bc60d82ab8aff57c2bf04070f344d3906477f6ca6c48d367ba0d00da",
     "examples/00-minimal.json": "5406dc5d54cbfad6954f86a9339bf12e54f2df598db549a04b17fbefb7a2dc54",
     "examples/01-qwerty.json": "6297e418ae041cdcbaa49ce50495920e786a3ed3cabb1b5b12f5b1e759c79698",
     "examples/02-layers-split.json": "f22cb29771ceb59b6493e1c094fd12920d0a61a51a4f6a6767df07eb50db3d02",
     "examples/03-key-features.json": "d8b8aa1f15253baf618ecdd1e324e5e6fdbdd161961d9570111c9bf86743c50b",
-    "examples/04-editing-grid.json": "1874387bfedff5c23adf6b28979f699e600ff9ed2709edf5b83b5306641e6272"
+    "examples/04-editing-grid.json": "1874387bfedff5c23adf6b28979f699e600ff9ed2709edf5b83b5306641e6272",
+    "examples/05-mixed-grid.json": "109bc014538aa3fb106deba535c2e65be1ce9d492e64d04bcc76905661222d34"
   }
 }

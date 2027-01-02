@@ -9,7 +9,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -74,11 +73,11 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
             if (manual) runCatching { setForeground(rimeForegroundInfo()) }
             return@coroutineScope WebDavRimeSync.withSyncSession(
                 whenIdle = true
-            ) { syncDir, synchronizeAgain ->
+            ) { target, synchronizeAgain ->
                 runCatching { setProgress(workDataOf(PROGRESS_PHASE to PHASE_MIRROR)) }
                 if (manual) runCatching { setForeground(foregroundInfo(0, 0, "")) }
 
-                if (syncDir == null || (!syncDir.isDirectory && !syncDir.mkdirs()) || !syncDir.isDirectory) {
+                if (target == null || (!target.root.isDirectory && !target.root.mkdirs())) {
                     return@withSyncSession reportFailure(
                         preferences,
                         manual,
@@ -113,11 +112,12 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
             try {
                 val outcome = try {
                     val stateStore = WebDavSyncStateStore(
-                        WebDavSyncStateStore.fileForTarget(context.filesDir, config)
+                        WebDavSyncStateStore.fileForTarget(context.filesDir, config, target)
                     )
                     val engine = WebDavSyncEngine(
                         config = config,
-                        localDir = syncDir,
+                        localDir = target.root,
+                        syncId = target.syncId,
                         stateStore = stateStore
                     )
                     engine.run { done, total, path -> progress.trySend(Progress(done, total, path)) }
@@ -125,8 +125,7 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
                             if (stateStore.load().pendingMerge) {
                                 runCatching { setProgress(workDataOf(PROGRESS_PHASE to PHASE_RIME)) }
                                 if (manual) runCatching { setForeground(rimeForegroundInfo()) }
-                                val mergedDirectory = synchronizeAgain(true)
-                                check(mergedDirectory == syncDir) {
+                                check(synchronizeAgain(true) == target) {
                                     context.getString(R.string.webdav_sync_merge_failed)
                                 }
                                 stateStore.markMerged()

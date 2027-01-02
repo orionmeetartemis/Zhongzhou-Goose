@@ -259,7 +259,8 @@ class ScreenshotClipboardWatcher(
                 text = uri.toString(),
                 type = mimeType,
                 timestamp = System.currentTimeMillis(),
-                notifyListeners = true
+                notifyListeners = true,
+                uriEntry = true
             ) ?: return
             // Reuse the staged history URI in the system clipboard. Staging the original
             // MediaStore URI again from ClipboardManager creates a different cache URI and

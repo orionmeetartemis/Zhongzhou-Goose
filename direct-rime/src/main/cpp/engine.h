@@ -28,6 +28,9 @@ struct Snapshot {
     std::string strokeSequence;
     bool strokeAvailable = false, strokeTruncated = false;
     int64_t strokeEpoch = 0;
+    // Level/text pairs and type/text/comment triples. Holes retain the original panel indices.
+    int64_t panelRevision = 0;
+    std::vector<std::string> panelTips, auxiliaryCandidates;
     bool canReusePresentation(const Snapshot& previous) const;
     bool canCachePresentation() const;
 };
@@ -140,6 +143,9 @@ private:
     void invalidateStatusCache();
     void readStatus(Snapshot& snapshot);
     int64_t captureInputStatistics(bool requested) const;
+    void configurePanel() noexcept;
+    void resetPanel() noexcept;
+    void readPanel(Snapshot& result) noexcept;
     void clearSession();
     void bindSession(bool noLearning, bool reuse, bool resetAscii = false);
     void configureLog(bool enable);
@@ -204,6 +210,10 @@ private:
     std::atomic<bool> deployDegraded_{false};
     std::atomic<int64_t> optionsRevision_{0};
     RimeSessionId session_ = 0;
+    std::atomic<bool> panelSchemaChanged_{false};
+    bool panelEnabled_ = false;
+    uint64_t panelRevision_ = 0;
+    std::vector<bool> auxiliarySelectable_;
     int64_t generation_ = 0, revision_ = 0, tabsRevision_ = 0;
     int64_t sessionsCreated_ = 0, sessionsReused_ = 0, sessionsEnded_ = 0;
     std::string sessionProgram_;

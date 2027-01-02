@@ -25,26 +25,41 @@ jobs:
       prototype: ${{ steps.scope.outputs.prototype }}
       engine_device: ${{ steps.scope.outputs.engine_device }}
       frontend_device: ${{ steps.scope.outputs.frontend_device }}
+      navigation: ${{ steps.scope.outputs.navigation }}
+      pages: ${{ steps.scope.outputs.pages }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-          submodules: recursive
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Test input performance tools without device access
-        run: python3 -m unittest discover -s tools/input-perf -p 'test_*.py' -v
-
       - id: scope
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 -B tools/ci_pr_checks.py
-      - name: Test CI and repository tools
+      - name: Test repository and performance tools without device access
         if: steps.scope.outputs.tools == 'true'
-        run: python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+        run: |
+          python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+          python3 -B -m unittest discover -s tools/input-perf -p 'test_*.py' -v
+      - name: Test container entry points without building an image
+        if: steps.scope.outputs.container == 'true'
+        run: python3 -B .devcontainer/test_lifecycle.py
+
+  settings:
+    name: Material settings UI
+    needs: checks
+    if: needs.checks.outputs.navigation == 'true' || needs.checks.outputs.pages == 'true'
+    uses: ./.github/workflows/material-settings.yml
+    with:
+      navigation: ${{ needs.checks.outputs.navigation == 'true' }}
+      pages_enabled: ${{ needs.checks.outputs.pages == 'true' }}
+      # The full frontend job runs the same Material suite on API 35.
+      pages_apis: ${{ needs.checks.outputs.frontend_device == 'true' && '["37.0"]' || '["35","37.0"]' }}
 
   unit_test:
     name: JVM unit tests
@@ -83,7 +98,7 @@ jobs:
 
       - name: Test stroke data and packaged-asset validation
         run: |
-          python3 -B tools/stroke-data/generate.py --check
+          python3 -B tools/stroke-data/check_sources.py
           python3 -B -m unittest discover -s tools/stroke-data -p 'test_*.py' -v
 
       - name: Setup Java
@@ -103,20 +118,16 @@ jobs:
       - name: Prepare pinned NDK before configuring the app
         run: python3 tools/prepare-ci-ndk.py
 
-      - name: Build Debug APK, compile the cadence harness and lint
+      - name: Build Debug APK, compile both instrumentation harnesses and lint
         run: |
-          target=app/src/androidTest/java/org/fcitx/fcitx5/android/core/CandidateTapTest.kt
-          test ! -e "$target"
-          cp tools/input-perf/CadenceCandidateTapTest.kt "$target"
-          ./gradlew :app:assembleFxDebug :app:compileFxDebugAndroidTestKotlin :app:lintFxDebug
-
-      - name: Compile the instrumentation-only P4 InputView harness
-        run: |
-          target=app/src/androidTest/java/org/fcitx/fcitx5/android/core/P4InputViewScenarioTest.kt
-          test ! -e "$target"
-          trap 'rm -f "$target"' EXIT
-          cp tools/input-perf/P4InputViewScenarioTest.kt "$target"
-          ./gradlew :app:compileFxDebugAndroidTestKotlin
+          target=app/src/androidTest/java/org/fcitx/fcitx5/android/core
+          test ! -e "$target/CandidateTapTest.kt"
+          test ! -e "$target/P4InputViewScenarioTest.kt"
+          trap 'rm -f "$target/CandidateTapTest.kt" "$target/P4InputViewScenarioTest.kt"' EXIT
+          cp tools/input-perf/CadenceCandidateTapTest.kt "$target/CandidateTapTest.kt"
+          cp tools/input-perf/P4InputViewScenarioTest.kt "$target/"
+          ./gradlew '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8 -XX:+UseParallelGC' \
+            :app:assembleFxDebug :app:compileFxDebugAndroidTestKotlin :app:lintFxDebug
 
       - name: Reject legacy native dependencies and backend classes
         run: |

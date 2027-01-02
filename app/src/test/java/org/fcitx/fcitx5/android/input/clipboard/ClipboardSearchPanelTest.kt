@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.input.clipboard
 
 import android.app.Activity
+import android.content.pm.ProviderInfo
 import android.content.res.ColorStateList
 import android.os.Looper
 import android.os.SystemClock
@@ -54,6 +55,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
+import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -87,7 +89,7 @@ class ClipboardSearchPanelTest {
                 ClipboardEntry(id = 1, text = "Alpha本地", timestamp = 1),
                 ClipboardEntry(id = 2, text = "Beta远端", source = ClipboardEntry.SOURCE_REMOTE, timestamp = 2),
                 ClipboardEntry(id = 3, text = "Alpha置顶", pinned = true, timestamp = 3),
-                ClipboardEntry(id = 4, text = "content://fixture/image.png", type = "image/png", timestamp = 4),
+                ClipboardEntry(id = 4, text = "content://fixture/image.png", type = "image/png", timestamp = 4, uriEntry = true),
             ).forEach { database.clipboardDao().insert(it) }
         }
         ReflectionHelpers.setField(service, "mStartedInputConnection", original.onCreateInputConnection(EditorInfo()))
@@ -277,6 +279,24 @@ class ClipboardSearchPanelTest {
         assertFalse(session.dialog.isShowing)
         assertNull(service.jsAppInputConnection)
         assertNull(service.jsAppDismiss)
+    }
+
+    @Test fun pastingUriTextFromSearchDoesNotQueryTheProvider() {
+        val authority = "test.clipboard.paste"
+        val text = "content://$authority/external/images/media/42"
+        val provider = ClipboardAdapterUriLabelTest.DenyingFileProvider()
+        provider.attachInfo(appContext, ProviderInfo().also { it.authority = authority })
+        ClipboardAdapterUriLabelTest.DenyingFileProvider.queryCount = 0
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        try {
+            runBlocking { database.clipboardDao().insert(ClipboardEntry(id = 5, text = text)) }
+            val session = open(ClipboardCategory.Local)
+            session.content.adapter.onPaste(session.content.adapter.snapshot().items.single { it.id == 5 })
+            await { original.text.toString() == "原应用$text" }
+            assertEquals(0, ClipboardAdapterUriLabelTest.DenyingFileProvider.queryCount)
+        } finally {
+            ShadowContentResolver.registerProviderInternal(authority, null)
+        }
     }
 
     @Test fun closingDuringAPressCancelsTheCardsPendingLongPress() {

@@ -30,8 +30,9 @@ def check_snapshot_boundary():
     bridge = read('direct-rime/src/main/cpp/bridge.cpp')
     actual = re.search(r'constexpr auto snapshotSignature\s*=\s*"([^"]+)"', bridge)
     check(actual is not None and actual.group(1) == expected, 'Snapshot/JNI constructor signature mismatch')
-    tail = ['strokeSequence', 'strokeAvailable', 'strokeTruncated', 'strokeEpoch', 'selStartBytes', 'selEndBytes']
-    check([name for name, _ in fields[-len(tail):]] == tail, 'stroke and preedit snapshot tail differs')
+    tail = ['strokeSequence', 'strokeAvailable', 'strokeTruncated', 'strokeEpoch', 'selStartBytes', 'selEndBytes',
+            'panelRevision', 'panelTips', 'auxiliaryCandidates']
+    check([name for name, _ in fields[-len(tail):]] == tail, 'stroke, preedit and auxiliary snapshot tail differs')
     for name in tail:
         check(f'previous.{name}' in kotlin, f'reused snapshot drops {name}')
         check(f's.{name.removesuffix("Bytes")}' in bridge, f'JNI serialization drops {name}')

@@ -18,7 +18,8 @@ import java.util.UUID
 
 internal class WanxiangAdvancedViewModel(application: Application) : AndroidViewModel(application) {
     data class Row(val key: String, val path: String, val value: String, val type: WanxiangYaml.Type,
-        val help: String = "", val common: WanxiangCommonSettings.Key? = null, val reset: Boolean = false)
+        val help: String = "", val common: WanxiangCommonSettings.Key? = null, val reset: Boolean = false,
+        val readOnly: Boolean = path == "schema/schema_id")
     data class State(val busy: Boolean = true, val saving: Boolean = false, val error: String? = null, val saved: Boolean = false,
         val files: List<String> = emptyList(), val file: String = COMMON, val groups: List<String> = emptyList(),
         val group: String = "", val rows: List<Row> = emptyList(), val dirty: Int = 0, val stale: Boolean = false,
@@ -223,10 +224,11 @@ internal class WanxiangAdvancedViewModel(application: Application) : AndroidView
         val all = if (selectedFile == COMMON && s.mainFiles.isNotEmpty() && "default.yaml" in s.documents) {
             val common = WanxiangCommonSettings(s)
             WanxiangCommonSettings.Key.entries.filterNot {
-                schemaSwitchSelection && it == WanxiangCommonSettings.Key.REMEMBER_SWITCHES
+                !common.supports(it) || (schemaSwitchSelection && it == WanxiangCommonSettings.Key.REMEMBER_SWITCHES)
             }.map { key ->
                 val value = common.get(key)
-                Row(key.name, key.name, s.yaml.dump(value), s.yaml.type(value), help = common.help(key), common = key)
+                Row(key.name, key.name, s.yaml.dump(value), s.yaml.type(value), help = common.help(key),
+                    common = key, readOnly = common.readOnly(key))
             }
         } else s.documents[selectedFile]?.let { doc ->
             s.fields(selectedFile).map { field -> Row(field.path, field.path, field.value, field.type, field.help,

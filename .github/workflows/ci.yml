@@ -24,6 +24,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    name: Select device checks
+    if: github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    outputs:
+      navigation: ${{ steps.scope.outputs.navigation }}
+      pages: ${{ steps.scope.outputs.pages }}
+      frontend_device: ${{ steps.scope.outputs.frontend_device }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 -B tools/ci_pr_checks.py
+
+  settings:
+    name: Material settings UI
+    needs: checks
+    if: needs.checks.outputs.navigation == 'true' || needs.checks.outputs.pages == 'true'
+    uses: ./.github/workflows/material-settings.yml
+    with:
+      navigation: ${{ needs.checks.outputs.navigation == 'true' }}
+      pages_enabled: ${{ needs.checks.outputs.pages == 'true' }}
+      pages_apis: ${{ needs.checks.outputs.frontend_device == 'true' && '["37.0"]' || '["35","37.0"]' }}
+
+  frontend:
+    name: Direct Rime
+    needs: checks
+    if: needs.checks.outputs.frontend_device == 'true'
+    uses: ./.github/workflows/direct-rime.yml
+    with:
+      prototype: false
+      engine_device: false
+      frontend_device: true
+
   build_commit:
     name: Build signed ${{ matrix.abi }} Release
     runs-on: ubuntu-22.04
@@ -35,9 +73,6 @@ jobs:
           - arm64-v8a
     env:
       BUILD_ABI: ${{ matrix.abi }}
-      SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
-      SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - name: Fetch source code
         uses: actions/checkout@v7
@@ -57,6 +92,9 @@ jobs:
             fi
           done
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
@@ -84,6 +122,9 @@ jobs:
       - name: Build signed ${{ matrix.abi }} Release and verify native dependencies and ART profile
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
+          SIGN_KEY_BASE64: ${{ secrets.SIGNING_KEY }}
+          SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGN_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
           bash tools/foxy-perf/build-release.sh "$RUNNER_TEMP/release-product" 2>&1 | tee build-output.log
@@ -127,7 +168,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tools -p 'test_*.py' -v
           python3 -B -m unittest discover -s tools/input-perf -p 'test_*.py' -v
-          python3 -B tools/stroke-data/generate.py --check
+          python3 -B tools/stroke-data/check_sources.py
           python3 -B -m unittest discover -s tools/stroke-data -p 'test_*.py' -v
 
       - uses: ./.github/actions/jvm-checks

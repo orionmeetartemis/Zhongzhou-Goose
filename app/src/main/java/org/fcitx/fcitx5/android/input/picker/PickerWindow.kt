@@ -148,6 +148,7 @@ class PickerWindow(
         policy,
         keyActionListener,
         popupActionListener,
+        service.backspaceBoundaryGuard,
         ::openSearch
     ).apply {
         pickerLayout = this

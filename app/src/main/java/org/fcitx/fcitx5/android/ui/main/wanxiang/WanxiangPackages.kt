@@ -18,6 +18,7 @@ internal data class WanxiangSelection(
     val evoComponents: List<WanxiangPackage.Kind>? = null,
     // Already queued selections must retain their original install behavior.
     val autoMountExtras: Boolean? = null,
+    val githubProxyPrefix: String = "",
 ) {
     enum class Scheme { BASE, PRO, LITE, PURE, EVO }
     enum class Channel { STABLE, PREVIEW }

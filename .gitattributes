@@ -9,6 +9,7 @@ native/rime-data/stroke-filter.tsv text eol=lf
 
 # Keep the author-provided layout stable for its bundled resource digest checks.
 app/src/main/assets/bundled/keyboard_layouts/TextKeyboardLayout.Z-新万象9键+26键.json text eol=lf
+app/src/main/assets/bundled/keyboard_layouts/TextKeyboardLayout.cc_grid_4.json text eol=lf
 
 # Keep bundled layout knowledge consistent with its canonical UTF-8/LF hashes.
 app/src/main/assets/assistants/layout/**/*.md text eol=lf

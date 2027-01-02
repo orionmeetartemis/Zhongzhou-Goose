@@ -360,6 +360,45 @@ class CustomGestureViewSwipeTest {
         }
     }
 
+    @Test fun cancelledVerticalBackspaceSwipeDoesNotRunTheConfiguredMacro() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            SplitKeyboardStateManager.init(activity)
+            val macro = MacroAction(listOf(MacroStep.Text("上滑")))
+            val rows = listOf(listOf(BackspaceKey(percentWidth = 1f, swipeUp = macro)))
+            val actions = mutableListOf<KeyAction>()
+            val keyboard = object : BaseKeyboard(activity, ThemePreset.PixelLight, { rows }) {
+                override fun currentLayoutSignature() = "backspace-swipe-cancel"
+            }
+            keyboard.keyActionListener = KeyActionListener { action, _ -> actions += action }
+            activity.setContentView(keyboard)
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY))
+            keyboard.layout(0, 0, 360, 240)
+            val key = keyboard.allViews.filterIsInstance<KeyView>().single { it.def.viewId == R.id.button_backspace }
+            fun swipe(finish: Int) {
+                val down = SystemClock.uptimeMillis()
+                fun touch(type: Int, y: Float) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type, key.width / 2f, y, 0)
+                    try { key.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                val top = key.height / 2f - key.swipeThresholdY * 1.2f
+                touch(MotionEvent.ACTION_DOWN, key.height / 2f)
+                touch(MotionEvent.ACTION_MOVE, top)
+                touch(finish, top)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            swipe(MotionEvent.ACTION_CANCEL)
+            assertEquals(listOf(KeyAction.DeleteSelectionAction(cancelled = true)), actions)
+            actions.clear()
+            swipe(MotionEvent.ACTION_UP)
+            assertEquals(listOf(KeyAction.CommitAction("上滑"), KeyAction.MacroConsumedAction), actions)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun slidingOutAndLongPressAreNotClickEligible() = withLongPressDelay {
         val slidOut = harness()
         try {

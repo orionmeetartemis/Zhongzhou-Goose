@@ -46,6 +46,12 @@
     <string name="layout_editor_width" formatted="false">宽度（占整行百分比）</string>
     <string name="layout_editor_width_hint">留空使用默认宽度；0 表示平分剩余空间。固定宽度不会自动缩放相邻按键。</string>
     <string name="layout_editor_width_invalid">请输入 0–100 之间的数字，或留空。</string>
+    <string name="layout_editor_foxy_weight">Foxy 行权重</string>
+    <string name="layout_editor_foxy_weight_invalid">请输入正数、auto 或留空。</string>
+    <string name="layout_editor_row_total_weight">行总权重</string>
+    <string name="layout_editor_row_total_hint">使用 auto 时必填</string>
+    <string name="layout_editor_row_total_invalid">请输入正数。有 auto 键时，总权重须大于固定权重之和。</string>
+    <string name="layout_editor_row_weight_conflict">按键权重与目标行不兼容，请先调整按键宽度或行总权重。</string>
     <string name="layout_editor_height_invalid">请输入 1–100 之间的数字，或留空。</string>
     <string name="layout_editor_label">键面文字</string>
     <string name="layout_editor_required">此项不能为空。</string>
@@ -81,4 +87,7 @@
     <string name="layout_editor_row_menu">整行操作</string>
     <string name="layout_editor_delete_row">删除整行</string>
     <string name="layout_editor_row_title">第 %1$d 行</string>
+    <string name="layout_editor_aux_bar_properties">辅助选择栏属性</string>
+    <string name="layout_editor_aux_bar_percent_value">%1$d%%</string>
+    <string name="layout_editor_aux_bar_key_title">辅助栏按键 %1$d</string>
 </resources>

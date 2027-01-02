@@ -82,7 +82,8 @@ object BundledPresets {
         "TextKeyboardLayout.Sandy-数字行26+万象九键.json",
         "TextKeyboardLayout.Z-新万象9键+26键.json",
         "TextKeyboardLayout.水彩.json",
-        "TextKeyboardLayout.普蓝.json"
+        "TextKeyboardLayout.普蓝.json",
+        "TextKeyboardLayout.cc_grid_4.json"
     )
 
     /**

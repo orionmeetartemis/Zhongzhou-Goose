@@ -229,7 +229,8 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "inline_suggestions", "toolbar_num_row_on_password",
             ),
             GROUP_CANDIDATE to setOf(
-                "horizontal_candidate_style", "horizontal_candidate_overflow_scroll",
+                "horizontal_candidate_style", "auxiliary_alignment", "horizontal_candidate_overflow_scroll",
+                "candidate_accent", "auxiliary_gradient", "preedit_single_line", "preedit_idle_date",
                 "highlight_first_candidate", "show_candidate_index_badge",
                 "candidate_index_badge_position", "candidate_index_badge_content",
                 "expanded_candidate_style",

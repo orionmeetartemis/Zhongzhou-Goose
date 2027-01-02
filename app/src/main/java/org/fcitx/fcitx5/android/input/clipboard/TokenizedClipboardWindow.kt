@@ -90,7 +90,7 @@ class TokenizedClipboardWindow(
                 return@setOnClickListener
             }
             service.lifecycleScope.launch {
-                service.commitClipboardEntry(joined)
+                service.commitClipboardEntry(joined, uriEntry = false)
             }
             adapter.clearSelection()
         }

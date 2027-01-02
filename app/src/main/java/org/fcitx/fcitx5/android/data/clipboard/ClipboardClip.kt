@@ -2,9 +2,28 @@
 package org.fcitx.fcitx5.android.data.clipboard
 
 import android.content.ClipData
+import android.content.ContentResolver
+import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import kotlinx.serialization.Serializable
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
+
+@Serializable
+data class ClipboardContentKey(val content: String, val uriEntry: Boolean = false)
+
+internal fun ClipData.firstClipboardContent(context: Context? = null): ClipboardContentKey? {
+    if (itemCount == 0) return null
+    val item = getItemAt(0) ?: return null
+    val uri = item.uri
+    if (uri != null && (uri.scheme == ContentResolver.SCHEME_CONTENT || uri.scheme == ContentResolver.SCHEME_FILE)) {
+        return ClipboardContentKey(uri.toString(), uriEntry = true)
+    }
+    val text = item.text?.toString() ?: uri?.toString()
+        ?: context?.let { runCatching { item.coerceToText(it)?.toString() }.getOrNull() }
+        ?: return null
+    return ClipboardContentKey(text)
+}
 
 /**
  * 构造写回系统剪贴板的纯文本 ClipData。

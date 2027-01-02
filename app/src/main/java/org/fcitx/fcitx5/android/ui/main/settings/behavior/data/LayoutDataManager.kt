@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.fcitx.fcitx5.android.utils.ColorLiteral
 import org.fcitx.fcitx5.android.utils.FileUtil
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -297,7 +296,7 @@ class LayoutDataManager(private val context: Context) {
         auxBarKeys: MutableMap<String, List<Map<String, Any?>>>,
         candidateFilterModes: MutableMap<String, CandidateFilterMode>
     ) {
-        container.entries.forEach { (subModeLabel, subModeValue) ->
+        LayoutJsonUtils.normalizeLayoutOwner(container).forEach { (subModeLabel, subModeValue) ->
             if (subModeLabel == LAYOUT_META_KEY) return@forEach
 
             // 该标签对应的条目身份（子布局 + 排列）。认不出来就跳过这一层，
@@ -325,8 +324,8 @@ class LayoutDataManager(private val context: Context) {
                 }
             }
 
-            val rowsElement: JsonArray? = when (subModeValue) {
-                is JsonArray -> subModeValue
+            when (subModeValue) {
+                is JsonArray -> result[key] = normalizeRowsForParsedData(LayoutJsonUtils.parseLayoutRows(subModeValue))
                 is JsonObject -> {
                     recordMeta(subModeValue)
                     // 这一层里可能还带它自己的分体排列（`__variant__:split` 写在 default 旁边），
@@ -341,13 +340,8 @@ class LayoutDataManager(private val context: Context) {
                         auxBarKeys = auxBarKeys,
                         candidateFilterModes = candidateFilterModes
                     )
-                    (subModeValue["default"] as? JsonArray) ?: (subModeValue[""] as? JsonArray)
                 }
-                else -> null
-            }
-
-            if (rowsElement != null) {
-                result[key] = normalizeRowsForParsedData(LayoutJsonUtils.parseLayoutRows(rowsElement))
+                else -> Unit
             }
             // 这一层只带分体排列、没有普通排列时**不**补一个空条目：普通排列由上层回退
             // （子布局 → 布局本体）提供，编辑器也照这个规则解析。补空条目反而会让
@@ -393,7 +387,9 @@ class LayoutDataManager(private val context: Context) {
                 try {
                     when (layoutValue) {
                         is JsonArray -> {
-                            val rows = normalizeRowsForParsedData(LayoutJsonUtils.parseLayoutRows(layoutValue))
+                            val normalized = LayoutJsonUtils.normalizeLayoutRows(layoutValue)
+                                ?: throw IllegalArgumentException("Invalid layout rows")
+                            val rows = normalizeRowsForParsedData(LayoutJsonUtils.parseLayoutRows(normalized))
                             result[layoutName] = rows
                         }
                         is JsonObject -> {
@@ -419,6 +415,8 @@ class LayoutDataManager(private val context: Context) {
                     }
                 } catch (e: Exception) {
                     if (validateTransfer) throw e
+                    // Keep other layouts readable, but protect omitted sections from a later save.
+                    lastParseFailure = e
                     android.util.Log.e("LayoutDataManager", "Failed to parse layout: $layoutName", e)
                 }
             }
@@ -866,12 +864,14 @@ class LayoutDataManager(private val context: Context) {
         
         val newRow = rows[rowIndex]
         val newKey = keyData.toMutableMap()
+        val rowMetadata = LayoutJsonUtils.rowMetadata(newRow)
         
         if (keyIndex != null && keyIndex in 0..newRow.size) {
             newRow.add(keyIndex, newKey)
         } else {
             newRow.add(newKey)
         }
+        LayoutJsonUtils.setRowMetadata(newRow, rowMetadata)
     }
     
     /**
@@ -886,7 +886,10 @@ class LayoutDataManager(private val context: Context) {
     fun updateKey(layoutKey: String, rowIndex: Int, keyIndex: Int, keyData: Map<String, Any?>): Boolean {
         val rows = getRowsRef(layoutKey) ?: return false
         return if (rowIndex in 0 until rows.size && keyIndex in 0 until rows[rowIndex].size) {
-            rows[rowIndex][keyIndex] = keyData.toMutableMap()
+            val row = rows[rowIndex]
+            val rowMetadata = LayoutJsonUtils.rowMetadata(row)
+            row[keyIndex] = keyData.toMutableMap()
+            LayoutJsonUtils.setRowMetadata(row, rowMetadata)
             true
         } else {
             false
@@ -904,7 +907,10 @@ class LayoutDataManager(private val context: Context) {
     fun deleteKey(layoutKey: String, rowIndex: Int, keyIndex: Int): Boolean {
         val rows = getRowsRef(layoutKey) ?: return false
         return if (rowIndex in 0 until rows.size && keyIndex in 0 until rows[rowIndex].size) {
-            rows[rowIndex].removeAt(keyIndex)
+            val row = rows[rowIndex]
+            val rowMetadata = LayoutJsonUtils.rowMetadata(row)
+            row.removeAt(keyIndex)
+            LayoutJsonUtils.setRowMetadata(row, rowMetadata)
             true
         } else {
             false
@@ -1002,12 +1008,14 @@ class LayoutDataManager(private val context: Context) {
      */
     fun hasChanges(): Boolean {
         pruneUnownedAuxiliaryKeys()
-        return normalizedEntries() != originalEntries ||
-            layoutHeightPercentOverrides.toSortedMap() != originalLayoutHeightPercentOverrides ||
-            layoutHeightPercentOverridesLandscape.toSortedMap() != originalLayoutHeightPercentOverridesLandscape ||
-            layoutAuxBarConfigs.toSortedMap() != originalLayoutAuxBarConfigs ||
-            layoutCandidateFilterModes.toSortedMap() != originalLayoutCandidateFilterModes ||
-            normalizedLayoutAuxBarKeys() != originalLayoutAuxBarKeys
+        // The baseline already owns deep copies. Map equality ignores insertion order
+        // and list equality still checks the order of the sections and keys.
+        return entries != originalEntries ||
+            layoutHeightPercentOverrides != originalLayoutHeightPercentOverrides ||
+            layoutHeightPercentOverridesLandscape != originalLayoutHeightPercentOverridesLandscape ||
+            layoutAuxBarConfigs != originalLayoutAuxBarConfigs ||
+            layoutCandidateFilterModes != originalLayoutCandidateFilterModes ||
+            layoutAuxBarKeys != originalLayoutAuxBarKeys
     }
     
     /**
@@ -1048,9 +1056,28 @@ class LayoutDataManager(private val context: Context) {
                     errors.add("布局 \"$layoutName\" 第 ${rowIndex + 1} 行为空")
                     return@forEachIndexed
                 }
+
+                if (LayoutJsonUtils.hasGridMetadata(row)) {
+                    runCatching { LayoutJsonUtils.layoutRowToJson(row) }
+                        .onFailure { error ->
+                            errors.add(
+                                "布局 \"$layoutName\" 第 ${rowIndex + 1} 行网格无效：${error.message ?: "布局几何数据错误"}"
+                            )
+                        }
+                }
+
+                val isFoxyObjectRow = LayoutJsonUtils.rowMetadata(row)?.get("objectForm") == true
+                if (isFoxyObjectRow) {
+                    runCatching { LayoutJsonUtils.foxyRowWidths(row) }
+                        .onFailure { error ->
+                            errors.add(
+                                "布局 \"$layoutName\" 第 ${rowIndex + 1} 行权重无效：${error.message ?: "Foxy 行权重错误"}"
+                            )
+                        }
+                }
                 
                 row.forEachIndexed { keyIndex, key ->
-                    validateKey(layoutName, rowIndex, keyIndex, key, errors)
+                    validateKey(layoutName, rowIndex, keyIndex, key, errors, isFoxyObjectRow)
                 }
             }
         }
@@ -1066,7 +1093,8 @@ class LayoutDataManager(private val context: Context) {
         rowIndex: Int,
         keyIndex: Int,
         key: Map<String, Any?>,
-        errors: MutableList<String>
+        errors: MutableList<String>,
+        foxyObjectRow: Boolean = false
     ) {
         val type = key["type"] as? String
         if (type == null) {
@@ -1116,7 +1144,7 @@ class LayoutDataManager(private val context: Context) {
         }
 
         // 验证 weight - 改进的类型检查
-        key["weight"]?.let { weight ->
+        if (!foxyObjectRow) key["weight"]?.let { weight ->
             when (weight) {
                 is Number -> {
                     val floatValue = weight.toFloat()
@@ -1444,64 +1472,9 @@ class LayoutDataManager(private val context: Context) {
      * @param rowsArray JSON 数组，包含布局行数据
      * @return 解析后的布局行列表
      */
-    fun parseLayoutRows(rowsArray: JsonArray): List<List<Map<String, Any?>>> {
-        val rows = mutableListOf<List<Map<String, Any?>>>()
-        for (i in rowsArray.indices) {
-            val rowArray = rowsArray[i].jsonArray
-            val row = mutableListOf<Map<String, Any?>>()
-            for (j in rowArray.indices) {
-                val rowElement = rowArray[j]
-                if (rowElement is JsonNull) continue
-                if (rowElement !is JsonObject) continue
+    fun parseLayoutRows(rowsArray: JsonArray): List<List<Map<String, Any?>>> =
+        LayoutJsonUtils.parseLayoutRows(rowsArray)
 
-                val keyJson = rowElement
-                val keyMap = mutableMapOf<String, Any?>()
-                keyJson.entries.forEach { (key, value) ->
-                    keyMap[key] = normalizeKeyValue(key, when (value) {
-                        is JsonObject -> value.toMap().mapValues { it.value.let { e -> LayoutJsonUtils.toAny(e) } }
-                        is JsonArray -> value.map { LayoutJsonUtils.toAny(it) }
-                        is JsonPrimitive -> {
-                            if (value.isString) value.content
-                            else value.booleanOrNull ?: value.intOrNull ?: value.doubleOrNull ?: value.content
-                        }
-                        is JsonNull -> null
-                    })
-                }
-                row.add(keyMap)
-            }
-            rows.add(row)
-        }
-        return rows
-    }
-
-    private fun normalizeKeyValue(key: String, value: Any?): Any? {
-        if (key != "weight" &&
-            key != "rowHeightPercent" &&
-            key != "textColor" &&
-            key != "altTextColor" &&
-            key != "backgroundColor" &&
-            key != "shadowColor"
-        ) return value
-        return when (value) {
-            null -> null
-            is Number -> if (key == "weight" || key == "rowHeightPercent") value.toFloat() else value.toInt()
-            is String -> {
-                value.trim()
-                    .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
-                    ?.let {
-                        if (key == "weight" || key == "rowHeightPercent") {
-                            it.toFloatOrNull()
-                        } else {
-                            // 与运行时解析、键编辑器保存同一套语义：六位 #RRGGBB 补 alpha=FF，
-                            // 否则布局管理页读入的浅色会被当成透明色，保存后键盘上看不见。
-                            ColorLiteral.parseArgb(it)
-                        }
-                    }
-            }
-            else -> null
-        }
-    }
-    
     /**
      * 深拷贝布局数据。
      *

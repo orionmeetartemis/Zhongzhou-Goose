@@ -282,13 +282,11 @@ object UpdateRepository {
         return false
     }
 
+    private val versionPattern = Regex("""\d+\.\d+\.\d+(?:-\d+)?""")
+
     private fun extractVersionNumbers(value: String): List<Int> {
-        // Only take the first numeric version segment (e.g. 0.1.2-349-gxxxx), ignore suffixes (e.g. arm64-v8a)
-        val versionPart = Regex("""(\d+\.\d+\.\d+(?:-\d+)?(?:-g[0-9a-fA-F]+)?)""").find(value)?.value
-            ?: value
-        return Regex("""\d+""").findAll(versionPart).map {
-            it.value.toIntOrNull() ?: 0
-        }.toList()
+        val versionPart = versionPattern.find(value)?.value ?: return emptyList()
+        return versionPart.split('.', '-').map { it.toIntOrNull() ?: return emptyList() }
     }
 
     private fun parseHostsMapping(content: String): Map<String, List<String>> {

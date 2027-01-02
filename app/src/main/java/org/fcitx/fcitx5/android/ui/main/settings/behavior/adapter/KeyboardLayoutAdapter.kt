@@ -5,17 +5,33 @@
 package org.fcitx.fcitx5.android.ui.main.settings.behavior.adapter
 
 import android.content.Context
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorKeyPosition
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.GridDropZone
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridOperations
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridOperations.Cell
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.KeyboardGridOperations.Grid
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog.KeyboardEditorUiBuilder
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.LayoutKeyOperations
 import com.google.android.material.button.MaterialButton
 import org.fcitx.fcitx5.android.R
@@ -24,6 +40,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.DraggableFlowLayout
 import splitties.dimensions.dp
 import org.fcitx.fcitx5.android.utils.settingsColor
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * RecyclerView adapter for displaying and editing keyboard layout rows and keys.
@@ -39,6 +56,38 @@ class KeyboardLayoutAdapter(
     private var rows: List<MutableList<MutableMap<String, Any?>>>,
     internal val listener: Listener
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    /** Static track boundaries keep hit testing stable while neighbouring views move. */
+    private inner class GridTracks(columns: Int, heights: List<Int>) {
+        val slots = arrayOfNulls<View>(columns * heights.size)
+        val rowEdges = heights.runningFold(cellGap) { top, height -> top + height + cellGap }
+
+        fun height(row: Int, span: Int) = rowEdges[row + span] - rowEdges[row] - cellGap
+
+        fun bounds(cell: Cell, out: Rect) {
+            val left = cellGap + cell.column * (cellSize + cellGap)
+            val top = rowEdges[cell.row]
+            out.set(left, top, left + cell.columnSpan * (cellSize + cellGap) - cellGap,
+                top + height(cell.row, cell.rowSpan))
+        }
+    }
+
+    private data class GridTarget(val column: Int, val row: Int, val zone: GridDropZone)
+
+    /** A grid drag is local to one grid row and never participates in ordinary row dragging. */
+    private data class GridDragState(
+        var rowIndex: Int = -1,
+        var keyIndex: Int = -1,
+        var grid: Grid? = null,
+        var tracks: GridTracks? = null,
+        var sourceView: View? = null,
+        var gridHost: GridLayout? = null,
+        var pressRawX: Float = 0f,
+        var pressRawY: Float = 0f,
+        var target: GridTarget? = null,
+        var placements: Map<Int, Cell>? = null,
+        var active: Boolean = false
+    )
+
     private data class KeyChildInfo(
         val dataIndex: Int,
         val centerX: Float,
@@ -61,6 +110,28 @@ class KeyboardLayoutAdapter(
     private var rowsRecyclerView: RecyclerView? = null
     private var rowTouchHelper: ItemTouchHelper? = null
     private val previewState = CrossRowPreviewState()
+    private val gridDragState = GridDragState()
+    private val gridLocation = IntArray(2)
+    private val gridVisibleRect = Rect()
+    private val gridCellRect = Rect()
+    private val gridDropIndicator by lazy { GradientDrawable() }
+    private val gridTouchSlop by lazy { ViewConfiguration.get(context).scaledTouchSlop }
+    private val cellSize = (context.dp(48) * context.resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()
+    private val cellGap = context.dp(4)
+
+    internal var pendingGrid: Pair<Int, Grid>? = null
+    internal var onGridOverflowPreview: (Boolean?) -> Unit = {}
+
+    // Only the overflowing section is rebound when a draft starts or ends. Check
+    // editability at event time, including for rows that were already on screen.
+    private val RowViewHolder.editablePosition: Int?
+        get() = bindingAdapterPosition.takeIf { pendingGrid == null && it in rows.indices }
+
+    private fun RowViewHolder.canInteractWithGrid(rowIndex: Int, grid: Grid): Boolean {
+        if (gridDragState.active || bindingAdapterPosition != rowIndex || rowIndex !in rows.indices) return false
+        val pending = pendingGrid ?: return !grid.overflow
+        return pending.first == rowIndex && pending.second === grid
+    }
 
     /**
      * Setup row drag trigger - must be called after adapter is created
@@ -105,6 +176,22 @@ class KeyboardLayoutAdapter(
 
         /** Called when a key is moved across rows */
         fun onKeyMovedAcrossRows(fromRow: Int, fromIndex: Int, toRow: Int, toIndex: Int)
+
+        fun onWeightConflict() {}
+
+        /** Called when the footer's grid button is clicked. */
+        fun onAddGridClick() {}
+
+        /** Called when an empty grid slot is clicked. Coordinates are zero based. */
+        fun onGridSlotClick(rowIndex: Int, column: Int, row: Int) {}
+
+        fun swapGridKeys(): Boolean = false
+
+        /** The target's zero-based anchor and the edge or center where the drag ended. */
+        fun onGridDrop(rowIndex: Int, keyIndex: Int, column: Int, row: Int, zone: GridDropZone) {}
+
+        /** Whether the footer should offer creating a new grid section. */
+        fun allowGrid(): Boolean = true
     }
 
     private companion object {
@@ -142,7 +229,12 @@ class KeyboardLayoutAdapter(
      */
     fun notifyRowInserted(position: Int) {
         notifyItemInserted(position)
-        if (position + 1 < rows.size) notifyItemRangeChanged(position + 1, rows.size - position - 1)
+        if (position + 1 < rows.size) {
+            notifyItemRangeChanged(position + 1, rows.size - position - 1)
+        } else if (position > 0) {
+            // The former last section now has a downward move target.
+            notifyItemChanged(position - 1)
+        }
         // Notify that the "add row" button position has changed
         notifyItemChanged(itemCount - 1)
     }
@@ -152,7 +244,11 @@ class KeyboardLayoutAdapter(
      */
     fun notifyRowRemoved(position: Int) {
         notifyItemRemoved(position)
-        if (position < rows.size) notifyItemRangeChanged(position, rows.size - position)
+        if (position < rows.size) {
+            notifyItemRangeChanged(position, rows.size - position)
+        } else if (position > 0) {
+            notifyItemChanged(position - 1)
+        }
         // Notify that the "add row" button position has changed
         notifyItemChanged(itemCount - 1)
     }
@@ -191,33 +287,88 @@ class KeyboardLayoutAdapter(
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(context.settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
         }
+        val rowSummary = TextView(context).apply {
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(context.settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val titleColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleColumn.addView(rowLabel)
+        titleColumn.addView(rowSummary)
         val addKeyButton = EditorUi.icon(context, R.drawable.ic_baseline_plus_24, R.string.text_keyboard_layout_add_key) { }
         val moveUpButton = EditorUi.icon(context, R.drawable.ic_baseline_arrow_upward_24, R.string.text_keyboard_layout_move_row_up) { }
         val moveDownButton = EditorUi.icon(context, R.drawable.ic_baseline_arrow_downward_24, R.string.text_keyboard_layout_move_row_down) { }
         val editRowButton = EditorUi.icon(context, R.drawable.ic_baseline_more_horiz_24, R.string.layout_editor_row_menu) { }
         header.addView(dragHandle)
-        header.addView(rowLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(titleColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(moveUpButton)
         header.addView(moveDownButton)
         header.addView(addKeyButton)
         header.addView(editRowButton)
         rowContainer.addView(header)
-        val keysFlow = DraggableFlowLayout(context)
-        rowContainer.addView(keysFlow)
+        val keysFlow = DraggableFlowLayout(context).apply {
+            setPadding(cellGap, cellGap, 0, cellGap)
+        }
+        val rowScroll = HorizontalScrollView(context).apply {
+            isFillViewport = true
+            addView(keysFlow, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        rowContainer.addView(rowScroll)
+        val gridHost = GridLayout(context).apply {
+            // Match the preview's physical column coordinates, including in RTL settings.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            isMotionEventSplittingEnabled = false
+            alignmentMode = GridLayout.ALIGN_BOUNDS
+            useDefaultMargins = false
+            setPadding(cellGap, cellGap, cellGap, cellGap)
+            visibility = View.GONE
+        }
+        val gridScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = true
+            isFillViewport = false
+            visibility = View.GONE
+            addView(gridHost, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        rowContainer.addView(gridScroll)
         val card = EditorUi.card(context, rowContainer).apply {
             layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = context.dp(12) }
         }
-        val viewHolder = RowViewHolder(card, dragHandle, keysFlow, addKeyButton, moveUpButton, moveDownButton, editRowButton, rowLabel)
+        val viewHolder = RowViewHolder(
+            card, dragHandle, keysFlow, rowScroll, gridScroll, gridHost, addKeyButton, moveUpButton,
+            moveDownButton, editRowButton, rowLabel, rowSummary
+        )
         // Setup listeners for fixed parts (called only once)
         setupRowViewHolder(viewHolder)
         return viewHolder
     }
 
     private fun createAddRowViewHolder(parent: ViewGroup): AddRowViewHolder {
-        val addRowButton = EditorUi.button(context, R.string.text_keyboard_layout_add_row, tonal = true) { listener.onAddRowClick() }.apply {
+        val addRowButton = EditorUi.button(context, R.string.text_keyboard_layout_add_row, tonal = true) {
+            if (pendingGrid == null) listener.onAddRowClick()
+        }.apply {
             setIconResource(R.drawable.ic_baseline_plus_24)
-            minWidth = context.dp(160)
+            minWidth = 0
+            minimumWidth = 0
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        }
+        val addGridButton = EditorUi.button(context, R.string.structure_grid_add, tonal = true) {
+            if (pendingGrid == null) listener.onAddGridClick()
+        }.apply {
+            setIconResource(R.drawable.ic_baseline_plus_24)
+            minWidth = 0
+            minimumWidth = 0
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            visibility = if (listener.allowGrid()) View.VISIBLE else View.GONE
         }
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -227,26 +378,32 @@ class KeyboardLayoutAdapter(
                 RecyclerView.LayoutParams.MATCH_PARENT,
                 RecyclerView.LayoutParams.WRAP_CONTENT
             )
-            addView(addRowButton, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
+            addView(addRowButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(addGridButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = context.dp(8)
+            })
         }
-        return AddRowViewHolder(container, addRowButton)
+        return AddRowViewHolder(container, addRowButton, addGridButton)
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (holder) {
             is RowViewHolder -> {
-                // Rebind keys (listeners for fixed parts like delete button are already set in createRowViewHolder)
-                holder.rowLabel.text = context.getString(R.string.layout_editor_row_title, position + 1)
-                bindRowActions(holder, position)
-                bindRowKeys(holder, position)
+                if (gridDragState.gridHost === holder.gridHost) finishGridDrag(commit = false)
+                val grid = pendingGrid?.takeIf { it.first == position }?.second ?: KeyboardGridOperations.grid(rows[position])
+                bindRowActions(holder, position, grid)
+                bindRowKeys(holder, position, grid)
             }
             is AddRowViewHolder -> {
-                // Add row button doesn't need binding, click listener is set in onCreateViewHolder
+                // Keep this dynamic in case the host changes which layout sections are available.
+                holder.addGridButton.visibility = if (listener.allowGrid()) View.VISIBLE else View.GONE
             }
         }
+    }
+
+    override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
+        if (holder is RowViewHolder && gridDragState.gridHost === holder.gridHost) finishGridDrag(commit = false)
+        super.onViewDetachedFromWindow(holder)
     }
 
     /**
@@ -255,22 +412,23 @@ class KeyboardLayoutAdapter(
      */
     private fun setupRowViewHolder(holder: RowViewHolder) {
         holder.editButton.setOnClickListener { anchor ->
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let { listener.onRowMenuClick(it, anchor) }
+            holder.editablePosition?.let { listener.onRowMenuClick(it, anchor) }
         }
         holder.dragHandle.setOnClickListener {
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let(listener::onEditRowClick)
+            holder.editablePosition?.let(listener::onEditRowClick)
         }
         holder.rowLabel.setOnClickListener {
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let(listener::onEditRowClick)
+            holder.editablePosition?.let(listener::onEditRowClick)
         }
+        holder.rowSummary.setOnClickListener { holder.rowLabel.performClick() }
         holder.addKeyButton.setOnClickListener {
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let(listener::onAddKeyClick)
+            holder.editablePosition?.let(listener::onAddKeyClick)
         }
         holder.moveUpButton.setOnClickListener {
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let(listener::onMoveRowUpClick)
+            holder.editablePosition?.let(listener::onMoveRowUpClick)
         }
         holder.moveDownButton.setOnClickListener {
-            holder.bindingAdapterPosition.takeIf { it in rows.indices }?.let(listener::onMoveRowDownClick)
+            holder.editablePosition?.let(listener::onMoveRowDownClick)
         }
 
         var downOnKeyChip = false
@@ -278,15 +436,10 @@ class KeyboardLayoutAdapter(
             if (holder.keysFlow is DraggableFlowLayout && holder.keysFlow.isDragging) {
                 false
             } else {
-                val adapterPosition = holder.bindingAdapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    rowsRecyclerView?.findViewHolderForAdapterPosition(adapterPosition)?.let { viewHolder ->
-                        rowTouchHelper?.startDrag(viewHolder)
-                        true
-                    } ?: false
-                } else {
-                    false
-                }
+                holder.editablePosition?.let { rowsRecyclerView?.findViewHolderForAdapterPosition(it) }?.let {
+                    rowTouchHelper?.startDrag(it)
+                    true
+                } ?: false
             }
         }
 
@@ -310,17 +463,45 @@ class KeyboardLayoutAdapter(
 
     }
 
-    private fun bindRowActions(holder: RowViewHolder, position: Int) {
+    private fun bindRowActions(holder: RowViewHolder, position: Int, grid: Grid?) {
+        val row = rows.getOrNull(position).orEmpty()
+        val title = if (grid == null) R.string.layout_editor_row_title else R.string.structure_grid_title
+        holder.rowLabel.text = context.getString(title, position + 1)
         holder.editButton.contentDescription = "${holder.rowLabel.text} · ${context.getString(R.string.layout_editor_row_menu)}"
         holder.moveUpButton.visibility = if (position > 0) View.VISIBLE else View.GONE
         holder.moveDownButton.visibility = if (position < rows.lastIndex) View.VISIBLE else View.GONE
+        holder.addKeyButton.visibility = if (grid == null) View.VISIBLE else View.GONE
+        val overflow = grid?.overflow == true
+        holder.rowSummary.text = if (overflow) context.getString(R.string.layout_editor_grid_overflow) else buildRowSummary(row, grid)
+        holder.rowSummary.setTextColor(context.settingsColor(
+            if (overflow) androidx.appcompat.R.attr.colorError else com.google.android.material.R.attr.colorOnSurfaceVariant
+        ))
+        holder.rowSummary.visibility = if (holder.rowSummary.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     /**
      * Bind keys in a row (can be called multiple times for partial refresh).
      */
-    private fun bindRowKeys(holder: RowViewHolder, position: Int) {
+    private fun bindRowKeys(holder: RowViewHolder, position: Int, grid: Grid?) {
         val row = rows[position]
+        if (holder.boundRow !== row) {
+            holder.rowScroll.scrollTo(0, 0)
+            holder.gridScroll.scrollTo(0, 0)
+            holder.boundRow = row
+        }
+        if (grid != null) {
+            holder.rowScroll.visibility = View.GONE
+            holder.keysFlow.visibility = View.GONE
+            holder.gridScroll.visibility = View.VISIBLE
+            holder.gridHost.visibility = View.VISIBLE
+            bindGrid(holder, position, grid)
+            return
+        }
+        holder.rowScroll.visibility = View.VISIBLE
+        holder.keysFlow.visibility = View.VISIBLE
+        holder.gridHost.removeAllViews()
+        holder.gridScroll.visibility = View.GONE
+        holder.gridHost.visibility = View.GONE
 
         // Setup drag listener for key reordering (once per row, not per key)
         if (holder.keysFlow is DraggableFlowLayout && holder.keysFlow.onDragListener == null) {
@@ -357,12 +538,17 @@ class KeyboardLayoutAdapter(
                     }
                 }
 
-                override fun onDragEnded(view: View, position: Int) {
+                override fun onDragEnded(view: View, position: Int, cancelled: Boolean) {
                     val adapterPosition = holder.bindingAdapterPosition
-                    if (adapterPosition != RecyclerView.NO_POSITION) {
-                        val movedByPreview = commitCrossRowPreviewIfNeeded()
-                        if (!movedByPreview) {
-                            val flow = holder.keysFlow
+                    if (cancelled) {
+                        restoreSourceOrder()
+                    } else if (adapterPosition != RecyclerView.NO_POSITION) {
+                        val flow = holder.keysFlow
+                        val releasedRow = detectTargetRowIndex(
+                            holder, view, adapterPosition, flow.lastTouchRawX, flow.lastTouchRawY
+                        )
+                        val handled = releasedRow == previewState.targetRow && commitCrossRowPreviewIfNeeded()
+                        if (!handled) {
                             maybeMoveDraggedKeyAcrossRows(
                                 holder = holder,
                                 dragView = view,
@@ -372,8 +558,8 @@ class KeyboardLayoutAdapter(
                                 touchRawY = flow.lastTouchRawY
                             )
                         }
-                        listener.onKeyDragEnded(adapterPosition)
                     }
+                    if (adapterPosition != RecyclerView.NO_POSITION) listener.onKeyDragEnded(adapterPosition)
                     holder.keysFlow.setInternalReorderSuppressed(false)
                     clearCrossRowPreviewAndRefresh()
                 }
@@ -381,6 +567,11 @@ class KeyboardLayoutAdapter(
         }
 
         val displayRow = buildDisplayRowForPreview(position, row)
+        val widths = LayoutKeyUi.rowWidths(displayRow)
+        val objectRow = LayoutJsonUtils.rowMetadata(row)?.get("objectForm") == true
+        // Match a narrow row key to one grid cell. Keep wider keys proportional.
+        val narrowest = widths.filter { it > 0f }.minOrNull() ?: 1f
+        val stripWidth = cellSize / narrowest.coerceAtLeast(0.1f)
 
         // Reuse the chips already in this row. bindRowKeys runs on every partial refresh —
         // roughly every 100ms while a key is being dragged — and it used to removeAllViews()
@@ -395,16 +586,21 @@ class KeyboardLayoutAdapter(
         displayRow.forEachIndexed { keyIndex, key ->
             val actualKeyIndex = resolveActualKeyIndex(position, keyIndex)
             val keyChip = flow.getChildAt(keyIndex) as? TextView ?: TextView(context).also { created ->
+                // Flow can start a drag from a held MOVE independently of the child's long click.
+                created.setOnTouchListener { _, event ->
+                    if (pendingGrid != null && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        (flow as? DraggableFlowLayout)?.cancelPendingDrag()
+                    }
+                    false
+                }
                 flow.addView(
                     created,
                     keyIndex,
                     ViewGroup.MarginLayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                        cellSize,
+                        cellSize
                     ).apply {
-                        rightMargin = context.dp(6)
-                        bottomMargin = context.dp(4)
-                        topMargin = context.dp(4)
+                        rightMargin = cellGap
                     }
                 )
             }
@@ -418,34 +614,381 @@ class KeyboardLayoutAdapter(
                 translationY = 0f
                 isEnabled = true
                 alpha = 1f
-                text = buildKeyLabel(key)
-                textSize = 14f
-                minHeight = context.dp(56)
-                setTypeface(null, android.graphics.Typeface.NORMAL)
-                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                gravity = Gravity.CENTER
-                // Reuse this chip's own drawable and only restyle it; a reused chip may have
-                // switched between the macro and normal style, so the style is re-applied every
-                // time (see E7).
-                val customized = LayoutKeyUi.hasCustomizedProperties(key)
-                // Structure is an inventory: use equal cells, independent of the real key width.
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                val desiredWidth = context.dp(64)
-                if (layoutParams.width != desiredWidth || layoutParams.height != context.dp(56)) {
-                    layoutParams = layoutParams.apply { width = desiredWidth; height = context.dp(56) }
+                val desiredWidth = (stripWidth * widths[keyIndex].coerceIn(0f, 1f)).roundToInt()
+                    .coerceAtLeast(cellSize)
+                if (layoutParams.width != desiredWidth) {
+                    layoutParams = layoutParams.apply { width = desiredWidth }
                 }
-                contentDescription = if (customized) context.getString(R.string.text_keyboard_layout_customized_key, text) else text
+                val label = buildKeyLabel(key)
+                val typeLabel = localizedType(key)
+                val weightText = key["weight"]?.toString()
+                    ?: if (objectRow) "1" else LayoutKeyUi.defaultWeight(key["type"] as? String).toString()
+                val detail = context.getString(R.string.structure_key_type_weight, typeLabel, weightText)
+                bindKeyText(desiredWidth, label, typeLabel, weightText)
+                val customized = LayoutKeyUi.hasCustomizedProperties(key)
+                val description = "$label · $detail"
+                contentDescription = if (customized) context.getString(R.string.text_keyboard_layout_customized_key, description) else description
                 EditorUi.tile(this, emphasized = customized, customized = customized)
+                setOnLongClickListener {
+                    if (pendingGrid != null) return@setOnLongClickListener false
+                    (holder.keysFlow as? DraggableFlowLayout)?.startDragForView(this)
+                    true
+                }
                 setOnClickListener {
-                    val adapterPosition = holder.bindingAdapterPosition
-                    if (adapterPosition != RecyclerView.NO_POSITION && actualKeyIndex >= 0) {
-                        listener.onKeyClick(adapterPosition, actualKeyIndex)
-                    }
+                    if (actualKeyIndex >= 0) holder.editablePosition?.let { listener.onKeyClick(it, actualKeyIndex) }
                 }
             }
         }
 
+    }
+
+    private fun localizedType(key: Map<String, Any?>): String {
+        val type = key["type"] as? String ?: return "?"
+        val index = KeyboardEditorUiBuilder.KEY_TYPES.indexOf(type)
+        return KeyboardEditorUiBuilder.KEY_TYPE_LABELS.getOrNull(index)?.let { context.getString(it) } ?: type
+    }
+
+    private fun buildRowSummary(row: List<MutableMap<String, Any?>>, grid: Grid?): String {
+        if (grid != null) {
+            return context.getString(R.string.structure_grid_summary, grid.settings.columns, grid.settings.rows, row.size)
+        }
+        if (row.isEmpty()) return context.getString(R.string.structure_row_summary_empty)
+        val typeSummary = row
+            .groupingBy(::localizedType)
+            .eachCount()
+            .entries
+            .joinToString(", ") { (type, count) -> if (count == 1) type else "$type × $count" }
+        val customized = row.count(LayoutKeyUi::hasCustomizedProperties)
+        val details = if (customized == 0) typeSummary else
+            context.getString(R.string.structure_row_summary_customized, typeSummary, customized)
+        return context.getString(R.string.structure_row_summary, row.size, details)
+    }
+
+    private fun TextView.bindKeyText(chipWidth: Int, label: String, detail: String, weight: String? = null) {
+        textSize = 13f
+        includeFontPadding = false
+        maxLines = if (weight == null) 2 else 3
+        gravity = Gravity.CENTER
+        setPadding(context.dp(2), context.dp(1), context.dp(2), context.dp(1))
+        val available = (chipWidth - paddingLeft - paddingRight).toFloat()
+        val detailScale = 0.8f
+        val shown = TextUtils.ellipsize(label.replace('\n', ' '), paint, available, TextUtils.TruncateAt.END)
+        text = SpannableStringBuilder(shown).apply {
+            append('\n')
+            val start = length
+            append(TextUtils.ellipsize(detail, paint, available / detailScale, TextUtils.TruncateAt.END))
+            if (weight != null) {
+                val value = context.getString(R.string.structure_key_weight, weight)
+                append('\n').append(TextUtils.ellipsize(value, paint, available / detailScale, TextUtils.TruncateAt.END))
+            }
+            setSpan(RelativeSizeSpan(detailScale), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Render one grid row. A cell not covered by a key remains an explicit add button. */
+    private fun bindGrid(holder: RowViewHolder, rowIndex: Int, geometry: Grid) {
+        val grid = geometry.settings
+        val columns = geometry.width
+        val normalizedHeights = if (grid.rowHeights.isEmpty()) {
+            List(grid.rows) { cellSize }
+        } else {
+            val totalWeight = grid.rowHeights.sumOf { it.toDouble() }
+            // Scale tracks together so short rows remain tappable. Bound extreme ratios
+            // in the editor only. The keyboard uses the exact source proportions.
+            val totalHeight = (cellSize * totalWeight / grid.rowHeights.min())
+                .coerceAtMost(2.0 * cellSize * grid.rows)
+            var previousBoundary = 0
+            var cumulativeWeight = 0.0
+            grid.rowHeights.mapIndexed { index, weight ->
+                cumulativeWeight += weight
+                val boundary = if (index == grid.rowHeights.lastIndex) {
+                    totalHeight.roundToInt()
+                } else {
+                    (totalHeight * cumulativeWeight / totalWeight).roundToInt()
+                }
+                val trackHeight = boundary - previousBoundary
+                previousBoundary = boundary
+                trackHeight.coerceAtLeast(cellSize)
+            }
+        }
+        val contentWidth = holder.gridHost.paddingLeft + holder.gridHost.paddingRight +
+            columns * cellSize + (columns - 1) * cellGap
+        holder.gridHost.layoutParams = holder.gridHost.layoutParams.apply { width = contentWidth }
+        // GridLayout validates existing children against the new dimensions.
+        // Clear first so a recycled large grid can safely become a smaller grid.
+        holder.gridHost.removeAllViews()
+        holder.gridHost.columnCount = columns
+        holder.gridHost.rowCount = grid.rows
+
+        val tracks = GridTracks(columns, normalizedHeights)
+        geometry.cells.forEachIndexed { keyIndex, cell ->
+            val chipWidth = cellSize * cell.columnSpan + cellGap * (cell.columnSpan - 1)
+            val keyChip = createGridKeyChip(holder, rowIndex, keyIndex, geometry, tracks, chipWidth)
+            holder.gridHost.addView(keyChip, GridLayout.LayoutParams(
+                // Baseline alignment can push a track down when its labels use different scripts.
+                GridLayout.spec(cell.row, cell.rowSpan, GridLayout.TOP),
+                GridLayout.spec(cell.column, cell.columnSpan)
+            ).apply {
+                width = chipWidth
+                height = tracks.height(cell.row, cell.rowSpan)
+                rightMargin = if (cell.column + cell.columnSpan < columns) cellGap else 0
+                bottomMargin = if (cell.row + cell.rowSpan < grid.rows) cellGap else 0
+            })
+        }
+        for (row in 0 until grid.rows) {
+            // Blank space beyond the configured width is never an add slot.
+            for (column in 0 until grid.columns) {
+                if (geometry.owner(column, row) != -1) continue
+                val slot = TextView(context).apply {
+                    text = if (geometry.overflow) "" else "+"
+                    textSize = 18f
+                    gravity = Gravity.CENTER
+                    setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
+                    contentDescription = context.getString(
+                        R.string.structure_grid_empty_slot, rowIndex + 1, row + 1, column + 1
+                    )
+                    setOnClickListener {
+                        holder.editablePosition?.let { listener.onGridSlotClick(it, column, row) }
+                    }
+                    isEnabled = !geometry.overflow
+                    EditorUi.tile(this, emphasized = false)
+                }
+                tracks.slots[row * columns + column] = slot
+                holder.gridHost.addView(slot, GridLayout.LayoutParams(
+                    GridLayout.spec(row, GridLayout.TOP), GridLayout.spec(column)
+                ).apply {
+                    width = cellSize
+                    height = normalizedHeights[row]
+                    rightMargin = if (column + 1 < columns) cellGap else 0
+                    bottomMargin = if (row + 1 < grid.rows) cellGap else 0
+                })
+            }
+        }
+    }
+
+    private fun createGridKeyChip(
+        holder: RowViewHolder, rowIndex: Int, keyIndex: Int, grid: Grid, tracks: GridTracks, chipWidth: Int
+    ): TextView =
+        TextView(context).apply {
+            val cell = grid.cells[keyIndex]
+            val key = rows[rowIndex][keyIndex]
+            val customized = LayoutKeyUi.hasCustomizedProperties(key)
+            val type = localizedType(key)
+            val label = buildKeyLabel(key)
+            val detail = if (cell.columnSpan > 1 || cell.rowSpan > 1) {
+                context.getString(R.string.structure_grid_span, cell.columnSpan, cell.rowSpan)
+            } else type
+            bindKeyText(chipWidth, label, detail)
+            val description = context.getString(R.string.structure_grid_key, label, type,
+                cell.row + 1, cell.column + 1, cell.columnSpan, cell.rowSpan)
+            contentDescription = if (customized) context.getString(R.string.text_keyboard_layout_customized_key, description) else description
+            EditorUi.tile(this, emphasized = customized, customized = customized)
+            if (cell.column + cell.columnSpan > grid.settings.columns) {
+                setTextColor(context.settingsColor(androidx.appcompat.R.attr.colorError))
+            }
+            setOnClickListener {
+                if (holder.canInteractWithGrid(rowIndex, grid)) listener.onKeyClick(rowIndex, keyIndex)
+            }
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        if (!gridDragState.active) {
+                            gridDragState.pressRawX = event.rawX
+                            gridDragState.pressRawY = event.rawY
+                            // Keep the press with the chip until the user either holds for a
+                            // drag or moves far enough to start an ordinary horizontal scroll.
+                            // Without this initial hand-off, a small pre-long-press movement can
+                            // be intercepted by HorizontalScrollView and cancel the long press.
+                            view.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (gridDragState.active && gridDragState.sourceView === view) {
+                            updateGridDrag(event.rawX, event.rawY)
+                            true
+                        } else if (!gridDragState.active &&
+                            maxOf(
+                                abs(event.rawX - gridDragState.pressRawX),
+                                abs(event.rawY - gridDragState.pressRawY)
+                            ) > gridTouchSlop
+                        ) {
+                            // Let the scroll container take over an intentional swipe. The next
+                            // move is then eligible for HorizontalScrollView interception.
+                            view.parent?.requestDisallowInterceptTouchEvent(false)
+                            false
+                        } else {
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (gridDragState.active && gridDragState.sourceView === view) {
+                            // Recompute from the UP event. A final MOVE is not guaranteed
+                            // before release, especially when the finger crosses a cell
+                            // boundary during the last frame.
+                            updateGridDrag(event.rawX, event.rawY)
+                            finishGridDrag(commit = true)
+                            true
+                        } else {
+                            view.parent?.requestDisallowInterceptTouchEvent(false)
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (gridDragState.active && gridDragState.sourceView === view) {
+                            finishGridDrag(commit = false)
+                            true
+                        } else {
+                            view.parent?.requestDisallowInterceptTouchEvent(false)
+                            false
+                        }
+                    }
+                    else -> gridDragState.active && gridDragState.sourceView === view
+                }
+            }
+            setOnLongClickListener {
+                if (!holder.canInteractWithGrid(rowIndex, grid)) {
+                    false
+                } else {
+                    startGridDrag(
+                        rowIndex = rowIndex,
+                        keyIndex = keyIndex,
+                        grid = grid,
+                        tracks = tracks,
+                        view = this,
+                        host = holder.gridHost
+                    )
+                    true
+                }
+            }
+        }
+
+    private fun startGridDrag(rowIndex: Int, keyIndex: Int, grid: Grid, tracks: GridTracks, view: View, host: GridLayout) {
+        if (gridDragState.active || rowIndex !in rows.indices) return
+        gridDragState.apply {
+            this.rowIndex = rowIndex
+            this.keyIndex = keyIndex
+            this.grid = grid
+            this.tracks = tracks
+            sourceView = view
+            gridHost = host
+            active = true
+        }
+        view.apply {
+            isPressed = false
+            alpha = 0.72f
+            translationZ = context.dp(8).toFloat()
+        }
+        host.parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    private fun updateGridDrag(rawX: Float, rawY: Float) {
+        val state = gridDragState
+        val source = state.sourceView ?: return
+        val host = state.gridHost ?: return
+        val grid = state.grid ?: return
+        val tracks = state.tracks ?: return
+        source.translationX = rawX - state.pressRawX
+        source.translationY = rawY - state.pressRawY
+        host.getLocationOnScreen(gridLocation)
+        val x = rawX - gridLocation[0]
+        val y = rawY - gridLocation[1]
+        if (!host.getLocalVisibleRect(gridVisibleRect) || x < gridVisibleRect.left || x >= gridVisibleRect.right ||
+            y < gridVisibleRect.top || y >= gridVisibleRect.bottom) return setGridDragTarget(null)
+
+        // Split the gutters between adjacent tracks so releasing on a seam still inserts.
+        val column = ((x - cellGap / 2f) / (cellSize + cellGap)).toInt().coerceIn(0, grid.width - 1)
+        val row = tracks.rowEdges.indexOfLast { it <= y + cellGap / 2f }.coerceIn(0, grid.settings.rows - 1)
+        val target = grid.cells.getOrNull(grid.owner(column, row))
+        if (target == null) return setGridDragTarget(GridTarget(column, row, GridDropZone.CENTER))
+        tracks.bounds(target, gridCellRect)
+        val zone = grid.zoneAt(state.keyIndex, target.column, target.row,
+            ((x - gridCellRect.left) / gridCellRect.width()).coerceIn(0f, 1f), listener.swapGridKeys())
+        setGridDragTarget(GridTarget(target.column, target.row, zone))
+    }
+
+    private fun previewGridKeys(host: GridLayout, tracks: GridTracks, placements: Map<Int, Cell>, reset: Boolean) {
+        // Key children precede the empty-slot buttons and retain their source array indices.
+        for ((index, cell) in placements) {
+            for (y in cell.row until cell.row + cell.rowSpan) {
+                for (x in cell.column until minOf(cell.column + cell.columnSpan, host.columnCount)) {
+                    tracks.slots[y * host.columnCount + x]?.alpha = if (reset) 1f else 0f
+                }
+            }
+            if (index == gridDragState.keyIndex) continue
+            val child = host.getChildAt(index)
+            if (reset) {
+                child.translationX = 0f
+                child.translationY = 0f
+                child.scaleX = 1f
+                child.scaleY = 1f
+            } else {
+                tracks.bounds(cell, gridCellRect)
+                child.translationX = gridCellRect.exactCenterX() - (child.left + child.right) / 2f
+                child.translationY = gridCellRect.exactCenterY() - (child.top + child.bottom) / 2f
+                child.scaleX = gridCellRect.width().toFloat() / child.width
+                child.scaleY = gridCellRect.height().toFloat() / child.height
+            }
+        }
+    }
+
+    private fun setGridDragTarget(target: GridTarget?) {
+        val state = gridDragState
+        if (state.target == target) return
+        val host = state.gridHost ?: return
+        val grid = state.grid ?: return
+        val tracks = state.tracks ?: return
+        host.overlay.remove(gridDropIndicator)
+        state.placements?.let { previewGridKeys(host, tracks, it, reset = true) }
+        state.target = target
+        state.placements = null
+        if (target == null) return onGridOverflowPreview(null)
+        val changes = grid.placements(state.keyIndex, target.column, target.row, target.zone)
+        val overflow = changes == null || grid.widthAfter(changes) > grid.settings.columns
+        onGridOverflowPreview(overflow)
+        if (changes != null) {
+            val landing = changes[state.keyIndex] ?: return
+            state.placements = changes
+            previewGridKeys(host, tracks, changes, reset = false)
+            tracks.bounds(landing, gridCellRect)
+        }
+        val color = context.settingsColor(if (overflow) androidx.appcompat.R.attr.colorError else android.R.attr.colorAccent)
+        gridDropIndicator.apply {
+            cornerRadius = context.dp(12).toFloat()
+            setColor(ColorUtils.setAlphaComponent(color, if (overflow) 0 else 48))
+            setStroke(context.dp(if (overflow) 3 else 2), color)
+            setBounds(if (overflow) gridVisibleRect else gridCellRect)
+        }
+        host.overlay.add(gridDropIndicator)
+    }
+
+    private fun finishGridDrag(commit: Boolean) {
+        val state = gridDragState
+        if (!state.active) return
+        val source = state.sourceView
+        val rowIndex = state.rowIndex
+        val keyIndex = state.keyIndex
+        val target = state.target.takeIf { state.placements != null }
+        val host = state.gridHost
+        setGridDragTarget(null)
+        source?.apply {
+            alpha = 1f
+            translationX = 0f
+            translationY = 0f
+            translationZ = 0f
+            isPressed = false
+        }
+        host?.parent?.requestDisallowInterceptTouchEvent(false)
+        state.active = false
+        state.sourceView = null
+        state.gridHost = null
+        state.rowIndex = -1
+        state.keyIndex = -1
+        state.grid = null
+        state.tracks = null
+        if (commit && target != null && rowIndex in rows.indices && keyIndex >= 0) {
+            listener.onGridDrop(rowIndex, keyIndex, target.column, target.row, target.zone)
+        }
     }
 
     private fun buildDisplayRowForPreview(
@@ -499,7 +1042,6 @@ class KeyboardLayoutAdapter(
 
         val sourceRow = rows[currentRowIndex]
         if (currentIndex !in sourceRow.indices) return
-        val targetRow = rows[targetRowIndex]
         val rawX = touchRawX ?: run {
             val dragLoc = IntArray(2)
             dragView.getLocationOnScreen(dragLoc)
@@ -511,20 +1053,26 @@ class KeyboardLayoutAdapter(
             dragLoc[1] + dragView.height / 2f
         }
         val safeInsertIndex = computeInsertIndexForRow(targetRowIndex, rawX, rawY, holder.keysFlow.width)
-        val moved = LayoutKeyOperations.move(
-            rows,
-            EditorKeyPosition(currentRowIndex, currentIndex),
-            EditorKeyPosition(targetRowIndex, safeInsertIndex)
-        ) ?: return
+        moveAcrossRows(EditorKeyPosition(currentRowIndex, currentIndex), EditorKeyPosition(targetRowIndex, safeInsertIndex))
+    }
 
-        notifyItemChanged(currentRowIndex)
-        notifyItemChanged(targetRowIndex)
-        listener.onKeyMovedAcrossRows(
-            currentRowIndex,
-            currentIndex,
-            targetRowIndex,
-            moved.key
-        )
+    private fun moveAcrossRows(source: EditorKeyPosition, target: EditorKeyPosition) {
+        val moved = LayoutKeyOperations.move(rows, source, target) {
+            restoreSourceOrder()
+            listener.onWeightConflict()
+        } ?: return
+        notifyItemChanged(source.row)
+        notifyItemChanged(target.row)
+        listener.onKeyMovedAcrossRows(source.row, source.key, target.row, moved.key)
+    }
+
+    /** The ordinary strip reorders live, even before the drag crosses into another row. */
+    private fun restoreSourceOrder() {
+        val row = rows.getOrNull(previewState.initialRow) ?: return
+        val from = previewState.currentIndex
+        val to = previewState.initialIndex
+        if (from == to || to !in row.indices || row.getOrNull(from) !== previewState.draggedKey) return
+        listener.onKeyPositionChanged(previewState.initialRow, from, to)
     }
 
     private fun updateCrossRowPreview(
@@ -578,14 +1126,11 @@ class KeyboardLayoutAdapter(
         if (sourceRowIndex == targetRowIndex) return false
 
         val safeTargetIndex = targetIndex.coerceIn(0, rows[targetRowIndex].size)
-        val moved = LayoutKeyOperations.move(
-            rows,
+        moveAcrossRows(
             EditorKeyPosition(sourceRowIndex, sourceIndex),
             EditorKeyPosition(targetRowIndex, safeTargetIndex)
-        ) ?: return false
-        notifyItemChanged(sourceRowIndex)
-        notifyItemChanged(targetRowIndex)
-        listener.onKeyMovedAcrossRows(sourceRowIndex, sourceIndex, targetRowIndex, moved.key)
+        )
+        // The release was handled even if the row rejected the key's weight.
         return true
     }
 
@@ -627,18 +1172,30 @@ class KeyboardLayoutAdapter(
             ?.let { rv.getChildViewHolder(it) as? RowViewHolder }
             ?.bindingAdapterPosition
             ?.takeIf { it in rows.indices }
-        if (rowFromCenter != null) return rowFromCenter
+        if (rowFromCenter != null) {
+            return if (LayoutJsonUtils.isGridRow(rows[rowFromCenter])) currentRowIndex else rowFromCenter
+        }
 
         val threshold = context.dp(12).toFloat()
         return when {
-            dragView.y < -threshold && currentRowIndex > 0 -> currentRowIndex - 1
-            dragView.y + dragView.height > holder.keysFlow.height + threshold && currentRowIndex < rows.lastIndex -> currentRowIndex + 1
+            dragView.y < -threshold -> nearestOrdinaryRow(currentRowIndex, -1)
+            dragView.y + dragView.height > holder.keysFlow.height + threshold -> nearestOrdinaryRow(currentRowIndex, 1)
             else -> currentRowIndex
         }
     }
 
+    private fun nearestOrdinaryRow(start: Int, step: Int): Int {
+        var candidate = start + step
+        while (candidate in rows.indices) {
+            if (!LayoutJsonUtils.isGridRow(rows[candidate])) return candidate
+            candidate += step
+        }
+        return start
+    }
+
     private fun computeInsertIndexForRow(targetRowIndex: Int, rawX: Float, rawY: Float, fallbackFlowWidth: Int): Int {
         val targetRow = rows.getOrNull(targetRowIndex) ?: return 0
+        if (LayoutJsonUtils.isGridRow(targetRow)) return 0
         val targetSize = targetRow.size
         if (targetSize == 0) return 0
 
@@ -654,7 +1211,7 @@ class KeyboardLayoutAdapter(
             val keyChildCount = targetFlow.childCount
             if (keyChildCount > 0) {
                 val hasPreviewPlaceholder =
-                    previewState.targetRow == targetRowIndex &&
+                    keyChildCount > targetSize && previewState.targetRow == targetRowIndex &&
                         previewState.targetRow != previewState.currentRow &&
                         previewState.targetIndex in 0..targetSize
                 var dataIndexCursor = 0
@@ -760,14 +1317,16 @@ class KeyboardLayoutAdapter(
             "MacroKey" -> {
                 // 与运行时渲染一致：显式设置的 displayText 优先，未设置时回落到 label。
                 // displayText 若是按子模式分组的 Map，这里没有子模式上下文，取 "default" 项。
-                val label = key["label"] as? String ?: "M"
+                val label = (key["label"] as? String).orEmpty()
                 val displayText = when (val raw = key["displayText"]) {
                     is String -> raw
                     is Map<*, *> -> raw["default"] as? String
                     else -> null
                 }
-                displayText?.takeIf { it.isNotEmpty() }
-                    ?: label.ifEmpty { "M" }
+                displayText?.takeIf { it.isNotEmpty() } ?: label.ifEmpty {
+                    if (LayoutJsonUtils.hasGridDimensions(key)) context.getString(R.string.structure_grid_unlabeled_key)
+                    else "M"
+                }
             }
             else -> type
         }
@@ -794,12 +1353,17 @@ class KeyboardLayoutAdapter(
         val container: ViewGroup,
         val dragHandle: View,
         val keysFlow: ViewGroup,
+        val rowScroll: HorizontalScrollView,
+        val gridScroll: HorizontalScrollView,
+        val gridHost: GridLayout,
         val addKeyButton: View,
         val moveUpButton: View,
         val moveDownButton: View,
         val editButton: View,
-        val rowLabel: TextView
+        val rowLabel: TextView,
+        val rowSummary: TextView
     ) : RecyclerView.ViewHolder(container) {
+        internal var boundRow: List<Map<String, Any?>>? = null
         private val cardBackground = (container as? MaterialCardView)?.cardBackgroundColor
 
         /** Highlight a dragged row without replacing MaterialCardView's shaped background. */
@@ -819,6 +1383,7 @@ class KeyboardLayoutAdapter(
      */
     data class AddRowViewHolder(
         val container: LinearLayout,
-        val addRowButton: TextView
+        val addRowButton: TextView,
+        val addGridButton: TextView
     ) : RecyclerView.ViewHolder(container)
 }

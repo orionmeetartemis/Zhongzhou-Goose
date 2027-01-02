@@ -22,6 +22,15 @@ interface IFcitxRemoteService {
        long timestamp,
        boolean sensitive
     );
+    void importRemoteClipboardEntryWithUriTag(
+       String text,
+       String originalText,
+       String originalRootUri,
+       String type,
+       long timestamp,
+       boolean sensitive,
+       boolean uriEntry
+    );
 
 
 }

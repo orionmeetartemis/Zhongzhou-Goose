@@ -62,12 +62,15 @@ class WebDavSyncStateStore(private val file: File) {
     }
 
     companion object {
-        /** Keep merge history separate for each WebDAV collection and account. */
-        fun fileForTarget(directory: File, config: WebDavConfig): File {
+        // A remote-only history cannot prove which local profile wrote the last snapshot.
+        // Re-establish that baseline after Rime's initial sync instead of trusting it on upgrade.
+        fun fileForTarget(directory: File, config: WebDavConfig, target: WebDavRimeSync.Target): File {
             val identity = listOf(
                 config.normalizedBaseUrl,
                 config.normalizedRemoteDir,
-                config.username.trim()
+                config.username.trim(),
+                target.root.canonicalPath,
+                target.syncId
             ).joinToString("\u0000")
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(identity.toByteArray(StandardCharsets.UTF_8))

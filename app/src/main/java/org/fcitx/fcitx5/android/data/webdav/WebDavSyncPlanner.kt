@@ -11,7 +11,9 @@ data class SyncRecord(
     val remoteEtag: String? = null,
     val remoteModified: Long = 0L,
     /** SHA-256 of the local content at the last sync; `null` for records written by older builds. */
-    val localSha256: String? = null
+    val localSha256: String? = null,
+    /** Older records and servers that omit getcontentlength have no size observation. */
+    val remoteSize: Long? = null
 )
 
 data class LocalSnapshot(
@@ -23,7 +25,15 @@ data class LocalSnapshot(
 
 data class RemoteSnapshot(val size: Long, val lastModified: Long, val etag: String?)
 
+// If-Match requires one strong entity-tag, not a list of tags or a weak validator.
+internal fun isStrongEtag(tag: String?): Boolean =
+    tag != null && tag.length >= 2 && tag.first() == '"' && tag.last() == '"' &&
+        (1 until tag.lastIndex).all { tag[it] == '!' || tag[it] in '#'..'~' || tag[it].code in 128..255 }
+
 enum class SyncAction {
+    /** Remote metadata cannot decide this transfer. Compare the actual bytes with the baseline. */
+    VERIFY,
+
     /** Local file is newer than the last sync, remote did not change: push it. */
     UPLOAD,
 
@@ -44,7 +54,7 @@ data class SyncPlanItem(val path: String, val action: SyncAction)
  * the last successful sync. Pure so it can be unit tested without Android.
  *
  * Local changes are decided by content hash when both sides know it: Rime rewrites its
- * `*.userdb.txt` snapshots on every `sync_user_data`, which bumps the mtime even when nothing
+ * `*.userdb.tsv` and `*.userdb.txt` snapshots on every `sync_user_data`, which bumps the mtime even when nothing
  * was typed. Hashing keeps that from turning into a pointless upload on every run.
  */
 object WebDavSyncPlanner {
@@ -71,8 +81,16 @@ object WebDavSyncPlanner {
                     }
                     val remoteChanged = record == null ||
                         remoteFile.etag != record.remoteEtag ||
-                        remoteFile.lastModified != record.remoteModified
+                        remoteFile.lastModified != record.remoteModified ||
+                        (remoteFile.size >= 0 && remoteFile.size != (record.remoteSize ?: record.localSize))
+                    val strong = isStrongEtag(remoteFile.etag)
                     when {
+                        // Size or a weak tag alone can hide a same-length replacement. Also
+                        // verify before relying on a second-resolution timestamp for a PUT.
+                        !strong && remoteFile.lastModified <= 0 -> SyncAction.VERIFY
+                        !strong && localChanged && !remoteChanged -> SyncAction.VERIFY
+                        // An absent timestamp doesn't mean that the remote copy is older.
+                        localChanged && remoteChanged && remoteFile.lastModified <= 0 -> SyncAction.VERIFY
                         localChanged && remoteChanged ->
                             if (localFile.lastModified >= remoteFile.lastModified) {
                                 SyncAction.CONFLICT_UPLOAD

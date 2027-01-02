@@ -154,6 +154,7 @@ sealed class ButtonAction {
                 UndoAction,
                 RedoAction,
                 CursorMoveAction,
+                HideKeyboardAction,
                 FloatingToggleAction,
                 SplitKeyboardAction,
                 ClipboardAction,
@@ -297,6 +298,27 @@ data object CursorMoveAction : ButtonAction() {
     ) {
         windowManager.attachWindow(TextEditingWindow())
     }
+}
+
+data object HideKeyboardAction : ButtonAction() {
+    override val id = "hide_keyboard"
+    override val defaultIcon = R.drawable.ic_baseline_arrow_drop_down_24
+    override val defaultLabelRes = R.string.hide_keyboard
+    override val iconSlot = "system.hide_keyboard"
+
+    fun hide(service: FcitxInputMethodService) {
+        service.inputView?.exitAdjustingMode()
+        service.requestHideSelf(0)
+    }
+
+    override fun execute(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View?,
+        onActionComplete: (() -> Unit)?
+    ) = hide(service)
 }
 
 data object FloatingToggleAction : ButtonAction() {

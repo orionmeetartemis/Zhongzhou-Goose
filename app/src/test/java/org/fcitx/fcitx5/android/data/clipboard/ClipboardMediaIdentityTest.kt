@@ -53,7 +53,7 @@ class ClipboardMediaIdentityTest {
         ShadowContentResolver.registerProviderInternal(stagedAuthority, snapshots)
         try {
             val uri = "content://$authority/image.png"
-            val first = ClipboardManager.importLocalEntry(uri, "image/png", 100L)!!
+            val first = ClipboardManager.importLocalEntry(uri, "image/png", 100L, uriEntry = true)!!
             val stagedPrefix = "content://$stagedAuthority/clipboard_shared/"
             assertTrue("Mutable media must be staged under its real clipboard root", first.text.startsWith(stagedPrefix))
             assertThrows(IllegalArgumentException::class.java) {
@@ -65,23 +65,28 @@ class ClipboardMediaIdentityTest {
             val firstBytes = appContext.contentResolver.openInputStream(Uri.parse(first.text))!!.use { it.readBytes() }
             assertArrayEquals("image-A".toByteArray(), firstBytes)
             source.writeText("image-B")
-            val changed = ClipboardManager.importLocalEntry(uri, "image/png", 200L)!!
+            val changed = ClipboardManager.importLocalEntry(uri, "image/png", 200L, uriEntry = true)!!
             assertNotEquals("Changed source bytes must create a new row", first.id, changed.id)
             assertNotEquals(first.text, changed.text)
             assertArrayEquals(firstBytes, appContext.contentResolver.openInputStream(Uri.parse(first.text))!!.use { it.readBytes() })
             assertEquals("image-B", appContext.contentResolver.openInputStream(Uri.parse(changed.text))!!.bufferedReader().use { it.readText() })
-            val same = ClipboardManager.importLocalEntry(uri, "image/png", 300L)!!
+            val same = ClipboardManager.importLocalEntry(uri, "image/png", 300L, uriEntry = true)!!
             assertEquals(changed.id, same.id)
             val alias = "content://$authority/alias.png"
-            val sameAlias = ClipboardManager.importLocalEntry(alias, "image/png", 400L)!!
+            val sameAlias = ClipboardManager.importLocalEntry(alias, "image/png", 400L, uriEntry = true)!!
             assertEquals(changed.id, sameAlias.id)
-            assertEquals(changed.id, ClipboardManager.importLocalEntry(changed.text, "image/png", 500L)!!.id)
+            assertEquals(
+                changed.id,
+                ClipboardManager.importLocalEntry(changed.text, "image/png", 500L, uriEntry = true)!!.id
+            )
             val limit = AppPrefs.getInstance().clipboard.clipboardHistoryLimitMedia
             val previousLimit = limit.getValue()
             try {
                 limit.setValue(0)
                 source.writeText("image-C")
-                val trimmed = requireNotNull(ClipboardManager.importLocalEntry(uri, "image/png", 600L))
+                val trimmed = requireNotNull(
+                    ClipboardManager.importLocalEntry(uri, "image/png", 600L, uriEntry = true)
+                )
                 assertTrue(trimmed.id > 0 && trimmed.deleted)
                 assertNull(ClipboardManager.get(trimmed.id))
                 assertNull(ClipboardManager.lastEntry)
@@ -144,15 +149,67 @@ class ClipboardMediaIdentityTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = error("read-only fixture")
     }
 
+    private class CountingMediaProvider : ContentProvider() {
+        var calls = 0
+
+        override fun onCreate() = true
+        override fun getType(uri: Uri): String {
+            calls += 1
+            return "image/png"
+        }
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?
+        ): MatrixCursor {
+            calls += 1
+            return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+        }
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            calls += 1
+            error("plain text must not be opened")
+        }
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = error("read-only fixture")
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = error("read-only fixture")
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = error("read-only fixture")
+    }
+
     @Test fun failedTreeLeafStagingRetainsTheOriginalDocumentIdentity() = runBlocking {
         ClipboardManager.init(appContext)
         val marker = UUID.randomUUID().toString()
         val uri = "content://com.android.externalstorage.documents/tree/primary%3A$marker/document/primary%3A$marker%2Fleaf.png"
         try {
             assertEquals("/storage/emulated/0/$marker/leaf.png", ClipboardManager.extractFilePathFromTreeUri(Uri.parse(uri)))
-            val imported = ClipboardManager.importLocalEntry(uri, "image/png", 600L)!!
+            val imported = ClipboardManager.importLocalEntry(uri, "image/png", 600L, uriEntry = true)!!
             assertEquals(uri, imported.text)
         } finally {
+            ClipboardManager.closeDatabase()
+        }
+    }
+
+    @Test fun uriLookingPlainTextIsNeverResolvedOrStaged() = runBlocking {
+        ClipboardManager.init(appContext)
+        val authority = "test.uri.tag.plain-text"
+        val provider = CountingMediaProvider().apply {
+            attachInfo(appContext, ProviderInfo().also { it.authority = authority })
+        }
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        try {
+            val uri = "content://$authority/media/external/images/media/42"
+            val imported = ClipboardManager.importLocalEntry(
+                uri,
+                "text/plain",
+                700L,
+                uriEntry = false
+            )!!
+            assertEquals(uri, imported.text)
+            assertFalse(imported.isUriEntry())
+            assertFalse(ClipboardManager.get(imported.id)!!.isUriEntry())
+            assertEquals(0, provider.calls)
+        } finally {
+            ShadowContentResolver.registerProviderInternal(authority, null)
             ClipboardManager.closeDatabase()
         }
     }

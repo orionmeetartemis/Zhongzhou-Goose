@@ -1,4 +1,4 @@
-"""Select PR checks and the settings device suites for default-branch pushes."""
+"""Select PR checks and the affected device suites for default-branch pushes."""
 
 import json
 import os
@@ -27,11 +27,12 @@ STUDY_WORKFLOWS = {
 
 
 def settings_checks(path):
-    # The frontend suite already runs MaterialSettingsPagesTest. Only navigation
-    # needs full system images, enabled animations and real edge gestures.
+    # Keep page coverage even when the frontend suite runs. PR CI reuses its API 35
+    # results and schedules the additional API 37 page tests separately.
     if path in {"tools/test-settings-navigation.sh", UI_TESTS + "SettingsNavigationGesturesTest.kt"}:
         return {"navigation"}
-    if path in {".github/workflows/material-settings.yml", ".github/workflows/pr.yml", ".github/workflows/ci.yml",
+    if path in {".github/actions/update-android-cmdline-tools/action.yml",
+                ".github/workflows/material-settings.yml", ".github/workflows/pr.yml", ".github/workflows/ci.yml",
                 "tools/check-junit-results.py", "tools/ci_pr_checks.py", "app/src/main/AndroidManifest.xml",
                 "app/src/fx/AndroidManifest.xml"}:
         return SETTINGS
@@ -61,7 +62,8 @@ def android_checks(path):
     if path == "tools/test_ci_pr_checks.py":
         return set()
     if path in {"tools/test-settings-navigation.sh", "tools/test-material-settings.sh",
-                "tools/collect-material-screenshots.sh", ".github/workflows/material-settings.yml"}:
+                "tools/collect-material-screenshots.sh", ".github/workflows/material-settings.yml",
+                ".github/actions/update-android-cmdline-tools/action.yml"}:
         return set()  # Handled by settings_checks on both events.
     if path == UI_TESTS + "SettingsNavigationGesturesTest.kt":
         return {"debug"}
@@ -77,7 +79,7 @@ def android_checks(path):
         return {"engine_device"}
     if path.startswith(("direct-rime/src/main/java/", "direct-rime/src/main/res/")):
         return ENGINE
-    if path == "tools/test-direct-rime-frontend.sh":
+    if path in {"tools/test-direct-rime-frontend.sh", "tools/test-external-evo.sh"}:
         return {"frontend_device"}
     if path in {"tools/verify-direct-rime-apk.py", "tools/audit-direct-rime-link.py"}:
         return {"debug", "frontend_device"}
@@ -92,17 +94,28 @@ def android_checks(path):
     return ALL
 
 
-def select_checks(paths, *, settings_only=False):
+def needs_frontend_on_push(path):
+    # Exercise the external ABI against the stock built-in SDK even after a direct push.
+    return path.startswith(("direct-rime/src/main/cpp/", "direct-rime/src/engine/",
+                            ANDROID + "core/engine/", ANDROID + "core/DirectRime",
+                            "app/src/androidTest/java/org/fcitx/fcitx5/android/core/")) or path in {
+        "native/rime-sdk.lock.json", "tools/test-external-evo.sh", "tools/test-direct-rime-frontend.sh",
+        ".github/workflows/direct-rime.yml",
+    }
+
+
+def select_checks(paths, *, push=False):
     checks = set()
     for path in paths:
         if path.startswith("docs/") or path == ".gitignore" or ("/" not in path and path.endswith(".md")):
             continue
         checks.update(settings_checks(path))
-        if not settings_only:
-            checks.add("tools")
-            checks.update(android_checks(path))
-    if "frontend_device" in checks:
-        checks.discard("pages")
+        if push:
+            if needs_frontend_on_push(path):
+                checks.add("frontend_device")
+            continue
+        checks.add("tools")
+        checks.update(android_checks(path))
     return checks
 
 
@@ -116,15 +129,15 @@ def changed_checks(base, repo=".", *, push=False):
             parent = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^1"], cwd=repo).decode().strip()
             if parent != base:
                 print("Unexpected PR base. Running all checks.")
-                return ALL | {"navigation"}
+                return ALL | SETTINGS
         names = subprocess.check_output(
             ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"], cwd=repo
         )
         paths = (os.fsdecode(name) for name in names.split(b"\0") if name)
-        return select_checks(paths, settings_only=push)
+        return select_checks(paths, push=push)
     except subprocess.CalledProcessError:
         print("Could not verify the change range. Running all applicable checks.")
-        return SETTINGS if push else ALL | {"navigation"}
+        return SETTINGS | {"frontend_device"} if push else ALL | SETTINGS
 
 
 def shared_sdk_abis(checks):

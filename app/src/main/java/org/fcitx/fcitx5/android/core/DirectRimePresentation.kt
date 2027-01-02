@@ -51,6 +51,7 @@ internal object DirectRimePresentation {
             FormattedText.Empty,
             tabs,
             statusHintId = if (snapshot.ready) statusHintId else 0,
+            auxiliary = if (!directInput && bindingUsable && snapshot.ready) auxiliary(snapshot) else null,
             stroke = strokeState(snapshot, !directInput && bindingUsable),
             wanxiangSymbolMode = !directInput && bindingUsable && snapshot.ready && wanxiangSymbolMode,
         )
@@ -62,6 +63,29 @@ internal object DirectRimePresentation {
         truncated = snapshot.strokeTruncated,
         context = StrokeActionContext(snapshot.generation, snapshot.strokeEpoch),
     )
+
+    private fun auxiliary(snapshot: Snapshot): AuxiliaryPanel? {
+        val messages = snapshot.panelTips
+        val words = snapshot.auxiliaryCandidates
+        if (messages.isNullOrEmpty() && words.isNullOrEmpty()) return null
+        val tips = buildList {
+            if (messages == null) return@buildList
+            for (i in 0 until messages.size / 2) {
+                val text = messages[2 * i + 1]
+                if (text.isNotEmpty()) add(PanelTip(messages[2 * i], text))
+            }
+        }
+        val candidates = buildList {
+            if (words == null || snapshot.panelRevision == 0L || snapshot.strokeSequence.isNotEmpty()) return@buildList
+            for (i in 0 until words.size / 3) {
+                val text = words[i * 3 + 1]
+                if (text.isEmpty()) continue
+                val target = AuxiliaryTarget(snapshot.generation, snapshot.panelRevision, i)
+                add(AuxiliaryCandidate(words[i * 3], text, words[i * 3 + 2], target))
+            }
+        }
+        return if (tips.isEmpty() && candidates.isEmpty()) null else AuxiliaryPanel(tips, candidates)
+    }
 
     fun candidates(snapshot: Snapshot): Array<CandidateWord> = Array(snapshot.candidates.size) { index ->
         // Codes remain separate metadata; only the schema-provided comment is displayed.
@@ -76,8 +100,10 @@ internal object DirectRimePresentation {
         snapshot: Snapshot,
         pagingMode: Int,
         candidates: Array<CandidateWord>,
-    ): FcitxEvent<*> = if (pagingMode != 0) {
-        FcitxEvent.PagedCandidateEvent(
+    ): FcitxEvent<*> = when {
+        pagingMode == 0 -> FcitxEvent.CandidateListEvent(FcitxEvent.CandidateListEvent.Data(-1, candidates))
+        candidates.isEmpty() -> FcitxEvent.PagedCandidateEvent(FcitxEvent.PagedCandidateEvent.Data.Empty)
+        else -> FcitxEvent.PagedCandidateEvent(
             FcitxEvent.PagedCandidateEvent.Data(
                 candidates,
                 snapshot.highlighted,
@@ -86,8 +112,6 @@ internal object DirectRimePresentation {
                 !snapshot.lastPage,
             )
         )
-    } else {
-        FcitxEvent.CandidateListEvent(FcitxEvent.CandidateListEvent.Data(-1, candidates))
     }
 
     private fun panelPreedit(snapshot: Snapshot): FormattedText {

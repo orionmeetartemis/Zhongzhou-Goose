@@ -16,6 +16,7 @@ import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgeContent
 import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgePosition
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
+import org.fcitx.fcitx5.android.input.candidates.CandidateAccent
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesOrientation
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesPosition
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode
@@ -31,6 +32,8 @@ import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogType
 import org.fcitx.fcitx5.android.input.picker.SymbolPanelStyle
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
+import org.fcitx.fcitx5.android.input.preedit.AuxiliaryAlignment
+import org.fcitx.fcitx5.android.input.preedit.PreeditCursorStyle
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.vibrator
@@ -207,6 +210,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val inlineSuggestions = switch(R.string.inline_suggestions, "inline_suggestions", true)
         val toolbarNumRowOnPassword =
             switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
+        val preeditCursorStyle = enumList(
+            R.string.preedit_cursor_style,
+            "preedit_cursor_style",
+            PreeditCursorStyle.Underline
+        )
         // 默认开启：普通输入框跨应用复用同一个 Rime 会话，保留方案和开关状态；
         // 密码等敏感输入仍始终重建隔离会话。
         val useSingleRimeSession = switch(
@@ -493,6 +501,23 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.horizontal_candidate_style,
             "horizontal_candidate_style",
             HorizontalCandidateMode.AutoFillWidth
+        )
+        val auxiliaryAlignment = enumList(
+            R.string.auxiliary_candidate_bar,
+            "auxiliary_alignment",
+            AuxiliaryAlignment.Follow
+        )
+        val candidateAccent = enumList(
+            R.string.candidate_accent, "candidate_accent", CandidateAccent.ThemeColor
+        )
+        val auxiliaryGradient = switch(
+            R.string.auxiliary_gradient, "auxiliary_gradient", false, R.string.auxiliary_gradient_summary
+        )
+        val preeditSingleLine = switch(
+            R.string.preedit_single_line, "preedit_single_line", false, R.string.preedit_single_line_summary
+        )
+        val preeditIdleDate = switch(
+            R.string.preedit_idle_date, "preedit_idle_date", false, R.string.preedit_idle_date_summary
         )
         val horizontalCandidateOverflowScroll = switch(
             R.string.horizontal_candidate_overflow_scroll,

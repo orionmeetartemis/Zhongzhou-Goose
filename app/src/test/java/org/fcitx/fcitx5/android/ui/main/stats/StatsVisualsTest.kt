@@ -168,6 +168,32 @@ class StatsVisualsTest {
         assertEquals(listOf("space", "a"), chart.barLayoutSnapshot().map { it.label })
     }
 
+    @Test fun heatmapSeparatesVerticalTracksAndKeepsCrossRowKeyContinuous() = host { activity, context ->
+        val rows = listOf(
+            listOf(
+                StatsChartView.HeatKey("upper", "上", 0f, 1f, 60f, y = 0f),
+                StatsChartView.HeatKey("lower", "下", 0f, 1f, 60f, y = 60f),
+                StatsChartView.HeatKey("tall", "跨", 1f, 1f, 120f, y = 0f),
+            ),
+            listOf(StatsChartView.HeatKey("next", "下行", 0f, 2f, 48f)),
+        )
+        val chart = StatsChartView(context).apply {
+            setKeyboardHeatmap(mapOf("upper" to 1L, "lower" to 2L, "tall" to 3L), rows)
+        }
+        attach(activity, chart)
+
+        val cells = chart.heatLayoutSnapshot().associateBy { it.keyId }
+        val upper = cells.getValue("upper").bounds
+        val lower = cells.getValue("lower").bounds
+        val tall = cells.getValue("tall").bounds
+        val next = cells.getValue("next").bounds
+        assertEquals("The two physical tracks should stack within one logical row", upper.bottom,
+            lower.top, .01f)
+        assertEquals(upper.top, tall.top, .01f)
+        assertEquals(lower.bottom, tall.bottom, .01f)
+        assertTrue("Logical rows retain their inter-row gap", next.top > lower.bottom)
+    }
+
     @Test fun capturedHeatmapDoesNotTruncateManyRowsOrWideRows() = host { activity, context ->
         val chart = StatsChartView(context)
         val manyRows = (0 until 17).map { i -> listOf(StatsChartView.HeatKey("key$i", "K$i", 0f, 1f)) }

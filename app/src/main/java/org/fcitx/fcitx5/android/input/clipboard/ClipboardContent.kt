@@ -42,6 +42,7 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.clipboardsync.MainService
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardCategory
+import org.fcitx.fcitx5.android.data.clipboard.ClipboardContentKey
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.clipboard.plainTextClip
@@ -224,7 +225,11 @@ internal class ClipboardContent(
             }
 
             override fun onUpload(entry: ClipboardEntry) {
-                MainService.submitCapturedClipboard(context, entry.text, "manual-upload")
+                MainService.submitCapturedClipboard(
+                    context,
+                    ClipboardContentKey(entry.text, entry.uriEntry),
+                    "manual-upload"
+                )
             }
 
             override fun onSplitText(text: String) {
@@ -287,7 +292,7 @@ internal class ClipboardContent(
                 pasteEntry?.let { it(entry); return }
                 service.lifecycleScope.launch {
                     // suspend: staging the file runs on IO now (see commitClipboardEntry).
-                    service.commitClipboardEntry(entry.text)
+                    service.commitClipboardEntry(entry.text, entry.uriEntry)
                     ClipboardManager.markUsed(entry.id)
                 }
                 if (clipboardReturnAfterPaste) returnToKeyboard()
@@ -461,7 +466,7 @@ internal class ClipboardContent(
     }
 
     private val pendingDeleteIds = arrayListOf<Int>()
-    private val pendingSuppressedRemoteContents = linkedSetOf<String>()
+    private val pendingSuppressedRemoteContents = linkedSetOf<ClipboardContentKey>()
     private val pendingDeleteSourceTargets = linkedMapOf<Int, ClipboardSourceDeletionTarget>()
 
     private suspend fun deleteEntries(category: ClipboardCategory, skipPinned: Boolean) {
@@ -488,7 +493,7 @@ internal class ClipboardContent(
         ClipboardManager.mediaDeletionTarget(id)?.let { pendingDeleteSourceTargets[id] = it }
     }
 
-    private fun notifyClipboardPluginSuppressedRemoteContents(contents: Collection<String>) {
+    private fun notifyClipboardPluginSuppressedRemoteContents(contents: Collection<ClipboardContentKey>) {
         if (contents.isEmpty()) return
         MainService.suppressRemoteClipboardContents(context, contents)
     }

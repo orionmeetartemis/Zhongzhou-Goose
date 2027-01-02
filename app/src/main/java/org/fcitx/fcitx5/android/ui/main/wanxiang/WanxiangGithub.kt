@@ -2,10 +2,12 @@
 package org.fcitx.fcitx5.android.ui.main.wanxiang
 
 import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.fcitx.fcitx5.android.clipboardsync.network.SyncTransportPolicy
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSecretCrypto
+import org.fcitx.fcitx5.android.ui.main.update.MirrorRule
 import org.fcitx.fcitx5.android.ui.main.update.UpdateRepository
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -14,6 +16,37 @@ import java.util.concurrent.TimeUnit
 
 /** Credentials stay in encrypted preferences and are sent only to the author's GitHub API. */
 internal object WanxiangGithub {
+    private const val MAX_PREFIX_LENGTH = 2048
+
+    fun normalizeProxyPrefix(value: String): String? {
+        val raw = value.trim()
+        if (raw.isEmpty()) return ""
+        if (raw.length > MAX_PREFIX_LENGTH || !raw.startsWith("https://", ignoreCase = true)) return null
+        val authority = raw.substringAfter("://").substringBefore('/')
+        if (authority.isEmpty() || '@' in authority ||
+            raw.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '$' }) return null
+        val url = raw.toHttpUrlOrNull() ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null ||
+            url.host == "api.github.com" || "://" in url.encodedPath) return null
+        return (url.toString().trimEnd('/') + "/").takeIf { it.length <= MAX_PREFIX_LENGTH }
+    }
+
+    fun mirrorPrefix(rule: MirrorRule): String? {
+        if (rule.pattern.length > UpdateRepository.MAX_MIRROR_PATTERN_LENGTH) return null
+        val original = UpdateRepository.MIRROR_VALIDATION_SAMPLE_URL
+        val result = runCatching { UpdateRepository.applyMirror(original, rule) }.getOrNull() ?: return null
+        if (!result.endsWith("/$original")) return null
+        return normalizeProxyPrefix(result.removeSuffix(original))
+    }
+
+    fun applyProxy(url: String, prefix: String): String {
+        if (prefix.isEmpty()) return url
+        if (!url.startsWith("https://github.com/amzxyz/rime-wanxiang/") &&
+            !url.startsWith("https://github.com/amzxyz/rime-wanxiang-data/") &&
+            !url.startsWith("https://raw.githubusercontent.com/amzxyz/rime-wanxiang-data/")) return url
+        return requireNotNull(normalizeProxyPrefix(prefix)) { "无效的 GitHub 代理前缀" } + url
+    }
+
     private fun preferences(context: Context) = context.getSharedPreferences("wanxiang-github-secrets", Context.MODE_PRIVATE)
     fun configured(context: Context) = preferences(context).contains("token")
     fun token(context: Context): String = preferences(context).getString("token", null)?.let {

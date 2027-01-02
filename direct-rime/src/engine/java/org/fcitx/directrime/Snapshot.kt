@@ -36,7 +36,12 @@ class Snapshot(
     /** Root composition identity: append/undo keep it; clear and ordinary edits invalidate it. */
     val strokeEpoch: Long = 0L,
     val selStartBytes: Int = 0,
-    val selEndBytes: Int = 0
+    val selEndBytes: Int = 0,
+    val panelRevision: Long = 0,
+    /** Level/text pairs, or null for no tips. */
+    val panelTips: Array<String>? = null,
+    /** Type/text/comment triples. Each triple retains the original engine index. */
+    val auxiliaryCandidates: Array<String>? = null,
 ) {
     companion object {
         /** JNI has compared all display fields. Keep prior snapshots immutable and never replay their commit. */
@@ -46,7 +51,8 @@ class Snapshot(
             previous.cursorBytes, previous.candidates, previous.comments, previous.tabs,
             previous.schemaName, previous.highlighted, previous.preview, previous.labels,
             inputStatistics, previous.tabsRevision, previous.strokeSequence, previous.strokeAvailable,
-            previous.strokeTruncated, previous.strokeEpoch, previous.selStartBytes, previous.selEndBytes
+            previous.strokeTruncated, previous.strokeEpoch, previous.selStartBytes, previous.selEndBytes,
+            previous.panelRevision, previous.panelTips, previous.auxiliaryCandidates,
         )
     }
 
@@ -69,7 +75,9 @@ class Snapshot(
         schemaName == previous.schemaName && ascii == previous.ascii && page == previous.page &&
         lastPage == previous.lastPage && highlighted == previous.highlighted && preview == previous.preview &&
         candidates.contentEquals(previous.candidates) && comments.contentEquals(previous.comments) &&
-        labels.contentEquals(previous.labels) && tabs.contentEquals(previous.tabs)
+        labels.contentEquals(previous.labels) && tabs.contentEquals(previous.tabs) &&
+        panelRevision == previous.panelRevision && panelTips.contentEquals(previous.panelTips) &&
+        auxiliaryCandidates.contentEquals(previous.auxiliaryCandidates)
 
     val ready get() = gate == 0
     val cursorUtf16: Int get() = utf16Offset(cursorBytes)

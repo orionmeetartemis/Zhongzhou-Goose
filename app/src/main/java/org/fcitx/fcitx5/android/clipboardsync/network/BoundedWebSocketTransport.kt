@@ -37,7 +37,9 @@ internal object BoundedWebSocketTransport {
                     // RouteSelector construction can make OkHttp retry before advancing a route.
                     if (routes.any { it.type() == Proxy.Type.SOCKS })
                         throw IOException("Plain WebSocket over SOCKS cannot enforce the receive limit; use WSS")
-                    checkedRoutes[uri] = routes
+                    // OkHttp selects by origin only: Address.url has no path or query.
+                    val url = chain.request().url
+                    checkedRoutes[HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).build().toUri()] = routes
                 }
                 // Wire limits cannot bound inflated messages; do not negotiate compression.
                 val response = chain.proceed(chain.request().newBuilder().removeHeader("Sec-WebSocket-Extensions").build())

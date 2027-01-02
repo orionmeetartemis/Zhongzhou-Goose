@@ -34,6 +34,8 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+private const val SELECT_AUXILIARY = 19
+
 /** Original frontend contract implemented directly on librime's single owner thread. */
 class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnapshotSource {
     private val context = FcitxApplication.getInstance().directBootAwareContext
@@ -753,7 +755,8 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
         value: (() -> String?)? = null,
     ): Snapshot? {
         val expected = snapshot ?: return null
-        val statisticsSource = if (action == 1 || action == 11) currentCoroutineContext()[InputStatisticsSource] else null
+        val isSelection = action == 1 || action == 11 || action == SELECT_AUXILIARY
+        val statisticsSource = if (isSelection) currentCoroutineContext()[InputStatisticsSource] else null
         val diagnosticTask = if (BuildConfig.INPUT_DIAGNOSTICS)
             currentCoroutineContext()[InputDiagnostics.ServiceTask] else null
         if (!interactionTargets.admitsAction(expected, candidateContext, tabContext)) return null
@@ -762,14 +765,14 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
         val admittedAt = if (BuildConfig.INPUT_DIAGNOSTICS) SystemClock.elapsedRealtimeNanos() else 0L
         return onOwner {
             if (!interactionTargets.actionStillCurrent(expected, candidateContext, tabContext)) {
-                if (action == 1 || action == 11)
+                if (isSelection)
                     Logx.i(LogTag.RimeInputTiming, "select_rejected generation=${expected.generation} service_task=${diagnosticTask?.id ?: 0} reason=stale_snapshot")
                 null
             } else {
                 val argument = if (value == null) "" else value() ?: return@onOwner null
                 val ownerAt = if (BuildConfig.INPUT_DIAGNOSTICS) SystemClock.elapsedRealtimeNanos() else 0L
                 val result = act(action, index, argument, statisticsSource = statisticsSource)
-                if (action == 1 || action == 11) {
+                if (isSelection) {
                     bindingSelections++
                     if (BuildConfig.INPUT_DIAGNOSTICS && (bindingSelections <= 2 || SystemClock.elapsedRealtimeNanos() - ownerAt >= 100_000_000L))
                         Logx.i(LogTag.RimeInputTiming, "select generation=${expected.generation} ordinal=$bindingSelections service_task=${diagnosticTask?.id ?: 0} service_category=${diagnosticTask?.category ?: "none"} admission_wait_us=${(admittedAt - queuedAt) / 1000} owner_wait_us=${(ownerAt - admittedAt) / 1000} native_publish_us=${(SystemClock.elapsedRealtimeNanos() - ownerAt) / 1000} ${nativeTiming()}")
@@ -782,6 +785,16 @@ class DirectRimeBackend(context: Context) : InputEngine, FrontendPublicationSnap
     override suspend fun selectGlobal(idx: Int) = idx >= 0 && performAction(11, idx)?.ready == true
     override suspend fun selectCandidateIfCurrent(idx: Int, global: Boolean, expected: CandidateActionContext) =
         idx >= 0 && performAction(if (global) 11 else 1, idx, expected)?.ready == true
+    override suspend fun selectAuxiliaryIfCurrent(target: AuxiliaryTarget): Boolean {
+        val result = performAction(SELECT_AUXILIARY, target.index) {
+            // Validate on the owner after waiting for capacity, before entering native code.
+            val current = snapshot ?: return@performAction null
+            if (bypassesRime() || !target.matches(current)) return@performAction null
+            ""
+        }
+        return result?.ready == true && result.handled
+    }
+
     // Confined to the Rime owner. Do not retain the raw input or send it to the UI.
     private var trackingT9Symbols = false
 
