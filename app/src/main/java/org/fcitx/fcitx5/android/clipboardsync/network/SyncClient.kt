@@ -196,7 +196,8 @@ object SyncClient {
         pass: String,
         backend: ServerBackend,
         content: String,
-        uriEntry: Boolean = false
+        uriEntry: Boolean = false,
+        onFilePrepared: ((fileName: String, size: Long, sha256: String) -> Unit)? = null
     ) {
         when (backend) {
             ServerBackend.SYNCCLIPBOARD -> putSyncClipboard(
@@ -205,7 +206,8 @@ object SyncClient {
                 username = username,
                 pass = pass,
                 content = content,
-                uriEntry = uriEntry
+                uriEntry = uriEntry,
+                onFilePrepared = onFilePrepared
             )
 
             ServerBackend.ONECLIP -> putOneClip(
@@ -561,7 +563,8 @@ object SyncClient {
         username: String,
         pass: String,
         content: String,
-        uriEntry: Boolean
+        uriEntry: Boolean,
+        onFilePrepared: ((fileName: String, size: Long, sha256: String) -> Unit)? = null
     ) {
         val (baseUrl, jsonUrl) = getBaseAndJsonUrl(serverUrl)
         val credential = Credentials.basic(username, pass)
@@ -572,6 +575,7 @@ object SyncClient {
                 val fileName = getFileName(context, uri)?.takeUnless { it.isBlank() || it == "." || it == ".." }
                     ?: "unknown_file"
                 val bytes = readClipboardUriBytes(context, uri)
+                onFilePrepared?.invoke(fileName, bytes.size.toLong(), HashUtils.sha256(bytes))
 
                 Log.d(TAG, "[Push] Uploading file (${bytes.size} bytes)")
                 val fileUrl = syncClipboardFileUrl(baseUrl, fileName)

@@ -428,6 +428,7 @@ class MainService : Service() {
     private val signalRUnsupportedEndpoints = ConcurrentHashMap.newKeySet<String>()
     private var lastForegroundNotificationText: String? = null
     private val networkReconnectTracker = NetworkReconnectTracker(NETWORK_RECONNECT_DEBOUNCE_MS)
+    private val statusReporter = SyncStatusReporter()
     private var connectionSessionId = 0
     private var activeEndpointIdentity: String? = null
 
@@ -1463,11 +1464,7 @@ class MainService : Service() {
             content != lastUploadedContent
         ) {
             Log.d(TAG, "[SyncClipboard] Remote profile changed via SignalR, updating local")
-            lastRemoteContent = content
-            lastLocalContent = content
-            lastUploadedContent = content
-            persistLastSyncedContent(content)
-            rememberIgnoredRemoteClipboardContent(content)
+            rememberAcceptedRemotePayload(content)
 
             withContext(Dispatchers.Main) {
                 if (!content.uriEntry) {
@@ -2547,140 +2544,40 @@ class MainService : Service() {
         resetSessionStats: Boolean = false,
     ) {
         val endpoint = currentEndpoint()
-        val resolvedAddress = SyncRuntimeStatusStore.redactEndpointForDisplay(endpoint.address)
-        val resolvedBackend = endpoint.backend.toBackendKind()
-        val resolvedTransport = transport ?: currentTransportMode(endpoint)
-        val resolvedMode = currentRuntimeMode().toModeKind()
-        val errorSummary = errorCause?.let(SyncRuntimeStatusStore::summarizeSyncError)
-        val pendingCount = pendingUploadCountSnapshot
-        val nowMs = System.currentTimeMillis()
-        if (resetSessionStats) {
-            SyncRuntimeStatusStore.recordHeartbeat(0L)
-        }
-        SyncRuntimeStatusStore.update { prev ->
-            val nextState = state ?: prev.state
-            val nextConnectedSince = when {
-                resetSessionStats -> 0L
-                nextState == SyncConnectionState.CONNECTED ->
-                    if (prev.state == SyncConnectionState.CONNECTED && prev.connectedSinceEpochMs > 0L) {
-                        prev.connectedSinceEpochMs
-                    } else {
-                        nowMs
-                    }
-                else -> 0L
-            }
-            val nextPollInterval = when {
-                effectivePollIntervalSec != null -> effectivePollIntervalSec
-                resolvedTransport == SyncTransportMode.HTTP_POLLING -> prev.effectivePollIntervalSec
-                else -> 0
-            }
-            val enteringReconnecting = nextState == SyncConnectionState.RECONNECTING &&
-                prev.state != SyncConnectionState.RECONNECTING
-            val nextReconnectCount = when {
-                resetSessionStats -> 0
-                enteringReconnecting -> prev.reconnectCount + 1
-                else -> prev.reconnectCount
-            }
-            val nextReconnectReason = when {
-                resetSessionStats -> SyncReconnectReason.NONE
-                reconnectReason != null -> reconnectReason
-                enteringReconnecting -> SyncReconnectReason.STREAM_DISCONNECTED
-                else -> prev.lastReconnectReason
-            }
-            prev.copy(
-                state = nextState,
-                transport = resolvedTransport,
-                backend = resolvedBackend,
-                endpointAddress = resolvedAddress,
-                serviceActive = serviceActive,
-                lastSyncAtEpochMs = when {
-                    resetSessionStats -> 0L
-                    markSyncedNow -> nowMs
-                    else -> prev.lastSyncAtEpochMs
-                },
-                pendingUploadCount = pendingCount,
-                lastErrorSummary = when {
-                    clearError -> null
-                    errorSummary != null -> errorSummary
-                    else -> prev.lastErrorSummary
-                },
-                connectedSinceEpochMs = nextConnectedSince,
-                reconnectCount = nextReconnectCount,
-                lastReconnectReason = nextReconnectReason,
-                uploadedCount = if (resetSessionStats) 0 else prev.uploadedCount,
-                receivedCount = if (resetSessionStats) 0 else prev.receivedCount,
-                lastSyncDirection = if (resetSessionStats) SyncDirection.NONE else prev.lastSyncDirection,
-                lastSyncContentKind = if (resetSessionStats) SyncContentKind.NONE else prev.lastSyncContentKind,
-                lastContentSyncAtEpochMs = if (resetSessionStats) 0L else prev.lastContentSyncAtEpochMs,
-                runtimeMode = resolvedMode,
-                effectivePollIntervalSec = nextPollInterval,
-                recentErrorSummary = when {
-                    resetSessionStats -> null
-                    errorSummary != null -> errorSummary
-                    else -> prev.recentErrorSummary
-                },
-                recentErrorAtEpochMs = when {
-                    resetSessionStats -> 0L
-                    errorSummary != null -> nowMs
-                    else -> prev.recentErrorAtEpochMs
-                },
-            )
-        }
+        statusReporter.updateStatus(
+            endpointAddress = endpoint.address,
+            backend = endpoint.backend.toBackendKind(),
+            transport = transport ?: currentTransportMode(endpoint),
+            runtimeMode = currentRuntimeMode().toModeKind(),
+            pendingUploadCount = pendingUploadCountSnapshot,
+            state = state,
+            serviceActive = serviceActive,
+            markSyncedNow = markSyncedNow,
+            clearError = clearError,
+            errorCause = errorCause,
+            effectivePollIntervalSec = effectivePollIntervalSec,
+            reconnectReason = reconnectReason,
+            resetSessionStats = resetSessionStats,
+        )
     }
 
     private fun noteReconnect(reason: SyncReconnectReason) {
-        val resolvedMode = currentRuntimeMode().toModeKind()
-        SyncRuntimeStatusStore.update { prev ->
-            val alreadyRecovering = prev.state == SyncConnectionState.RECONNECTING ||
-                prev.state == SyncConnectionState.CONNECTING
-            val nextCount = if (alreadyRecovering && reason != SyncReconnectReason.MANUAL) {
-                prev.reconnectCount
-            } else {
-                prev.reconnectCount + 1
-            }
-            prev.copy(
-                reconnectCount = nextCount,
-                lastReconnectReason = reason,
-                runtimeMode = resolvedMode,
-            )
-        }
+        statusReporter.noteReconnect(reason, currentRuntimeMode().toModeKind())
     }
 
     private fun noteContentSync(direction: SyncDirection, kind: SyncContentKind) {
-        val nowMs = System.currentTimeMillis()
-        val resolvedMode = currentRuntimeMode().toModeKind()
-        SyncRuntimeStatusStore.recordHeartbeat(nowMs)
-        SyncRuntimeStatusStore.update { prev ->
-            prev.copy(
-                lastSyncAtEpochMs = nowMs,
-                uploadedCount = if (direction == SyncDirection.UPLOADED) prev.uploadedCount + 1 else prev.uploadedCount,
-                receivedCount = if (direction == SyncDirection.RECEIVED) prev.receivedCount + 1 else prev.receivedCount,
-                lastSyncDirection = direction,
-                lastSyncContentKind = kind,
-                lastContentSyncAtEpochMs = nowMs,
-                runtimeMode = resolvedMode,
-                lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
-            )
-        }
+        statusReporter.noteContentSync(direction, kind, currentRuntimeMode().toModeKind())
     }
 
     private fun noteRemoteSyncSuccess() {
         lastSuccessfulRemoteSyncAt = SystemClock.elapsedRealtime()
-        markBackendActivity()
-        val nowMs = System.currentTimeMillis()
-        val resolvedMode = currentRuntimeMode().toModeKind()
-        SyncRuntimeStatusStore.update { prev ->
-            prev.copy(
-                lastSyncAtEpochMs = nowMs,
-                runtimeMode = resolvedMode,
-                lastErrorSummary = if (prev.state == SyncConnectionState.CONNECTED) null else prev.lastErrorSummary,
-            )
-        }
+        lastBackendActivityAt = lastSuccessfulRemoteSyncAt
+        statusReporter.noteRemoteSyncSuccess(currentRuntimeMode().toModeKind())
     }
 
     private fun markBackendActivity() {
         lastBackendActivityAt = SystemClock.elapsedRealtime()
-        SyncRuntimeStatusStore.recordHeartbeat()
+        statusReporter.recordHeartbeat()
     }
 
     private fun rememberAcceptedRemotePayload(
@@ -3416,7 +3313,7 @@ class MainService : Service() {
     private fun syncPendingUploadCount() {
         val count = pendingUploads.size
         pendingUploadCountSnapshot = count
-        SyncRuntimeStatusStore.update { it.copy(pendingUploadCount = count) }
+        statusReporter.updatePendingUploadCount(count)
     }
 
     private fun persistPendingUploadsLocked() {
@@ -3535,6 +3432,10 @@ class MainService : Service() {
         val fileName = queryDisplayName(uri)
             ?: uri.lastPathSegment?.substringAfterLast('/')
             ?: return
+        recordUploadedFileMetadata(fileName = fileName, size = size, hash = hash)
+    }
+
+    private fun recordUploadedFileMetadata(fileName: String, size: Long, hash: String) {
         val uploaded = RecentUploadedFile(
             fileName = fileName,
             size = size,
@@ -3649,11 +3550,7 @@ class MainService : Service() {
             throw IOException("Server address is blank")
         }
 
-        if (uriEntry && backend == ServerBackend.SYNCCLIPBOARD) {
-            // Record the file fingerprint before the HTTP upload so an immediate SignalR
-            // broadcast arriving before the HTTP response returns is still recognized as our echo.
-            rememberUploadedFile(item)
-        } else if (!uriEntry) {
+        if (!uriEntry) {
             inFlightUploadTextSha256 = HashUtils.sha256(text)
         }
         try {
@@ -3666,7 +3563,23 @@ class MainService : Service() {
                     filename = outgoing.filename
                 )
             } else {
-                SyncClient.putClipboard(this, url, user, pass, backend, text, uriEntry)
+                // For SyncClipboard, onFilePrepared fires after the single validated file read
+                // and before the HTTP PUT, avoiding a second ContentResolver read while still
+                // protecting against an immediate SignalR echo.
+                SyncClient.putClipboard(
+                    context = this,
+                    serverUrl = url,
+                    username = user,
+                    pass = pass,
+                    backend = backend,
+                    content = text,
+                    uriEntry = uriEntry,
+                    onFilePrepared = if (uriEntry && backend == ServerBackend.SYNCCLIPBOARD) {
+                        ::recordUploadedFileMetadata
+                    } else {
+                        null
+                    }
+                )
             }
             lastUploadedContent = item
             if (uriEntry && backend != ServerBackend.SYNCCLIPBOARD) {
