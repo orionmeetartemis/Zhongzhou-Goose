@@ -8,6 +8,7 @@ python3 -B .devcontainer/toolchain-check.py
 # BUILD_ABI takes precedence over -PbuildABI; this entry point always verifies ARM64.
 export BUILD_ABI=arm64-v8a
 ./gradlew --no-daemon --max-workers=2 \
+  '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8 -XX:+UseParallelGC' \
   -Pkotlin.compiler.execution.strategy=in-process :app:assembleFxDebug
 
 shopt -s nullglob

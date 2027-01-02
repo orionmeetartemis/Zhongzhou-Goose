@@ -3649,11 +3649,11 @@ class MainService : Service() {
             throw IOException("Server address is blank")
         }
 
-        if (uriEntry) {
+        if (uriEntry && backend == ServerBackend.SYNCCLIPBOARD) {
             // Record the file fingerprint before the HTTP upload so an immediate SignalR
             // broadcast arriving before the HTTP response returns is still recognized as our echo.
             rememberUploadedFile(item)
-        } else {
+        } else if (!uriEntry) {
             inFlightUploadTextSha256 = HashUtils.sha256(text)
         }
         try {
@@ -3669,6 +3669,9 @@ class MainService : Service() {
                 SyncClient.putClipboard(this, url, user, pass, backend, text, uriEntry)
             }
             lastUploadedContent = item
+            if (uriEntry && backend != ServerBackend.SYNCCLIPBOARD) {
+                rememberUploadedFile(item)
+            }
             if (!uriEntry && backend == ServerBackend.SYNCCLIPBOARD) {
                 val textHash = inFlightUploadTextSha256 ?: HashUtils.sha256(text)
                 lastRemoteContent = item

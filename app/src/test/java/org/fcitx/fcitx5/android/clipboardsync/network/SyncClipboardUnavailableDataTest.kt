@@ -117,10 +117,25 @@ class SyncClipboardUnavailableDataTest {
     @Test fun currentFileWithoutHistoryIsRetriedUsingTheOldEtag() {
         MockWebServer().use { web ->
             val metadata = """{"Type":"Text","HasData":true,"DataName":"item.txt"}"""
-            for (attempt in 1..2) {
-                web.enqueue(MockResponse().setResponseCode(404)) // No history endpoint.
-                web.enqueue(MockResponse().setHeader("ETag", "new").setBody(metadata))
-                web.enqueue(if (attempt == 1) MockResponse().setResponseCode(404) else MockResponse().setBody("now ready"))
+            val jsonIfNoneMatchHeaders = mutableListOf<String?>()
+            var historyQueries = 0
+            var fileAttempts = 0
+            web.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl!!.encodedPath) {
+                    "/api/history/query" -> {
+                        historyQueries += 1
+                        MockResponse().setResponseCode(404)
+                    }
+                    "/SyncClipboard.json" -> {
+                        jsonIfNoneMatchHeaders += request.getHeader("If-None-Match")
+                        MockResponse().setHeader("ETag", "new").setBody(metadata)
+                    }
+                    "/file/item.txt" -> {
+                        fileAttempts += 1
+                        if (fileAttempts == 1) MockResponse().setResponseCode(404) else MockResponse().setBody("now ready")
+                    }
+                    else -> MockResponse().setResponseCode(500)
+                }
             }
             web.start()
             val url = web.url("/").toString()
@@ -132,11 +147,9 @@ class SyncClipboardUnavailableDataTest {
                 assertEquals("now ready", retry.items.single().text)
                 assertEquals("etag:new", retry.revision)
             }
-            repeat(2) {
-                assertEquals("/api/history/query", web.takeRequest(5, TimeUnit.SECONDS)?.path)
-                assertEquals("old", web.takeRequest(5, TimeUnit.SECONDS)?.getHeader("If-None-Match"))
-                assertEquals("/file/item.txt", web.takeRequest(5, TimeUnit.SECONDS)?.path)
-            }
+            assertEquals(1, historyQueries)
+            assertEquals(listOf("old", "old"), jsonIfNoneMatchHeaders)
+            assertEquals(2, fileAttempts)
         }
     }
 
